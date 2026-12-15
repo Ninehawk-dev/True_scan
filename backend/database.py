@@ -217,6 +217,8 @@ def upload_raw_file(file_path: str, folder: str, public_id: str | None = None) -
     """Store a non-image file (e.g. packaging artwork PDFs) on Cloudinary, or locally when offline."""
     if _offline:
         return _local_upload(file_path, folder, public_id)
+    if config.LOCAL_FILE_STORE and not (config.CLOUDINARY_CLOUD_NAME and config.CLOUDINARY_API_KEY and config.CLOUDINARY_API_SECRET):
+        return _private_upload(file_path, folder, public_id)    # no Cloudinary account configured: don't even try
     try:
         result = cloudinary.uploader.upload(
             file_path, folder=folder, public_id=public_id, overwrite=True, resource_type="raw",
@@ -225,6 +227,11 @@ def upload_raw_file(file_path: str, folder: str, public_id: str | None = None) -
     except Exception as exc:
         # No local fallback online: Render's disk is wiped on every deploy, so a file kept there
         # would silently break every print file made from it later.
+        if not (config.CLOUDINARY_CLOUD_NAME and config.CLOUDINARY_API_KEY and config.CLOUDINARY_API_SECRET):
+            raise RuntimeError(
+                "File storage isn't set up on this server yet: ask the platform admin to add Cloudinary "
+                "details or turn on LOCAL_FILE_STORE."
+            ) from exc
         raise RuntimeError(
             f"Couldn't store the file on Cloudinary ({exc}). Cloudinary limits file size by plan "
             "(10 MB on the free plan); export a smaller PDF or upgrade the plan."
@@ -244,6 +251,33 @@ def _local_upload(file_path: str, folder: str,
     rel   = folder.rstrip("/") + "/" + fname
     url   = f"/local-cdn/{rel}"
     return {"secure_url": url, "public_id": rel}
+
+
+PRIVATE_URL_PREFIX = "local-private://"
+
+
+def _private_root() -> str:
+    return os.path.join(config.DATA_DIR, "private_files")
+
+
+def _private_upload(file_path: str, folder: str, public_id: str | None = None) -> dict:
+    """Keep a file in DATA_DIR/private_files/<folder>/. Unlike the offline /local-cdn store, nothing
+    serves this directory: files only leave it through the API, after the caller is checked."""
+    dest_dir = os.path.join(_private_root(), folder)
+    os.makedirs(dest_dir, exist_ok=True)
+    fname = os.path.basename(public_id or os.path.basename(file_path))
+    shutil.copy2(file_path, os.path.join(dest_dir, fname))
+    rel = folder.rstrip("/") + "/" + fname
+    return {"secure_url": PRIVATE_URL_PREFIX + rel, "public_id": rel}
+
+
+def _private_path(url: str) -> str:
+    """Where a local-private:// file lives. Refuses anything that would step outside the store."""
+    root = os.path.realpath(_private_root())
+    path = os.path.realpath(os.path.join(root, url[len(PRIVATE_URL_PREFIX):]))
+    if os.path.commonpath([root, path]) != root:
+        raise FileNotFoundError("Not a stored file")
+    return path
 
 
 def destroy_cloudinary(public_id: str) -> None:
@@ -268,6 +302,12 @@ def download_raw_file(public_id: str, url: str, local_path: str) -> None:
     Cloudinary blocks plain delivery URLs for raw files on some accounts (401), so the file is
     pulled with a short-lived signed download link instead. Offline, it comes from local storage.
     """
+    if url.startswith(PRIVATE_URL_PREFIX):
+        src = _private_path(url)
+        if not os.path.isfile(src):
+            raise FileNotFoundError(f"The stored file is missing from this server's disk: {url}")
+        shutil.copy2(src, local_path)
+        return
     if _offline or url.startswith("/local-cdn/"):
         download_from_cloudinary(url, local_path)
         return

@@ -63,6 +63,10 @@ MONGODB_DB = os.environ.get("MONGODB_DB", "phonecdp")
 CLOUDINARY_CLOUD_NAME = os.environ.get("CLOUDINARY_CLOUD_NAME", "")
 CLOUDINARY_API_KEY = os.environ.get("CLOUDINARY_API_KEY", "")
 CLOUDINARY_API_SECRET = os.environ.get("CLOUDINARY_API_SECRET", "")
+# LOCAL_FILE_STORE=on keeps packaging artwork PDFs on this server's disk (DATA_DIR/private_files, never
+# served directly) when Cloudinary isn't set up. Only safe where DATA_DIR survives a redeploy, e.g. a
+# Docker volume on a VM. Leave it off on hosts with a throwaway disk.
+LOCAL_FILE_STORE = os.environ.get("LOCAL_FILE_STORE", "").strip().lower() in ("1", "true", "on", "yes")
 
 for d in [PATTERNS_DIR, UPLOADS_DIR, DATA_DIR]:
     os.makedirs(d, exist_ok=True)
