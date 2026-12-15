@@ -7,7 +7,8 @@ Usage:
     python tests/diag_ransac.py
 """
 import sys, os, io
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+_REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.path.join(_REPO, "backend")]
 
 import numpy as np
 import cv2

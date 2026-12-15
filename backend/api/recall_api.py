@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from auth import current_account
-from brand_api import brand_scope, require_brand_admin
+from api.brand_api import brand_scope, require_brand_admin
 from database import get_db, get_next_id
 
 router = APIRouter()

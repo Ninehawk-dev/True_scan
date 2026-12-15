@@ -8,13 +8,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libdmtx0t64 \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /app
+# Build context is the repo root (see render.yaml: dockerContext "."), so both the
+# server (backend/) and the CDP algorithm it imports (algorithm/) can be copied in.
+#   docker build -f backend/Dockerfile -t truescan-engine .
+WORKDIR /app/backend
 
-COPY requirements.txt .
+COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 RUN playwright install chromium
 
-COPY . .
+COPY algorithm/ /app/algorithm/
+COPY backend/ /app/backend/
+# config.py also adds ../algorithm to the path; this keeps other entry points working too.
+ENV PYTHONPATH=/app/backend:/app/algorithm
 
 RUN mkdir -p patterns uploads data
 

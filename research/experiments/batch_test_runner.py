@@ -34,7 +34,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.path.join(_REPO, "backend")]
 # ---------------------------------------------------------------------------
 # Bootstrap: add the Production folder to sys.path so all local modules
 # (cdp_engine, cdp_analytics, cdp_batch_pdf, config) can be imported.

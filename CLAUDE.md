@@ -25,23 +25,27 @@ Rules that apply to anything built here:
 - The name overlap ("truescan") is naming only. Treat it as an unrelated
   codebase.
 
-## Status: empty container
+## Layout
 
-Nothing has been built here yet. There is no stack, no framework and no build
-step chosen. Don't scaffold a project, pick a framework, or invent a structure
-until Ayan says what this is meant to be.
+The PhoneCDP / TrueScan anti-counterfeit system, organised by area (2026-12-15).
+See `README.md` for how to run each part.
 
 ```
-~/Truescan_Engine/                          top-level project folder
-└── Truescan_EngineProd/                    this workspace
-    ├── CLAUDE.md                           this file
-    ├── .gitignore
-    ├── .vscode/tasks.json                  local preview task (port 8002)
-    └── Truescan_EngineProd.code-workspace  open this in VS Code
+Truescan_EngineProd/
+├── algorithm/    CDP engine: pattern generation, DataMatrix seed codes, verification
+├── backend/      FastAPI server (deploys): app.py, api/ routers, auth, database, Dockerfile
+├── frontend/
+│   ├── webapp/     shopper scanner app (React)
+│   └── dashboard/  brand / partner / godmode dashboard (React)
+├── research/
+│   ├── notes/        research write-ups and test reports
+│   └── experiments/  diagnostic and batch-test scripts
+├── docs/         system documentation (ENGINE_MAP.md, DOCUMENTATION.md)
+└── render.yaml   Render deploy blueprint (builds backend/Dockerfile from the repo root)
 ```
 
-The workspace points at this folder, so anything added or cloned in as a
-subfolder shows up automatically.
+`backend/config.py` adds `algorithm/` to the Python path, so the server imports
+the engine modules by plain name (`from cdp_engine import ...`).
 
 ## To fill in once the work starts
 

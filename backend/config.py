@@ -1,4 +1,5 @@
 import os
+import sys
 
 # Load a local .env if present so `python app.py` picks up credentials the
 # same way Render's dashboard env vars do. Optional: in the container the
@@ -10,6 +11,14 @@ except ImportError:
     pass
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# The CDP algorithm (cdp_engine, calibration, seam_band, ...) lives in ../algorithm.
+# app.py imports this module first, so putting that folder on the path here lets the
+# server import those modules by their plain names, exactly as before the split.
+ALGORITHM_DIR = os.path.join(os.path.dirname(BASE_DIR), "algorithm")
+if ALGORITHM_DIR not in sys.path:
+    sys.path.insert(0, ALGORITHM_DIR)
+
 PATTERNS_DIR = os.path.join(BASE_DIR, "patterns")
 UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 DATA_DIR = os.path.join(BASE_DIR, "data")

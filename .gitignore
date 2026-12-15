@@ -9,18 +9,18 @@ venv/
 .env
 
 # ── Runtime data ──────────────────────────────────────────────
-data/*.db
-data/localdb/
-data/localcdn/
-data/aligned_*.png
-data/reference_*.png
-data/roi_*.png
-data/tmp*
-uploads/*
-patterns/*
-!uploads/.gitkeep
-!patterns/.gitkeep
-!data/.gitkeep
+backend/data/*.db
+backend/data/localdb/
+backend/data/localcdn/
+backend/data/aligned_*.png
+backend/data/reference_*.png
+backend/data/roi_*.png
+backend/data/tmp*
+backend/uploads/*
+backend/patterns/*
+!backend/uploads/.gitkeep
+!backend/patterns/.gitkeep
+!backend/data/.gitkeep
 
 # ── Generated reports ───────────────────────────────────────────
 *.pdf
@@ -31,10 +31,10 @@ debug_images/
 debugging/
 archive/
 
-# ── Tests: keep the scripts, drop the generated output ─────────
-tests/*
-!tests/*.py
-!tests/*.md
+# ── Research experiments: keep the scripts, drop the generated output
+research/experiments/*
+!research/experiments/*.py
+!research/experiments/*.md
 branch_structure.json
 graphify-out/
 temp_auto_push.bat

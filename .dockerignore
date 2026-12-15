@@ -1,20 +1,23 @@
-__pycache__
-*.pyc
+# Build context is the repo root; only backend/ and algorithm/ go into the image.
 .git
 .gitignore
+.vscode
+.claude
 *.md
-data/*.db
-uploads/*
-patterns/*
-.git
-data
+__pycache__
+*.pyc
+.env
+
+# Not part of the server image
+frontend
+research
+docs
+graphify-out
 scratch
-uploads
 debug_images
 debugging
-tests
-docs
-*.pyc
-__pycache__
-.claude
-tests/batch_test_results
+
+# Runtime data created by the server
+backend/data
+backend/uploads
+backend/patterns/*

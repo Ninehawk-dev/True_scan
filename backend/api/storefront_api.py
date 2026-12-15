@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import config
 from auth import current_account
-from brand_api import brand_scope
+from api.brand_api import brand_scope
 from database import destroy_cloudinary, get_db, get_next_id, upload_to_cloudinary
 
 router = APIRouter()

@@ -19,7 +19,7 @@ from artwork import (MAX_ARTWORK_BYTES, MIN_GUTTER_MM, MIN_MARGIN_MM, PAPERS, PA
                      build_print_pdf, build_sheet_pdf, describe_pdf, footprint_mm, sheet_defaults, sheet_layout,
                      validate_placement)
 from auth import current_account
-from brand_api import _label_tools, brand_scope
+from api.brand_api import _label_tools, brand_scope
 from database import download_raw_file, get_db, get_next_id, reserve_ids, upload_raw_file
 
 router = APIRouter()

@@ -18,7 +18,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 
 import calibration
 import config
-from brand_api import active_offer_for, brand_name_for
+from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
 from database import get_db, get_next_id, upload_to_cloudinary
 

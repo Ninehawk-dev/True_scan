@@ -7,7 +7,8 @@ Captures the Step 2b crop (pre-fine-align) and the Step 2c crop
 """
 
 import sys, os, io, logging
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+_REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.path.join(_REPO, "backend")]
 
 import cv2
 import numpy as np

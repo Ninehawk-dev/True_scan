@@ -25,14 +25,14 @@ from database import (
 )
 from cdp_engine import generate_pattern, verify_pattern, verify_pattern_legacy
 from auth import ensure_sample_brand, install_auth, sample_brand_id
-from brand_api import active_offer_for, brand_name_for, clean_location, register_label_tools, router as brand_router
-from godmode_api import router as godmode_router
-from calibration_api import router as calibration_router
-from print_api import router as print_router
-from publish_api import router as publish_router
-from recall_api import router as recall_router
-from seam_api import router as seam_router
-from storefront_api import router as storefront_router
+from api.brand_api import active_offer_for, brand_name_for, clean_location, register_label_tools, router as brand_router
+from api.godmode_api import router as godmode_router
+from api.calibration_api import router as calibration_router
+from api.print_api import router as print_router
+from api.publish_api import router as publish_router
+from api.recall_api import router as recall_router
+from api.seam_api import router as seam_router
+from api.storefront_api import router as storefront_router
 
 app = FastAPI(title="PhoneCDP", version="1.0.0")
 

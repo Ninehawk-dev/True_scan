@@ -9,7 +9,8 @@ Question: does zxing-cpp return corners at the outer pixel-boundary of the
 outermost module, or at the pixel-center of that module?
 """
 import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+_REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.path.join(_REPO, "backend")]
 
 import numpy as np
 import cv2

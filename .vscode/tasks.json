@@ -4,7 +4,7 @@
     {
       "label": "TrueScan UI (port 8002)",
       "type": "shell",
-      "command": "python3 ui/serve.py",
+      "command": "python3 backend/ui/serve.py",
       "options": {
         "cwd": "${workspaceFolder}"
       },

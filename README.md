@@ -1,0 +1,59 @@
+# TrueScan Engine (PhoneCDP)
+
+Anti-counterfeit labels that a shopper checks with a phone camera. Each label carries a
+printed copy-detection pattern plus two DataMatrix codes; the engine reads the codes,
+regenerates the original pattern from its seed, and scores the photo to tell a genuine
+print from a copy.
+
+## Layout
+
+| Folder | What it is |
+|---|---|
+| `algorithm/` | The CDP engine. `cdp_engine.py` (generation, DataMatrix seed encoding, alignment, the four scoring tests, verdict), `calibration.py` (fits a better decision rule from labelled scans), `seam_band.py` (tamper-evident seal band), `cdp_analytics.py` (per-block plots and PDF report), `dm_color_config.py`. |
+| `backend/` | The FastAPI server that deploys. `app.py` (patterns, labels, `/api/verify`), `api/` (one router per area: brand, godmode, print, recall, storefront, calibration, publish, seam), `auth.py`, `database.py` + `local_db.py` (MongoDB with offline JSON fallback), `artwork.py` (print PDFs), plus the legacy admin UI in `templates/`, `static/` and `ui/`. |
+| `frontend/webapp/` | Shopper app: scan, verdict, product details, warranty, report a fake; calibration and seal-check benches. |
+| `frontend/dashboard/` | Staff dashboard for brands, printing partners and Godmode. |
+| `research/notes/` | Research write-ups: counterfeit discrimination, DataMatrix sizing, branch changes, test cases, Phase 1 test report. |
+| `research/experiments/` | Diagnostic and batch-test scripts run against the engine. Not part of the server. |
+| `docs/` | System documentation. `ENGINE_MAP.md` is the closest to the current code; `DOCUMENTATION.md` describes an older version. |
+
+The server imports the engine by plain module name. `backend/config.py` puts `algorithm/`
+on the Python path, so run the server from `backend/`.
+
+## Run
+
+**Backend** (Python 3.11):
+
+```bash
+cd backend
+pip install -r requirements.txt
+cp .env.example .env      # leave values blank to run offline
+python app.py             # http://localhost:8000
+```
+
+**Backend in Docker** (build from the repo root, because the image needs `algorithm/` too):
+
+```bash
+docker build -f backend/Dockerfile -t truescan-engine .
+docker run -p 8000:8000 truescan-engine
+```
+
+**Frontends** (each is its own npm project):
+
+```bash
+cd frontend/webapp        # or frontend/dashboard
+npm install
+npm run dev               # npm run build, npm run test
+```
+
+Point a frontend at the engine with `VITE_API_BASE_URL`; without it the webapp runs on
+mock data.
+
+**Research scripts** add `algorithm/` and `backend/` to their own path, so run them from
+anywhere, e.g. `python research/experiments/batch_test_runner.py`.
+
+## Deploy
+
+`render.yaml` deploys the backend as a Docker web service, building `backend/Dockerfile`
+with the repo root as the build context. The two frontends are separate static sites;
+their root directories are `frontend/webapp` and `frontend/dashboard`.
