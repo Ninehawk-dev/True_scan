@@ -20,14 +20,14 @@ function SheetPreview({ config, sheet, placement }: { config: ArtworkConfig; she
   return (
     <svg
       viewBox={`0 0 ${layout.paper_width_mm} ${layout.paper_height_mm}`}
-      style={{ width: '100%', maxWidth: 260, height: 'auto', border: '1px solid var(--line)', background: 'var(--surface)' }}
+      style={{ width: '100%', maxWidth: 260, height: 'auto', border: '1px solid var(--line)', background: 'var(--paper)' }}
       role="img"
       aria-label={`${layout.columns} by ${layout.rows} labels on ${sheet.paper}`}
     >
       {slots.map((slot, i) => (
         <g key={i}>
           <rect x={slot.x} y={slot.y} width={layout.label_width_mm} height={layout.label_height_mm}
-                fill="var(--fill)" stroke="var(--line-strong)" strokeWidth={0.4} />
+                fill="var(--paper-cell)" stroke="var(--paper-note)" strokeWidth={0.4} />
           <rect x={slot.x + placement.x_mm * layout.scale} y={slot.y + placement.y_mm * layout.scale}
                 width={foot} height={foot} fill="var(--proof)" opacity={0.75} />
         </g>

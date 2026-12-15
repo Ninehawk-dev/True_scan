@@ -4,7 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
     <title>TrueScan Dashboard</title>
+    <script>
+      // Apply a saved theme before the first paint, so a dark-mode user never sees a white flash.
+      try {
+        var t = localStorage.getItem('userdashboard.theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
@@ -34,14 +42,15 @@
           if (!root || root.childNodes.length) return;
           var box = document.createElement('div');
           box.setAttribute('role', 'alert');
-          box.style.cssText = 'font:15px/1.5 system-ui,sans-serif;max-width:560px;margin:15vh auto;padding:20px;border:1px solid #d8dad3;border-radius:12px;background:#fffefa;color:#1b201e';
+          var dark = document.documentElement.getAttribute('data-theme') === 'dark' || (!document.documentElement.getAttribute('data-theme') && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          box.style.cssText = 'font:15px/1.5 system-ui,sans-serif;max-width:560px;margin:15vh auto;padding:20px;border:1px solid ' + (dark ? '#272e39;background:#161a21;color:#eceff4' : '#e3e6ed;background:#ffffff;color:#12161c') + ';border-radius:16px';
           var h = document.createElement('b');
           h.textContent = "TrueScan couldn't start in this browser.";
           var p = document.createElement('p');
           p.style.cssText = 'margin:8px 0';
           p.textContent = 'Reload the page. If this stays, send this text to the TrueScan team:';
           var pre = document.createElement('pre');
-          pre.style.cssText = 'white-space:pre-wrap;word-break:break-word;font-size:12.5px;background:#ebebe5;padding:10px;border-radius:8px;margin:0';
+          pre.style.cssText = 'white-space:pre-wrap;word-break:break-word;font-size:12.5px;background:' + (dark ? '#232a35' : '#eceff4') + ';padding:10px;border-radius:8px;margin:0';
           pre.textContent = (problems.length ? problems.join('\n') : 'No error was reported (the script may have been blocked).') + '\n' + navigator.userAgent + '\n' + location.href;
           var a = document.createElement('a');
           a.href = location.href;

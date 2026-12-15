@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import CodeField, { CODE_READY } from '../components/CodeField';
+import ThemeSwitch from '../components/ThemeSwitch';
 import { RegMark } from '../components/ui';
 import { errorText } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -104,6 +105,9 @@ export default function SignIn() {
 
   return (
     <div className="center-page">
+      <div className="theme-corner">
+        <ThemeSwitch />
+      </div>
       <form className="signin panel" onSubmit={submit} noValidate style={{ padding: 24 }}>
         <div className="mark">
           <RegMark />

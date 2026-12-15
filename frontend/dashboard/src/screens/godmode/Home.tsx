@@ -1,7 +1,8 @@
-import { ArrowRight, Building2, CheckCircle2, Factory, Printer, ScrollText, ServerCog, ShieldAlert, Users } from 'lucide-react';
+import { ArrowRight, BarChart3, Building2, CheckCircle2, ChevronRight, Layers, Plus, Printer, QrCode, ScanLine, ScrollText, ServerCog, ShieldAlert, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import ScanChart from '../../components/ScanChart';
+import StatTile from '../../components/StatTile';
 import { ErrorNote, Loading, PageHead } from '../../components/ui';
 import { request } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
@@ -22,7 +23,7 @@ const ICONS: Record<string, ReactNode> = {
 const CTA: Record<string, string> = {
   presses: 'Review',
   mfa: 'See people',
-  orphans: 'Open',
+  orphans: 'See brands',
   unaccounted: 'Look',
   dead: 'Look',
   audit: 'Look',
@@ -44,14 +45,14 @@ export default function GodmodeHome() {
     <>
       <PageHead
         title={first ? `Welcome, ${first}` : 'Welcome'}
-        description="Everything on the platform at a glance, and anything that needs a decision from you."
+        description="Everything on the TrueScan platform at a glance, and anything that needs a decision from you."
         actions={
           <>
             <Link className="btn" to="/godmode/vendors">
-              <Factory size={16} /> Add a printing vendor
+              <Printer size={16} /> Add a printing vendor
             </Link>
             <Link className="btn primary" to="/godmode/brands?new=1">
-              <Building2 size={16} /> Create a brand
+              <Plus size={16} /> Create brand
             </Link>
           </>
         }
@@ -62,55 +63,77 @@ export default function GodmodeHome() {
         {data ? (
           <>
             <div className="kpis four">
-              <div className="kpi">
-                <span className="k">Brands</span>
-                <span className="v">{formatNumber(data.totals.brands)}</span>
-                <span className="d">{data.totals.brands_suspended ? `${data.totals.brands_suspended} suspended · ` : ''}{plural(data.totals.people, 'person', 'people')} on the platform</span>
-              </div>
-              <div className="kpi">
-                <span className="k">Printing vendors</span>
-                <span className="v">{formatNumber(data.totals.vendors)}</span>
-                <span className="d">{data.totals.vendors_suspended ? `${data.totals.vendors_suspended} suspended` : 'all active'}</span>
-              </div>
-              <div className="kpi">
-                <span className="k">Labels made</span>
-                <span className="v">{formatNumber(data.totals.labels)}</span>
-                <span className="d">across all brands</span>
-              </div>
-              <div className="kpi">
-                <span className="k">Shopper scans</span>
-                <span className="v">{formatNumber(data.totals.scans_30d)}</span>
-                <span className="d">in the last 30 days</span>
-              </div>
+              <StatTile
+                tone="green"
+                icon={<Layers size={22} />}
+                label="Brands"
+                value={formatNumber(data.totals.brands)}
+                detail={`${data.totals.brands_suspended ? `${data.totals.brands_suspended} suspended · ` : ''}${plural(data.totals.people, 'person', 'people')} across them`}
+              />
+              <StatTile
+                icon={<Printer size={22} />}
+                label="Printing vendors"
+                value={formatNumber(data.totals.vendors)}
+                detail={data.totals.vendors_suspended ? `${data.totals.vendors_suspended} suspended` : 'all active'}
+              />
+              <StatTile tone="amber" icon={<QrCode size={22} />} label="Labels made" value={formatNumber(data.totals.labels)} detail="across all brands" />
+              <StatTile tone="blue" icon={<ScanLine size={22} />} label="Shopper scans" value={formatNumber(data.totals.scans_30d)} detail="in the last 30 days" />
             </div>
 
-            <section className="panel" aria-labelledby="attention-title">
-              <header>
-                <h3 id="attention-title">Needs your attention</h3>
-              </header>
-              {data.attention.length === 0 ? (
-                <p className="allclear">
-                  <CheckCircle2 size={18} /> All clear. Nothing is waiting on you.
-                </p>
-              ) : (
-                <ul className="attn">
-                  {data.attention.map((item) => (
-                    <li key={item.key} className={item.tone}>
-                      <span className="ico" aria-hidden="true">
-                        {ICONS[item.key] ?? <ShieldAlert size={18} />}
-                      </span>
-                      <div>
-                        <b>{item.title}</b>
-                        <p className="small muted">{item.detail}</p>
-                      </div>
-                      <Link className="btn small" to={item.to}>
-                        {CTA[item.key] ?? 'Open'} <ArrowRight size={14} />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            <div className="grid split">
+              <section className="panel" aria-labelledby="attention-title">
+                <header>
+                  <h3 id="attention-title">Needs your action</h3>
+                  {data.attention.length > 0 ? <span className="count-chip">{plural(data.attention.length, 'thing')}</span> : null}
+                </header>
+                {data.attention.length === 0 ? (
+                  <p className="allclear">
+                    <CheckCircle2 size={18} /> All clear. Nothing is waiting on you.
+                  </p>
+                ) : (
+                  <ul className="attn">
+                    {data.attention.map((item) => (
+                      <li key={item.key} className={item.tone}>
+                        <span className="ico" aria-hidden="true">
+                          {ICONS[item.key] ?? <ShieldAlert size={18} />}
+                        </span>
+                        <div>
+                          <b>{item.title}</b>
+                          <p className="small muted">{item.detail}</p>
+                        </div>
+                        <Link className="btn small" to={item.to}>
+                          {CTA[item.key] ?? 'Open'} <ArrowRight size={14} />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <div className="stack">
+                <section className="panel" aria-labelledby="latest-title">
+                  <header>
+                    <h3 id="latest-title">Latest activity</h3>
+                    <Link className="text-link" to="/godmode/activity" aria-label="Open the activity log">
+                      <ChevronRight size={18} />
+                    </Link>
+                  </header>
+                  <p className="small muted">
+                    <b>{plural(data.totals.scans_30d, 'shopper scan')}</b> in the last 30 days.
+                  </p>
+                </section>
+                <section className="panel" aria-labelledby="verify-title">
+                  <header>
+                    <h3 id="verify-title">Verification overview</h3>
+                    <BarChart3 size={20} aria-hidden="true" style={{ color: 'var(--muted)' }} />
+                  </header>
+                  <p className="small muted" style={{ marginBottom: 10 }}>
+                    Overview of product verifications (shopper scans), all brands.
+                  </p>
+                  {empty ? null : <ScanChart series={data.series} />}
+                </section>
+              </div>
+            </div>
 
             {empty ? (
               <section className="panel" aria-labelledby="start-title">
@@ -129,47 +152,51 @@ export default function GodmodeHome() {
                   </li>
                 </ol>
               </section>
-            ) : (
-              <section className="panel" aria-labelledby="platform-scans-title">
-                <header>
-                  <h3 id="platform-scans-title">Shopper scans, all brands</h3>
-                  <span className="muted">Last 30 days</span>
-                </header>
-                <ScanChart series={data.series} />
-              </section>
-            )}
+            ) : null}
           </>
         ) : null}
 
         {brandRows.length > 0 ? (
           <section className="panel" aria-labelledby="open-title">
             <header>
-              <h3 id="open-title">Brands</h3>
+              <h3 id="open-title">Your brands</h3>
               <Link className="text-link" to="/godmode/brands">
                 All brands <ArrowRight size={14} />
               </Link>
             </header>
-            <p className="small muted" style={{ marginBottom: 6 }}>
-              Open a brand's record, or its dashboard exactly as its team sees it. Changes there act on its real data.
-            </p>
-            <div className="list">
-              {brandRows.slice(0, 6).map((b) => (
-                <div key={b.id}>
-                  <span>
-                    <Link to={`/godmode/brands/${b.id}`}>
-                      <b>{b.name}</b>
-                    </Link>
-                    <span className="small muted">
-                      {' '}
-                      · {plural(b.labels, 'label')} · {plural(b.scans_30d, 'scan')} this month
-                      {b.status === 'suspended' ? ' · suspended' : ''}
-                    </span>
-                  </span>
-                  <button type="button" className="btn small" onClick={() => void openBrand(b)}>
-                    Open dashboard
-                  </button>
-                </div>
-              ))}
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Brand</th>
+                    <th>Labels made</th>
+                    <th>Scans this month</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {brandRows.slice(0, 6).map((b, i) => (
+                    <tr key={b.id} className={b.status === 'suspended' ? 'dim' : undefined}>
+                      <td>
+                        <span className="org">
+                          <span className={`org-mark c${i % 4}`} aria-hidden="true">
+                            {b.name.trim().charAt(0).toUpperCase() || '?'}
+                          </span>
+                          <Link to={`/godmode/brands/${b.id}`}>{b.name}</Link>
+                          {b.status === 'suspended' ? <span className="small muted">suspended</span> : null}
+                        </span>
+                      </td>
+                      <td className="num">{formatNumber(b.labels)}</td>
+                      <td className="num">{formatNumber(b.scans_30d)}</td>
+                      <td>
+                        <button type="button" className="btn small" aria-label="Open dashboard" onClick={() => void openBrand(b)}>
+                          Open <ArrowRight size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </section>
         ) : null}

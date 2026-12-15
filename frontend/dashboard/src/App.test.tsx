@@ -139,11 +139,15 @@ describe('UserDashboard access', () => {
     expect(await screen.findByText('1 press waiting for your approval')).toBeInTheDocument();
     expect(screen.getByText('1 organisation with no active admin')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Dashboard sections' });
-    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
-    for (const name of ['Brands', 'Printing vendors', 'Print jobs', 'Signals', 'Press approvals', 'People & access', 'Activity log', 'System & security']) {
+    expect(within(nav).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page');
+    for (const name of ['All brands', 'Printing vendors', 'Print jobs', 'Signals', 'Press approvals', 'People & access', 'Activity log', 'System & security', 'Admin tools']) {
       expect(within(nav).getByRole('link', { name })).toBeInTheDocument();
     }
-    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('PlatformHome');
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('PlatformDashboard');
+    // The design's top bar: workspace, date and time, and an account menu.
+    expect(screen.getByRole('button', { name: /Platform: TrueScan/ })).toBeInTheDocument();
+    expect(screen.getByLabelText('Current date and time')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Account menu/ })).toBeInTheDocument();
   });
 
   it('keeps vendor admins on their own home, with print jobs, presses, team and activity', async () => {

@@ -2,6 +2,7 @@ import * as L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useEffect, useRef } from 'react';
 import { formatCoords, formatDateTime } from '../lib/format';
+import { useTheme } from '../lib/theme';
 import type { MapPoint } from '../lib/types';
 
 function escapeHtml(text: string): string {
@@ -18,6 +19,8 @@ export default function ScanMap({ points, short = false, showAccuracy = false }:
   const signature = points.map((p) => `${p.lat},${p.lng},${p.genuine ? 1 : 0},${p.accuracy_m ?? ''}`).join('|');
   const pointsRef = useRef(points);
   pointsRef.current = points;
+  // Pin colours are read from the theme tokens when the map is drawn, so redraw when the theme changes.
+  const { resolved } = useTheme();
 
   useEffect(() => {
     const el = ref.current;
@@ -53,7 +56,7 @@ export default function ScanMap({ points, short = false, showAccuracy = false }:
     return () => {
       map.remove();
     };
-  }, [signature, showAccuracy]);
+  }, [signature, showAccuracy, resolved]);
 
   if (points.length === 0) {
     return (

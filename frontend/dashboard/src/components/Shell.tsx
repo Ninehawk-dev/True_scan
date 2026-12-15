@@ -25,9 +25,9 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { ROLE_LABELS } from '../lib/format';
 import { useSession } from '../lib/session';
 import type { Permission } from '../lib/types';
+import { Clock, UserMenu, WorkspacePill } from './TopBar';
 import { BrandMark } from './ui';
 
 export interface BrandLink {
@@ -53,43 +53,44 @@ export const BRAND_LINKS: BrandLink[] = [
   { to: '/brand/activity', label: 'Activity', group: 'Manage', adminOnly: true },
 ];
 
-const ICONS: Record<string, ReactNode> = {
-  '/brand/overview': <LayoutDashboard size={17} />,
-  '/brand/scans': <ScanLine size={17} />,
-  '/brand/alerts': <ShieldAlert size={17} />,
-  '/brand/products': <Package size={17} />,
-  '/brand/bulk': <Layers size={17} />,
-  '/brand/recalls': <Undo2 size={17} />,
-  '/brand/warranties': <ShieldCheck size={17} />,
-  '/brand/offers': <Megaphone size={17} />,
-  '/brand/shopper-screen': <Smartphone size={17} />,
-  '/brand/vendors': <Factory size={17} />,
-  '/brand/team': <Users size={17} />,
-  '/brand/activity': <ScrollText size={17} />,
-  '/godmode': <LayoutDashboard size={17} />,
-  '/godmode/brands': <Building2 size={17} />,
-  '/godmode/print-jobs': <FileText size={17} />,
-  '/godmode/signals': <Radar size={17} />,
-  '/godmode/presses': <BadgeCheck size={17} />,
-  '/godmode/activity': <ScrollText size={17} />,
-  '/godmode/system': <ServerCog size={17} />,
-  '/godmode/vendors': <Factory size={17} />,
-  '/godmode/people': <Users size={17} />,
-  '/godmode/tools': <Wrench size={17} />,
-  '/vendor/home': <LayoutDashboard size={17} />,
-  '/vendor/activity': <ScrollText size={17} />,
-  '/vendor/jobs': <ClipboardList size={17} />,
-  '/vendor/presses': <Printer size={17} />,
-  '/vendor/team': <Users size={17} />,
-  '/change-password': <KeyRound size={17} />,
-};
+const VENDOR_LINKS: { to: string; label: string; adminOnly?: boolean }[] = [
+  { to: '/vendor/home', label: 'Home' },
+  { to: '/vendor/jobs', label: 'Print jobs' },
+  { to: '/vendor/presses', label: 'Presses' },
+  { to: '/vendor/team', label: 'Team', adminOnly: true },
+  { to: '/vendor/activity', label: 'Activity', adminOnly: true },
+];
 
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  const first = parts[0]?.charAt(0) ?? '';
-  const last = parts.length > 1 ? (parts[parts.length - 1]?.charAt(0) ?? '') : '';
-  return (first + last).toUpperCase() || '?';
-}
+const ICONS: Record<string, ReactNode> = {
+  '/brand/overview': <LayoutDashboard size={18} />,
+  '/brand/scans': <ScanLine size={18} />,
+  '/brand/alerts': <ShieldAlert size={18} />,
+  '/brand/products': <Package size={18} />,
+  '/brand/bulk': <Layers size={18} />,
+  '/brand/recalls': <Undo2 size={18} />,
+  '/brand/warranties': <ShieldCheck size={18} />,
+  '/brand/offers': <Megaphone size={18} />,
+  '/brand/shopper-screen': <Smartphone size={18} />,
+  '/brand/vendors': <Factory size={18} />,
+  '/brand/team': <Users size={18} />,
+  '/brand/activity': <ScrollText size={18} />,
+  '/godmode': <LayoutDashboard size={18} />,
+  '/godmode/brands': <Building2 size={18} />,
+  '/godmode/print-jobs': <FileText size={18} />,
+  '/godmode/signals': <Radar size={18} />,
+  '/godmode/presses': <BadgeCheck size={18} />,
+  '/godmode/activity': <ScrollText size={18} />,
+  '/godmode/system': <ServerCog size={18} />,
+  '/godmode/vendors': <Printer size={18} />,
+  '/godmode/people': <Users size={18} />,
+  '/godmode/tools': <Wrench size={18} />,
+  '/vendor/home': <LayoutDashboard size={18} />,
+  '/vendor/activity': <ScrollText size={18} />,
+  '/vendor/jobs': <ClipboardList size={18} />,
+  '/vendor/presses': <Printer size={18} />,
+  '/vendor/team': <Users size={18} />,
+  '/change-password': <KeyRound size={18} />,
+};
 
 const GODMODE_PAGES: [string, string[]][] = [
   ['/godmode/brands/', ['Organisations', 'Brands', 'Record']],
@@ -99,10 +100,10 @@ const GODMODE_PAGES: [string, string[]][] = [
   ['/godmode/print-jobs', ['Operations', 'Print jobs']],
   ['/godmode/signals', ['Operations', 'Signals']],
   ['/godmode/presses', ['Operations', 'Press approvals']],
-  ['/godmode/people', ['Security', 'People & access']],
-  ['/godmode/activity', ['Security', 'Activity log']],
-  ['/godmode/system', ['Security', 'System & security']],
-  ['/godmode/tools', ['Tools', 'Admin tools']],
+  ['/godmode/people', ['Management', 'People & access']],
+  ['/godmode/activity', ['Management', 'Activity log']],
+  ['/godmode/system', ['Management', 'System & security']],
+  ['/godmode/tools', ['Management', 'Admin tools']],
 ];
 
 /** Where you are on the Godmode side, as a trail: Platform › section › page. */
@@ -110,7 +111,7 @@ export function godmodeCrumbs(pathname: string): string[] {
   const hit = GODMODE_PAGES.find(([prefix]) => pathname.startsWith(prefix));
   if (hit) return ['Platform', ...hit[1]];
   if (pathname === '/change-password') return ['Platform', 'Change password'];
-  return ['Platform', 'Home'];
+  return ['Platform', 'Dashboard'];
 }
 
 function Item({ to, children, end }: { to: string; children: ReactNode; end?: boolean }) {
@@ -129,25 +130,22 @@ export default function Shell() {
   if (!account) return null;
   const role = account.role;
   const brandLinks = BRAND_LINKS.filter((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
+  const vendorLinks = VENDOR_LINKS.filter((link) => (link.adminOnly ? isVendorAdmin : true));
 
-  const title =
-    role === 'godmode'
-      ? viewBrand?.name ?? 'TrueScan'
-      : isVendor
-        ? account.vendor_name || account.company || account.name || account.username
-        : account.brand_name ?? 'Your brand';
-  const subtitle =
-    role === 'godmode'
-      ? viewBrand
-        ? 'Viewing as Godmode'
-        : 'Godmode · all brands'
-      : `${ROLE_LABELS[role]} · ${account.name || account.username}`;
-
-  const who = account.name || account.username;
+  /** The page you are on, named the way the sidebar names it. */
+  const here = (links: { to: string; label: string }[]) => links.find((l) => location.pathname.startsWith(l.to))?.label;
   const crumbs =
     role === 'godmode' && !viewBrand
       ? godmodeCrumbs(location.pathname)
-      : [isVendor ? 'Printing vendor' : 'Brand workspace', title];
+      : [
+          isVendor ? 'Printing vendor' : 'Brand workspace',
+          location.pathname === '/change-password' ? 'Change password' : (here(isVendor ? vendorLinks : brandLinks) ?? 'Home'),
+        ];
+
+  const leave = async () => {
+    await signOut();
+    navigate('/sign-in', { replace: true });
+  };
 
   return (
     <div className="app">
@@ -155,36 +153,26 @@ export default function Shell() {
         <div className="logo">
           <BrandMark />
           <span className="wordmark">
-            TrueScan<span>.</span>
+            TrueScan
+            <small>Product Identity Platform</small>
           </span>
-        </div>
-        <div className="brandline">
-          <span className="workspace-mark" aria-hidden="true">
-            <Building2 size={17} />
-          </span>
-          <div>
-            <b>{title}</b>
-            <small>{subtitle}</small>
-          </div>
         </div>
         {role === 'godmode' ? (
           <>
-            <div className="group">Overview</div>
+            <div className="group">Platform</div>
             <Item to="/godmode" end>
-              Home
+              Dashboard
             </Item>
-            <div className="group">Organisations</div>
-            <Item to="/godmode/brands">Brands</Item>
+            <Item to="/godmode/brands">All brands</Item>
             <Item to="/godmode/vendors">Printing vendors</Item>
             <div className="group">Operations</div>
             <Item to="/godmode/print-jobs">Print jobs</Item>
             <Item to="/godmode/signals">Signals</Item>
             <Item to="/godmode/presses">Press approvals</Item>
-            <div className="group">Security</div>
+            <div className="group">Management</div>
             <Item to="/godmode/people">People &amp; access</Item>
             <Item to="/godmode/activity">Activity log</Item>
             <Item to="/godmode/system">System &amp; security</Item>
-            <div className="group">Tools</div>
             <Item to="/godmode/tools">Admin tools</Item>
           </>
         ) : null}
@@ -201,24 +189,19 @@ export default function Shell() {
         ) : null}
         {isVendor ? (
           <>
-            <Item to="/vendor/home">Home</Item>
-            <Item to="/vendor/jobs">Print jobs</Item>
-            <Item to="/vendor/presses">Presses</Item>
-            {isVendorAdmin ? <Item to="/vendor/team">Team</Item> : null}
-            {isVendorAdmin ? <Item to="/vendor/activity">Activity</Item> : null}
+            <div className="group">Printing</div>
+            {vendorLinks.map((link) => (
+              <Item key={link.to} to={link.to}>
+                {link.label}
+              </Item>
+            ))}
           </>
         ) : null}
         <div className="spacer" />
         <div className="sep" />
         {role !== 'godmode' ? <Item to="/change-password">Change password</Item> : null}
-        <button
-          type="button"
-          onClick={async () => {
-            await signOut();
-            navigate('/sign-in', { replace: true });
-          }}
-        >
-          <LogOut size={17} />
+        <button type="button" onClick={() => void leave()}>
+          <LogOut size={18} />
           Sign out
         </button>
       </nav>
@@ -232,11 +215,10 @@ export default function Shell() {
               </Fragment>
             ))}
           </nav>
-          <div className="who">
-            <span>{who}</span>
-            <span className="avatar" style={{ background: '#e4e9f7' }}>
-              {initials(who)}
-            </span>
+          <div className="top-right">
+            <WorkspacePill />
+            <Clock />
+            <UserMenu onSignOut={() => void leave()} />
           </div>
         </header>
         <main className="main" id="main">

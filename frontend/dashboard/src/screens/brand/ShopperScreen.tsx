@@ -39,7 +39,7 @@ function Preview({ settings, product, brand }: { settings: Storefront; product: 
           <img src={settings.images[0]?.url} alt="" style={{ width: '100%', borderRadius: 8 }} />
         ) : null}
         {on && settings.show_video && settings.video_id ? (
-          <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', background: 'var(--ink)' }}>
+          <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', background: '#12161c' }}>
             <img src={`https://i.ytimg.com/vi/${settings.video_id}/hqdefault.jpg`} alt="" style={{ width: '100%', display: 'block', opacity: 0.9 }} />
             <span style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', fontSize: 22, color: '#fff' }}>▶</span>
           </div>
