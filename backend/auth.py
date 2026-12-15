@@ -33,7 +33,11 @@ import mfa
 import ratelimit
 from database import get_db, get_next_id
 from netutil import client_ip
-from observability import error_response
+from observability import ApiError, error_response
+
+# A wrong authenticator code is a 401 too, but it must not read as "your session ended": the
+# dashboard keys off this code to tell the two apart.
+_BAD_CODE = "That code didn't work. Check the code and your phone's clock, then try again."
 
 SESSION_COOKIE = "ts_session"
 PERMISSIONS = ("labels", "scans", "warranties", "offers")
@@ -344,8 +348,18 @@ def login(body: LoginBody, request: Request):
     return _signed_in(request, account, create_session(account))
 
 
+def account_out(account: dict) -> dict:
+    """The account as the dashboard sees it: names, plus what it may do and whether MFA is set up."""
+    shown = with_brand_name(account)
+    if shown.get("vendor_id") is not None:
+        vendor = get_db().vendors.find_one({"id": shown["vendor_id"]}, {"_id": 0, "name": 1})
+        shown = {**shown, "vendor_name": vendor.get("name") if vendor else None}
+    return {**shown, "mfa_required": mfa.required_for(account), "mfa_enrolled": mfa.is_enrolled(account),
+            "permissions_granted": authz.permissions_of(account)}
+
+
 def _signed_in(request: Request, account: dict, token: str) -> JSONResponse:
-    response = JSONResponse({"token": token, "account": with_brand_name(account)})
+    response = JSONResponse({"token": token, "account": account_out(account)})
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(SESSION_COOKIE, token, max_age=config.SESSION_TTL_HOURS * 3600,
                         httponly=True, secure=secure, samesite="lax", path="/")
@@ -370,7 +384,7 @@ def mfa_verify(body: MfaVerifyBody, request: Request):
         raise HTTPException(401, "That sign-in expired. Start again.")
     if not mfa.check_code(account, body.code):
         audit.record(request, "auth.mfa.failed", account["username"], actor=account)
-        raise HTTPException(401, "That code didn't work. Check the code and your phone's clock, then try again.")
+        raise ApiError(401, _BAD_CODE, "invalid_code")
     db.sessions.delete_one({"token_hash": ticket["token_hash"]})
     audit.record(request, "auth.login", account["username"], actor=account, after={"mfa": True})
     return _signed_in(request, account, create_session(account, mfa=True))
@@ -400,7 +414,7 @@ def mfa_confirm(body: MfaCodeBody, request: Request):
     if account is None:
         raise HTTPException(401, "Sign in required")
     if not mfa.confirm_enrolment(account, body.code):
-        raise HTTPException(401, "That code didn't match. Check the code and your phone's clock, then try again.")
+        raise ApiError(401, _BAD_CODE, "invalid_code")
     _mark_session_mfa(request)
     audit.record(request, "auth.mfa.enrolled", account["username"])
     return {"ok": True}
@@ -415,7 +429,7 @@ def mfa_stepup(body: MfaCodeBody, request: Request):
     if not mfa.required_for(account) or not mfa.is_enrolled(account):
         return {"ok": True}
     if not mfa.check_code(account, body.code):
-        raise HTTPException(401, "That code didn't work. Check the code and your phone's clock, then try again.")
+        raise ApiError(401, _BAD_CODE, "invalid_code")
     _mark_session_mfa(request)
     return {"ok": True}
 
@@ -465,12 +479,7 @@ def me(request: Request):
     account = current_account(request)
     if account is None:
         raise HTTPException(401, "Sign in required")
-    shown = with_brand_name(account)
-    if shown.get("vendor_id") is not None:
-        vendor = get_db().vendors.find_one({"id": shown["vendor_id"]}, {"_id": 0, "name": 1})
-        shown = {**shown, "vendor_name": vendor.get("name") if vendor else None}
-    return {**shown, "mfa_required": mfa.required_for(account), "mfa_enrolled": mfa.is_enrolled(account),
-            "permissions_granted": authz.permissions_of(account)}
+    return account_out(account)
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -490,6 +499,7 @@ _LOGIN_HTML = """<!doctype html>
          font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px; }
   form { width: 100%; max-width: 360px; background: #fff; border: 1px solid #d9dfe7; border-radius: 12px; padding: 28px; display: grid; gap: 14px; }
   h1 { font-size: 22px; margin: 0; }
+  [hidden] { display: none !important; }
   label { font-size: 13px; font-weight: 600; color: #4a5566; display: grid; gap: 5px; }
   input { font: inherit; border: 1px solid #aeb8c5; border-radius: 7px; padding: 9px 11px; }
   input:focus-visible, button:focus-visible { outline: 2px solid #1f3a5f; outline-offset: 2px; }
@@ -506,19 +516,36 @@ _LOGIN_HTML = """<!doctype html>
   {{notice}}
   <label for="username">Username<input id="username" name="username" autocomplete="username" required></label>
   <label for="password">Password<input id="password" name="password" type="password" autocomplete="current-password" required></label>
+  <label for="code" id="code-row" hidden>Code from your authenticator app<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></label>
   <p class="error" id="error" role="alert"></p>
   <button id="submit" type="submit">Sign in</button>
 </form>
 <script>
   const form = document.getElementById('signin');
+  let ticket = null;
+  async function post(path, payload) {
+    const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.detail || 'Sign-in failed.');
+    return body;
+  }
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const button = document.getElementById('submit'), error = document.getElementById('error');
     button.disabled = true; error.textContent = '';
     try {
-      const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: form.username.value, password: form.password.value }) });
-      if (!res.ok) { const body = await res.json().catch(() => ({})); throw new Error(body.detail || 'Sign-in failed.'); }
+      const body = ticket
+        ? await post('/api/auth/mfa/verify', { mfa_token: ticket, code: form.code.value.trim() })
+        : await post('/api/auth/login', { username: form.username.value, password: form.password.value });
+      if (body.mfa_required) {
+        // Right password; this account also needs a code before it gets a session.
+        ticket = body.mfa_token;
+        document.getElementById('code-row').hidden = false;
+        form.password.disabled = true; form.username.disabled = true;
+        form.code.focus();
+        button.disabled = false;
+        return;
+      }
       const next = new URLSearchParams(location.search).get('next') || '/';
       location.href = next.startsWith('/') && !next.startsWith('//') ? next : '/';
     } catch (e) { error.textContent = e.message; button.disabled = false; }

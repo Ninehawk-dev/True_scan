@@ -55,6 +55,34 @@ def test_the_right_code_completes_sign_in(client, db):
     assert client.post("/api/auth/mfa/verify", json={"mfa_token": ticket, "code": _code(secret, 1)}).status_code == 401
 
 
+def test_the_session_it_returns_says_what_the_dashboard_needs(client, db):
+    # Straight after sign-in, before any /me call, the dashboard must know whether to send the
+    # person to set up an authenticator, and what a vendor role may do.
+    doc, secret = _account(db, enrolled=False)
+    account = _login(client, doc["username"]).json()["account"]
+    assert account["mfa_required"] is True and account["mfa_enrolled"] is False
+    vendor, _ = _account(db, role="vendor_admin", brand_id=None, vendor_id=7, enrolled=True)
+    ticket = _login(client, vendor["username"]).json()["mfa_token"]
+    done = client.post("/api/auth/mfa/verify", json={"mfa_token": ticket, "code": _code(_secret_of(db, vendor))}).json()
+    assert done["account"]["mfa_enrolled"] is True and "job:read" in done["account"]["permissions_granted"]
+
+
+def _secret_of(db, doc):
+    import crypto
+    stored = db.accounts.find_one({"id": doc["id"]})
+    return crypto.decrypt(doc["brand_id"], stored["totp_secret_enc"])
+
+
+def test_a_wrong_code_is_marked_so_the_dashboard_does_not_sign_out(client, db):
+    doc, secret = _account(db, enrolled=True)
+    ticket = _login(client, doc["username"]).json()["mfa_token"]
+    bad = client.post("/api/auth/mfa/verify", json={"mfa_token": ticket, "code": "000000"})
+    assert bad.status_code == 401 and bad.json()["code"] == "invalid_code"
+    token = client.post("/api/auth/mfa/verify", json={"mfa_token": ticket, "code": _code(secret)}).json()["token"]
+    stepup = client.post("/api/auth/mfa/stepup", headers={"Authorization": f"Bearer {token}"}, json={"code": "000000"})
+    assert stepup.status_code == 401 and stepup.json()["code"] == "invalid_code"
+
+
 def test_a_wrong_code_does_not(client, db):
     doc, secret = _account(db, enrolled=True)
     ticket = _login(client, doc["username"]).json()["mfa_token"]

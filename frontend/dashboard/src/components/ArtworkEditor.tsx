@@ -1,7 +1,7 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { errorText } from '../lib/api';
-import type { ArtworkConfig, ArtworkPage, PatternSize, Placement, Rotation, SeamBand } from '../lib/types';
+import { MIN_QR_MM, type ArtworkConfig, type ArtworkPage, type PatternSize, type Placement, type QrSpec, type Rotation, type SeamBand } from '../lib/types';
 import { Chip } from './ui';
 
 /** The SecureCode block is 762 units square for a 504-unit pattern (engine layout). */
@@ -99,16 +99,53 @@ export function placementProblem(p: Placement, pages: ArtworkPage[], quietMm = 1
   if (p.x_mm + size > page.width_mm + 1e-6 || p.y_mm + size > page.height_mm + 1e-6) {
     return `The SecureCode (${size.toFixed(1)} mm square) runs off the page. Keep it within ${page.width_mm} × ${page.height_mm} mm.`;
   }
-  if (!p.seam) return null;
-  const band = bandProblem(p.seam, page);
-  if (band) return band;
-  // Printed over each other, neither reads: the bars break up the code's quiet zone, and
-  // the code hides the bars the seal check measures.
-  if (p.x_mm < p.seam.x_mm + p.seam.width_mm && p.seam.x_mm < p.x_mm + size &&
-      p.y_mm < p.seam.y_mm + p.seam.height_mm && p.seam.y_mm < p.y_mm + size) {
-    return 'The SecureCode sits on top of the seal band. Move one of them so they print clear of each other.';
+  if (p.seam) {
+    const band = bandProblem(p.seam, page);
+    if (band) return band;
+    // Printed over each other, neither reads: the bars break up the code's quiet zone, and
+    // the code hides the bars the seal check measures.
+    if (p.x_mm < p.seam.x_mm + p.seam.width_mm && p.seam.x_mm < p.x_mm + size &&
+        p.y_mm < p.seam.y_mm + p.seam.height_mm && p.seam.y_mm < p.y_mm + size) {
+      return 'The SecureCode sits on top of the seal band. Move one of them so they print clear of each other.';
+    }
+  }
+  return p.qr ? qrProblem(p.qr, p, page, quietMm) : null;
+}
+
+const overlaps = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number) =>
+  ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+
+/** Mirrors the engine's QR checks (artwork.py): size, on the page, clear of the code and the band. */
+export function qrProblem(qr: QrSpec, p: Placement, page: ArtworkPage, quietMm = 1): string | null {
+  if (![qr.x_mm, qr.y_mm, qr.size_mm].every(Number.isFinite)) return 'The QR code needs a position and a size in mm.';
+  if (qr.size_mm < MIN_QR_MM) return `The QR code must be at least ${MIN_QR_MM} mm: smaller ones don't scan reliably once printed.`;
+  if (qr.x_mm < 0 || qr.y_mm < 0 || qr.x_mm + qr.size_mm > page.width_mm + 1e-6 || qr.y_mm + qr.size_mm > page.height_mm + 1e-6) {
+    return `The QR code runs off the page. Keep it within ${page.width_mm} × ${page.height_mm} mm.`;
+  }
+  const block = footprintMm(p.size_mm, p.white_backing, quietMm);
+  if (overlaps(qr.x_mm, qr.y_mm, qr.size_mm, qr.size_mm, p.x_mm, p.y_mm, block, block)) {
+    return 'The QR code would print on top of the SecureCode. Move one of them apart.';
+  }
+  const band = p.seam;
+  if (band && overlaps(qr.x_mm, qr.y_mm, qr.size_mm, qr.size_mm, band.x_mm, band.y_mm, band.width_mm, band.height_mm)) {
+    return 'The QR code would print on top of the seal band. Move one of them apart.';
   }
   return null;
+}
+
+/** A QR a little over the minimum, in the first spot that is on the page and clear of the code and the band. */
+export function defaultQr(page: ArtworkPage, p: Placement, quietMm = 1): QrSpec {
+  const size_mm = MIN_QR_MM + 2;
+  const block = footprintMm(p.size_mm, p.white_backing, quietMm);
+  const xs = [p.x_mm + block, p.x_mm - size_mm, 0, page.width_mm - size_mm];
+  const ys = [p.y_mm, 0, page.height_mm - size_mm, p.y_mm + block, p.y_mm - size_mm];
+  for (const y of ys) {
+    for (const x of xs) {
+      const candidate = { x_mm: floor05(Math.max(0, x)), y_mm: floor05(Math.max(0, y)), size_mm };
+      if (!qrProblem(candidate, p, page, quietMm)) return candidate;
+    }
+  }
+  return { x_mm: 0, y_mm: 0, size_mm };
 }
 
 const round05 = (v: number) => Math.round(v * 2) / 2;
@@ -117,9 +154,11 @@ const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(Math.ma
 const normal = (p: Placement): Placement => ({ ...p, white_backing: (p as Partial<Placement>).white_backing ?? true });
 const sameBand = (a?: SeamBand | null, b?: SeamBand | null) =>
   (!a && !b) || Boolean(a && b && a.x_mm === b.x_mm && a.y_mm === b.y_mm && a.width_mm === b.width_mm && a.height_mm === b.height_mm);
+const sameQr = (a?: QrSpec | null, b?: QrSpec | null) =>
+  (!a && !b) || Boolean(a && b && a.x_mm === b.x_mm && a.y_mm === b.y_mm && a.size_mm === b.size_mm);
 const same = (a: Placement, b: Placement) =>
   a.page === b.page && a.x_mm === b.x_mm && a.y_mm === b.y_mm && a.size_mm === b.size_mm && a.rotation === b.rotation &&
-  a.white_backing === b.white_backing && sameBand(a.seam, b.seam);
+  a.white_backing === b.white_backing && sameBand(a.seam, b.seam) && sameQr(a.qr, b.qr);
 
 export interface ArtworkAdapter {
   loadPdf(): Promise<ArrayBuffer>;
@@ -373,6 +412,21 @@ export function PagePreview({ loadPdf, fileVersion, page, placement, quietMm, on
             <span className="handle" onPointerDown={(e) => bandDown(e, true)} onPointerMove={bandMove} onPointerUp={() => (bandDrag.current = null)} />
           </div>
         ) : null}
+        {placement.qr ? (
+          <div
+            className="art-qr"
+            role="img"
+            aria-label={`QR code, ${placement.qr.size_mm} mm, at ${placement.qr.x_mm} mm from the left and ${placement.qr.y_mm} mm from the top`}
+            style={{
+              left: (trimL + placement.qr.x_mm) * px,
+              top: (trimT + placement.qr.y_mm) * px,
+              width: placement.qr.size_mm * px,
+              height: placement.qr.size_mm * px,
+            }}
+          >
+            <span>QR</span>
+          </div>
+        ) : null}
         <div
           className={`art-code${placement.white_backing ? ' backing' : ''}`}
           style={{ left: (trimL + x) * px, top: (trimT + y) * px, width: footprint * px, height: footprint * px }}
@@ -428,6 +482,8 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
   };
   const seam = draft.seam ?? null;
   const setBand = (changes: Partial<SeamBand>) => seam && set({ seam: { ...seam, ...changes } });
+  const qr = draft.qr ?? null;
+  const setQr = (changes: Partial<QrSpec>) => qr && set({ qr: { ...qr, ...changes } });
 
   async function act(kind: 'save' | 'proof' | 'replace', work: () => Promise<string>) {
     setBusy(kind);
@@ -582,6 +638,50 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
               {Number.isFinite(seam.width_mm) ? seam.width_mm : '—'} mm. The fold runs across the middle of the band,
               with {BAND_DEAD_MM} mm left clear either side of it — a crease is a curve, and nothing is read there.
             </p>
+          </div>
+        ) : null}
+        <label className="check" htmlFor="pl-qr">
+          <input
+            id="pl-qr"
+            type="checkbox"
+            checked={qr !== null}
+            onChange={(e) => set({ qr: e.target.checked ? defaultQr(page, draft, quiet) : null })}
+          />
+          <span>
+            QR code for shoppers to scan
+            <br />
+            <span className="small muted">
+              Opens the verification page for this exact label. Keep it at least {MIN_QR_MM} mm square, flat and clear of folds, and print it black on white.
+            </span>
+          </span>
+        </label>
+        {qr ? (
+          <div className="grid" style={{ gap: 10 }}>
+            <div className="inline">
+              <div className="field">
+                <label htmlFor="qr-x">QR from left (mm)</label>
+                <input id="qr-x" className="mono" type="number" min={0} step="any"
+                  value={Number.isFinite(qr.x_mm) ? qr.x_mm : ''}
+                  onChange={(e) => setQr({ x_mm: e.target.valueAsNumber })} />
+              </div>
+              <div className="field">
+                <label htmlFor="qr-y">QR from top (mm)</label>
+                <input id="qr-y" className="mono" type="number" min={0} step="any"
+                  value={Number.isFinite(qr.y_mm) ? qr.y_mm : ''}
+                  onChange={(e) => setQr({ y_mm: e.target.valueAsNumber })} />
+              </div>
+              <div className="field">
+                <label htmlFor="qr-size">QR size (mm)</label>
+                <input id="qr-size" className="mono" type="number" min={MIN_QR_MM} step="any"
+                  value={Number.isFinite(qr.size_mm) ? qr.size_mm : ''}
+                  onChange={(e) => setQr({ size_mm: e.target.valueAsNumber })} />
+              </div>
+            </div>
+            <div className="actions">
+              <button type="button" className="btn" onClick={() => set({ qr: defaultQr(page, draft, quiet) })}>
+                Fit clear of the code
+              </button>
+            </div>
           </div>
         ) : null}
         <div className="list small">

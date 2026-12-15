@@ -1,7 +1,8 @@
 // Shapes returned by the TrueScan engine (auth.py, brand_api.py, godmode_api.py, print_api.py).
 // Datetimes are naive UTC ISO strings; dates are YYYY-MM-DD.
 
-export type Role = 'godmode' | 'brand_admin' | 'brand_member' | 'partner';
+export type Role = 'godmode' | 'brand_admin' | 'brand_member' | 'vendor_admin' | 'vendor_operator';
+export type VendorRole = 'vendor_admin' | 'vendor_operator';
 export type Permission = 'labels' | 'scans' | 'warranties' | 'offers';
 export const PERMISSIONS: Permission[] = ['labels', 'scans', 'warranties', 'offers'];
 
@@ -10,17 +11,40 @@ export interface Account {
   username: string;
   role: Role;
   brand_id: number | null;
+  vendor_id?: number | null;
+  vendor_name?: string | null;
   permissions: Permission[];
+  /** Fine-grained keys the server granted (vendor roles use these: job:download, job:declare…). */
+  permissions_granted?: string[];
   name?: string | null;
   company?: string | null;
   must_change_password?: boolean;
   created_at?: string;
   brand_name?: string | null;
+  mfa_required?: boolean;
+  mfa_enrolled?: boolean;
 }
 
-export interface LoginResponse {
+export interface SignedIn {
   token: string;
   account: Account;
+}
+
+/** Right password, but this role also needs a code from the authenticator app. */
+export interface MfaChallenge {
+  mfa_required: true;
+  mfa_token: string;
+}
+
+export type LoginResponse = SignedIn | MfaChallenge;
+
+export function isChallenge(result: LoginResponse): result is MfaChallenge {
+  return (result as MfaChallenge).mfa_required === true;
+}
+
+export interface MfaEnrolment {
+  secret: string;
+  otpauth_uri: string;
 }
 
 export interface BrandSummary {
@@ -32,7 +56,7 @@ export interface BrandSummary {
   scans_30d: number;
   admins: number;
   members: number;
-  partners: number;
+  vendors: number;
 }
 
 export interface PlatformAccount {
@@ -43,6 +67,9 @@ export interface PlatformAccount {
   role: Exclude<Role, 'godmode'>;
   brand_id: number | null;
   brand: string | null;
+  vendor_id: number | null;
+  vendor: string | null;
+  mfa_enrolled: boolean;
   permissions: Permission[];
   created_at: string;
 }
@@ -176,7 +203,7 @@ export interface TeamMember {
   username: string;
   name: string | null;
   company: string | null;
-  role: Exclude<Role, 'godmode'>;
+  role: 'brand_admin' | 'brand_member';
   permissions: Permission[];
   must_change_password: boolean | null;
   created_at: string;
@@ -211,6 +238,15 @@ export interface SeamBand {
   height_mm: number;
 }
 
+/** The scannable QR on the label. Smallest size that scans reliably on a pack is 12 mm. */
+export interface QrSpec {
+  x_mm: number;
+  y_mm: number;
+  size_mm: number;
+}
+
+export const MIN_QR_MM = 12;
+
 export interface Placement {
   page: number;
   x_mm: number;
@@ -219,6 +255,7 @@ export interface Placement {
   rotation: Rotation;
   white_backing: boolean;
   seam?: SeamBand | null;
+  qr?: QrSpec | null;
 }
 
 export interface ArtworkPage {
@@ -293,6 +330,32 @@ export interface DownloadEntry {
   at: string;
 }
 
+export type JobStatus = 'draft' | 'offered' | 'accepted' | 'in_progress' | 'closed';
+export type Outcome = 'printed_ok' | 'rejected' | 'voided' | 'unused_returned';
+
+/** Where every label of a job stands. assigned = the sum of the five outcomes plus pending. */
+export interface JobCounts {
+  assigned: number;
+  printed_ok: number;
+  rejected: number;
+  voided: number;
+  unused_returned: number;
+  unaccounted: number;
+  pending: number;
+}
+
+export interface Declaration {
+  id: number;
+  from_serial: string;
+  to_serial: string;
+  units: number;
+  outcome: Outcome;
+  reason: string | null;
+  reference: string | null;
+  by: string;
+  at: string;
+}
+
 export interface PrintJob {
   id: number;
   brand_id: number;
@@ -302,21 +365,93 @@ export interface PrintJob {
   quantity: number;
   per_file: number;
   product: ProductDetails;
-  partner_account_id: number | null;
-  partner_name: string | null;
+  vendor_id: number | null;
+  vendor_name: string | null;
+  press_id: number | null;
+  press_name: string | null;
+  /** Made before label accounting existed: no counts, can't be declared or closed. */
+  legacy: boolean;
   due_on: string | null;
-  status: string;
+  status: JobStatus;
   created_at: string;
   created_by: string;
   files: PrintFile[];
   downloads: DownloadEntry[];
+  declarations: Declaration[];
+  counts: JobCounts | null;
+  needs_attention?: boolean;
+  reconciliation?: JobCounts;
   first_serial: string;
   last_serial: string;
   brand_name?: string | null;
 }
 
-export interface PartnerJobDetail extends PrintJob {
-  artwork: ArtworkConfig;
+/** A vendor's view of a job. `artwork` is only sent to roles that may adjust it. */
+export interface VendorJobDetail extends PrintJob {
+  artwork?: ArtworkConfig;
+}
+
+export interface Vendor {
+  id: number;
+  name: string;
+  status: string;
+  created_at: string;
+  admins: number;
+  operators: number;
+  brands: number;
+  presses: number;
+  jobs: number;
+}
+
+export interface Engagement {
+  id: number;
+  brand_id: number;
+  vendor_id: number;
+  vendor_name: string | null;
+  status: 'active' | 'revoked';
+  created_at: string;
+  jobs: number;
+}
+
+export type PressTechnology = 'offset' | 'flexo' | 'gravure' | 'digital_toner' | 'digital_inkjet' | 'other';
+export type PressStatus = 'pending' | 'approved' | 'rejected';
+
+export interface Press {
+  id: number;
+  vendor_id: number;
+  vendor_name?: string | null;
+  name: string;
+  technology: PressTechnology;
+  dpi: number | null;
+  substrate: string | null;
+  notes: string | null;
+  status: PressStatus;
+  created_at: string;
+  decision_note?: string | null;
+}
+
+export interface VendorMember {
+  id: number;
+  username: string;
+  name: string | null;
+  role: VendorRole;
+  must_change_password: boolean;
+  created_at: string;
+}
+
+export interface AuditEvent {
+  seq: number;
+  at: string;
+  action: string;
+  target: string | null;
+  actor: { id: number | string | null; username: string | null; role: string | null; brand_id: number | null; vendor_id: number | null };
+  ip: string | null;
+  hash: string;
+}
+
+export interface AuditLog {
+  events: AuditEvent[];
+  chain: { ok: boolean; checked: number; broken_at?: number; why?: string };
 }
 
 export type RecallSeverity = 'safety' | 'quality' | 'withdrawal';

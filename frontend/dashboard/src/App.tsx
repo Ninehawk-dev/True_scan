@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import Shell, { BRAND_LINKS } from './components/Shell';
+import StepUpPrompt from './components/StepUpPrompt';
 import { Loading, NoAccess, RegMark } from './components/ui';
 import { useSession } from './lib/session';
 import type { Permission, Role } from './lib/types';
@@ -21,9 +22,14 @@ import ChangePassword from './screens/ChangePassword';
 import Brands from './screens/godmode/Brands';
 import People from './screens/godmode/People';
 import Tools from './screens/godmode/Tools';
-import PartnerJob from './screens/partner/PartnerJob';
-import PartnerJobs from './screens/partner/PartnerJobs';
+import Vendors from './screens/brand/Vendors';
+import GodmodeVendors from './screens/godmode/Vendors';
+import MfaSetup from './screens/MfaSetup';
 import SignIn from './screens/SignIn';
+import Presses from './screens/vendor/Presses';
+import VendorJob from './screens/vendor/VendorJob';
+import VendorJobs from './screens/vendor/VendorJobs';
+import VendorTeam from './screens/vendor/VendorTeam';
 
 function RequireAccount() {
   const { status, account, refresh } = useSession();
@@ -58,6 +64,11 @@ function RequireAccount() {
   if (account.must_change_password && location.pathname !== '/change-password') {
     return <Navigate to="/change-password" replace />;
   }
+  // Admin roles must link an authenticator app before anything else works (the engine refuses
+  // every other call until then), so send them straight to it.
+  if (account.mfa_required && !account.mfa_enrolled && location.pathname !== '/mfa-setup') {
+    return <Navigate to="/mfa-setup" replace />;
+  }
   return <Outlet />;
 }
 
@@ -70,7 +81,7 @@ function RequireRole({ roles }: { roles: Role[] }) {
 function RequireBrand() {
   const { account, viewBrand } = useSession();
   if (!account) return null;
-  if (account.role === 'partner') return <Navigate to="/partner/jobs" replace />;
+  if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/jobs" replace />;
   if (account.role === 'godmode' && !viewBrand) return <Navigate to="/godmode/brands" replace />;
   return <Outlet />;
 }
@@ -85,7 +96,7 @@ function Home() {
   const { account, viewBrand, can, isBrandAdmin } = useSession();
   if (!account) return null;
   if (account.role === 'godmode') return <Navigate to={viewBrand ? '/brand/overview' : '/godmode/brands'} replace />;
-  if (account.role === 'partner') return <Navigate to="/partner/jobs" replace />;
+  if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/jobs" replace />;
   const first = BRAND_LINKS.find((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
   return first ? <Navigate to={first.to} replace /> : <NoAccess what="any dashboard sections yet" />;
 }
@@ -106,15 +117,19 @@ function NotFound() {
 
 export default function App() {
   return (
+    <>
+    <StepUpPrompt />
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
       <Route element={<RequireAccount />}>
         <Route path="/change-password" element={<ChangePassword />} />
+        <Route path="/mfa-setup" element={<MfaSetup />} />
         <Route element={<Shell />}>
           <Route index element={<Home />} />
           <Route path="godmode" element={<RequireRole roles={['godmode']} />}>
             <Route index element={<Navigate to="/godmode/brands" replace />} />
             <Route path="brands" element={<Brands />} />
+            <Route path="vendors" element={<GodmodeVendors />} />
             <Route path="people" element={<People />} />
             <Route path="tools" element={<Tools />} />
           </Route>
@@ -133,15 +148,21 @@ export default function App() {
             <Route path="offers" element={<Need permission="offers" what="offers and ads"><Offers /></Need>} />
             <Route path="shopper-screen" element={<Need permission="offers" what="the shopper screen"><ShopperScreen /></Need>} />
             <Route path="team" element={<Need adminOnly what="team access"><Team /></Need>} />
+            <Route path="vendors" element={<Need adminOnly what="printing vendors"><Vendors /></Need>} />
           </Route>
-          <Route path="partner" element={<RequireRole roles={['partner']} />}>
-            <Route index element={<Navigate to="/partner/jobs" replace />} />
-            <Route path="jobs" element={<PartnerJobs />} />
-            <Route path="jobs/:id" element={<PartnerJob />} />
+          <Route path="vendor" element={<RequireRole roles={['vendor_admin', 'vendor_operator']} />}>
+            <Route index element={<Navigate to="/vendor/jobs" replace />} />
+            <Route path="jobs" element={<VendorJobs />} />
+            <Route path="jobs/:id" element={<VendorJob />} />
+            <Route path="presses" element={<Presses />} />
+            <Route path="team" element={<RequireRole roles={['vendor_admin']} />}>
+              <Route index element={<VendorTeam />} />
+            </Route>
           </Route>
           <Route path="*" element={<NotFound />} />
         </Route>
       </Route>
     </Routes>
+    </>
   );
 }

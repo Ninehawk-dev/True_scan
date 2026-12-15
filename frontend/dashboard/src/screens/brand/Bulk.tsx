@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { StatusChip } from '../../components/JobAccounting';
 import ProductFields, { emptyProduct, productPayload, productProblem } from '../../components/ProductFields';
 import { Empty, ErrorNote, Loading, PageHead } from '../../components/ui';
+import VendorSelect from '../../components/VendorSelect';
 import { formatDate, formatDateTime, formatNumber, serialRange } from '../../lib/format';
 import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
-import type { ArtworkConfig, PrintJob, ProductDetails, TeamMember } from '../../lib/types';
+import type { ArtworkConfig, PrintJob, ProductDetails } from '../../lib/types';
 
 function placementSummary(c: ArtworkConfig): string {
   const p = c.placement;
@@ -23,12 +25,10 @@ function NewJob({ configs, initialConfig, onCancel }: { configs: ArtworkConfig[]
   const [start, setStart] = useState(1);
   const [digits, setDigits] = useState(5);
   const [perFile, setPerFile] = useState(25);
-  const [partner, setPartner] = useState('');
+  const [vendor, setVendor] = useState<number | null>(null);
   const [due, setDue] = useState('');
   const [product, setProduct] = useState<ProductDetails>(() => emptyProduct(viewBrand?.name ?? account?.brand_name ?? ''));
   const create = useAction();
-  const team = useLoad((signal) => (isBrandAdmin ? api.get<TeamMember[]>('/api/brand/team', undefined, signal) : Promise.resolve([])), [api, isBrandAdmin]);
-  const partners = (team.data ?? []).filter((m) => m.role === 'partner');
 
   const validQuantity = Number.isInteger(quantity) && quantity >= 1 && quantity <= 5000;
   const [first, last] = serialRange(prefix, Number.isFinite(start) ? start : 0, digits, validQuantity ? quantity : 1);
@@ -57,7 +57,7 @@ function NewJob({ configs, initialConfig, onCancel }: { configs: ArtworkConfig[]
         serial_digits: digits,
         per_file: perFile,
         product: productPayload(product),
-        partner_account_id: partner ? Number(partner) : null,
+        vendor_id: vendor,
         due_on: due || null,
       }),
     );
@@ -121,22 +121,7 @@ function NewJob({ configs, initialConfig, onCancel }: { configs: ArtworkConfig[]
             ))}
           </select>
         </div>
-        <div className="field">
-          <label htmlFor="job-partner">Printing partner</label>
-          <select id="job-partner" value={partner} onChange={(e) => setPartner(e.target.value)} disabled={!isBrandAdmin}>
-            <option value="">Not assigned</option>
-            {partners.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.company || p.name || p.username}
-              </option>
-            ))}
-          </select>
-          {isBrandAdmin && team.data && partners.length === 0 ? (
-            <span className="hint">
-              Add a printing partner in <Link to="/brand/team">Team &amp; access</Link> to assign them.
-            </span>
-          ) : null}
-        </div>
+        <VendorSelect id="job-vendor" value={vendor} onChange={setVendor} disabled={!isBrandAdmin} />
         <div className="field">
           <label htmlFor="job-due">Due</label>
           <input id="job-due" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
@@ -322,9 +307,10 @@ export default function Bulk() {
                   <th>Job</th>
                   <th>Units</th>
                   <th>Serials</th>
-                  <th>Printing partner</th>
+                  <th>Printing vendor</th>
+                  <th>Status</th>
+                  <th>Printed OK</th>
                   <th>Due</th>
-                  <th>Downloads</th>
                   <th />
                 </tr>
               </thead>
@@ -339,11 +325,12 @@ export default function Bulk() {
                     <td className="mono">
                       {j.first_serial} → {j.last_serial}
                     </td>
-                    <td>{j.partner_name ?? <span className="muted">Not assigned</span>}</td>
-                    <td>{formatDate(j.due_on)}</td>
-                    <td className="num">
-                      {j.downloads.length} of {j.files.length} files
+                    <td>{j.vendor_name ?? <span className="muted">Not assigned</span>}</td>
+                    <td>
+                      <StatusChip job={j} />
                     </td>
+                    <td className="num">{j.counts ? `${formatNumber(j.counts.printed_ok)} of ${formatNumber(j.counts.assigned)}` : <span className="muted">—</span>}</td>
+                    <td>{formatDate(j.due_on)}</td>
                     <td>
                       <Link className="btn small" to={`/brand/bulk/jobs/${j.id}`} onClick={(e) => e.stopPropagation()}>
                         Open

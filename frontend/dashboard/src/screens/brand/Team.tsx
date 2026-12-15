@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { errorText } from '../../lib/api';
@@ -11,7 +12,6 @@ type TeamRole = TeamMember['role'];
 
 function canText(m: TeamMember): string {
   if (m.role === 'brand_admin') return 'Everything, including team access';
-  if (m.role === 'partner') return 'Assigned print jobs: placement and print files';
   return m.permissions.length ? m.permissions.map((p) => PERMISSION_SHORT[p]).join(' · ') : 'Nothing yet';
 }
 
@@ -45,7 +45,6 @@ export default function Team() {
     role: 'brand_member' as TeamRole,
     username: '',
     name: '',
-    company: '',
     permissions: ['labels', 'scans'] as Permission[],
     password: temporaryPassword(),
   });
@@ -64,7 +63,6 @@ export default function Team() {
       api.post<TeamMember>('/api/brand/team', {
         username: invite.username.trim(),
         name: invite.name.trim() || null,
-        company: invite.role === 'partner' ? invite.company.trim() || null : null,
         role: invite.role,
         permissions: invite.role === 'brand_member' ? invite.permissions : [],
         password: invite.password,
@@ -72,8 +70,8 @@ export default function Team() {
     );
     if (!created) return;
     team.setData((list) => [...(list ?? []), created]);
-    setSecret({ title: `Sign-in details for ${created.company || created.name || created.username}`, username: created.username, password: invite.password });
-    setInvite({ ...invite, username: '', name: '', company: '', password: temporaryPassword() });
+    setSecret({ title: `Sign-in details for ${created.name || created.username}`, username: created.username, password: invite.password });
+    setInvite({ ...invite, username: '', name: '', password: temporaryPassword() });
   }
 
   function startEdit(m: TeamMember) {
@@ -128,13 +126,19 @@ export default function Team() {
         ? "Usernames can't contain spaces."
         : invite.password.length < 10
           ? 'Temporary passwords need at least 10 characters.'
-          : invite.role === 'partner' && !invite.company.trim()
-            ? 'Add the printing company name.'
-            : null;
+          : null;
 
   return (
     <>
-      <PageHead title="Team & access" description="Share access with colleagues and printing partners. Each person only sees what you allow." />
+      <PageHead
+        title="Team & access"
+        description={
+          <>
+            Share access with colleagues. Each person only sees what you allow. Printing vendors aren't added here: you engage them in{' '}
+            <Link to="/brand/vendors">Printing vendors</Link>.
+          </>
+        }
+      />
       <div className="grid split">
         <div className="stack">
           {secret ? <SecretCard title={secret.title} username={secret.username} password={secret.password} onDone={() => setSecret(null)} /> : null}
@@ -160,11 +164,11 @@ export default function Team() {
                   {members.map((m) => (
                     <tr key={m.id} aria-selected={editId === m.id}>
                       <td>
-                        <b>{m.company || m.name || m.username}</b> {isSelf(m) ? <Chip tone="neutral">You</Chip> : null}
+                        <b>{m.name || m.username}</b> {isSelf(m) ? <Chip tone="neutral">You</Chip> : null}
                         <div className="small muted mono">{m.username}</div>
                       </td>
                       <td>
-                        <Chip tone={m.role === 'partner' ? 'warn' : 'neutral'}>{ROLE_LABELS[m.role]}</Chip>
+                        <Chip tone="neutral">{ROLE_LABELS[m.role]}</Chip>
                         {m.must_change_password ? (
                           <div className="small muted" style={{ marginTop: 2 }}>
                             Hasn't signed in yet
@@ -208,7 +212,6 @@ export default function Team() {
                   >
                     <option value="brand_member">Brand member</option>
                     <option value="brand_admin">Brand admin</option>
-                    <option value="partner">Printing partner</option>
                   </select>
                   {isSelf(editing) ? <span className="hint">You can't change your own role.</span> : null}
                 </div>
@@ -246,14 +249,11 @@ export default function Team() {
             <select id="inv-role" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value as TeamRole })}>
               <option value="brand_member">Brand member</option>
               <option value="brand_admin">Brand admin</option>
-              <option value="partner">Printing partner</option>
             </select>
             <span className="hint">
-              {invite.role === 'partner'
-                ? 'Sees only the print jobs you assign: placing the code in artwork and downloading print files.'
-                : invite.role === 'brand_admin'
-                  ? 'Full access to this brand, including adding people.'
-                  : 'Only the areas you tick below.'}
+              {invite.role === 'brand_admin'
+                ? 'Full access to this brand, including adding people, vendors and print jobs. Needs an authenticator app.'
+                : 'Only the areas you tick below.'}
             </span>
           </div>
           <div className="field">
@@ -264,12 +264,6 @@ export default function Team() {
             <label htmlFor="inv-name">Name</label>
             <input id="inv-name" maxLength={120} value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} />
           </div>
-          {invite.role === 'partner' ? (
-            <div className="field">
-              <label htmlFor="inv-company">Printing company</label>
-              <input id="inv-company" maxLength={120} value={invite.company} onChange={(e) => setInvite({ ...invite, company: e.target.value })} placeholder="e.g. PrintWorks, Indore" />
-            </div>
-          ) : null}
           {invite.role === 'brand_member' ? (
             <PermissionBoxes idPrefix="perm" value={invite.permissions} onChange={(permissions) => setInvite({ ...invite, permissions })} />
           ) : null}

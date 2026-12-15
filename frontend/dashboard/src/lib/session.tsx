@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ApiError, request, setToken, setUnauthorizedHandler, type Query } from './api';
-import type { Account, LoginResponse, Permission } from './types';
+import { isChallenge, type Account, type LoginResponse, type Permission, type SignedIn } from './types';
 
 const TOKEN_KEY = 'userdashboard.token';
 const VIEW_KEY = 'userdashboard.viewBrand';
@@ -12,10 +12,15 @@ export interface ViewBrand {
 
 export type SessionStatus = 'loading' | 'unreachable' | 'signed-out' | 'signed-in';
 
+/** What the password step produced: signed in, or a ticket that still needs an authenticator code. */
+export type SignInResult = { kind: 'signed-in'; account: Account } | { kind: 'mfa'; mfaToken: string };
+
 export interface SessionValue {
   status: SessionStatus;
   account: Account | null;
-  signIn(username: string, password: string, keep: boolean): Promise<Account>;
+  signIn(username: string, password: string, keep: boolean): Promise<SignInResult>;
+  /** Second step of sign-in, for roles that use an authenticator app. */
+  verifyMfa(mfaToken: string, code: string, keep: boolean): Promise<Account>;
   signOut(): Promise<void>;
   refresh(): Promise<void>;
   /** The brand Godmode is looking at, or null. */
@@ -25,6 +30,10 @@ export interface SessionValue {
   brandQuery: Query;
   can(permission: Permission): boolean;
   isBrandAdmin: boolean;
+  isVendor: boolean;
+  isVendorAdmin: boolean;
+  /** A fine-grained permission from the server (job:download, job:declare…); vendor roles use these. */
+  grants(key: string): boolean;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -106,8 +115,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (readToken()) void refresh();
   }, [refresh]);
 
-  const signIn = useCallback(async (username: string, password: string, keep: boolean) => {
-    const result = await request<LoginResponse>('POST', '/api/auth/login', { body: { username, password } });
+  const start = useCallback((result: SignedIn, keep: boolean) => {
     setToken(result.token);
     storeToken(result.token, keep);
     setAccount(result.account);
@@ -115,6 +123,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStatus('signed-in');
     return result.account;
   }, [setViewBrand]);
+
+  const signIn = useCallback(async (username: string, password: string, keep: boolean): Promise<SignInResult> => {
+    const result = await request<LoginResponse>('POST', '/api/auth/login', { body: { username, password } });
+    if (isChallenge(result)) return { kind: 'mfa', mfaToken: result.mfa_token };
+    return { kind: 'signed-in', account: start(result, keep) };
+  }, [start]);
+
+  const verifyMfa = useCallback(async (mfaToken: string, code: string, keep: boolean) => {
+    const result = await request<SignedIn>('POST', '/api/auth/mfa/verify', { body: { mfa_token: mfaToken, code } });
+    return start(result, keep);
+  }, [start]);
 
   const signOut = useCallback(async () => {
     try {
@@ -132,6 +151,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       status,
       account,
       signIn,
+      verifyMfa,
       signOut,
       refresh,
       viewBrand: role === 'godmode' ? viewBrand : null,
@@ -140,8 +160,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       can: (permission: Permission) =>
         godView || role === 'brand_admin' || (role === 'brand_member' && (account?.permissions ?? []).includes(permission)),
       isBrandAdmin: godView || role === 'brand_admin',
+      isVendor: role === 'vendor_admin' || role === 'vendor_operator',
+      isVendorAdmin: role === 'vendor_admin',
+      grants: (key: string) => (account?.permissions_granted ?? []).includes(key),
     };
-  }, [status, account, signIn, signOut, refresh, viewBrand, setViewBrand]);
+  }, [status, account, signIn, verifyMfa, signOut, refresh, viewBrand, setViewBrand]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

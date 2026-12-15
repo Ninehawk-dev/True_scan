@@ -90,7 +90,7 @@ describe('UserDashboard access', () => {
     const fetchMock = mockEngine({
       ...signedIn({ id: 'godmode', username: 'operator', role: 'godmode', brand_id: null, permissions: [] }),
       'GET /api/godmode/brands': [
-        { id: 1, name: 'NINEHAWK', sample: true, created_at: '2026-09-02T10:00:00', labels: 3, scans_30d: 39, admins: 0, members: 0, partners: 0 },
+        { id: 1, name: 'NINEHAWK', sample: true, created_at: '2026-09-02T10:00:00', labels: 3, scans_30d: 39, admins: 0, members: 0, vendors: 0 },
       ],
       'GET /api/brand/overview': emptyOverview,
     });
@@ -104,13 +104,62 @@ describe('UserDashboard access', () => {
     expect(screen.getByText(/Changes here act on this brand's real data/)).toBeInTheDocument();
   });
 
-  it('keeps printing partners on their print jobs', async () => {
+  it('keeps vendor admins on their print jobs, with presses and team', async () => {
     mockEngine({
-      ...signedIn({ id: 9, username: 'jobs@printworks', role: 'partner', brand_id: 2, permissions: [], company: 'PrintWorks' }),
-      'GET /api/partner/jobs': [],
+      ...signedIn({ id: 9, username: 'jobs@printworks', role: 'vendor_admin', brand_id: null, vendor_id: 4, vendor_name: 'PrintWorks', permissions: [] }),
+      'GET /api/vendor/jobs': [],
     });
     renderAt('/brand/overview');
     expect(await screen.findByRole('heading', { name: 'Print jobs' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Scans' })).toBeNull();
+    const nav = screen.getByRole('navigation', { name: 'Dashboard sections' });
+    expect(within(nav).getByRole('link', { name: 'Presses' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Team' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Scans' })).toBeNull();
+    expect(within(nav).queryByRole('link', { name: 'Printing vendors' })).toBeNull();
+  });
+
+  it("gives a vendor operator the jobs but not the team page", async () => {
+    mockEngine({
+      ...signedIn({ id: 10, username: 'floor@printworks', role: 'vendor_operator', brand_id: null, vendor_id: 4, vendor_name: 'PrintWorks', permissions: [] }),
+      'GET /api/vendor/jobs': [],
+    });
+    renderAt('/vendor/team');
+    expect(await screen.findByRole('heading', { name: 'Print jobs' })).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Dashboard sections' });
+    expect(within(nav).queryByRole('link', { name: 'Team' })).toBeNull();
+  });
+
+  it('asks for an authenticator code after the password, for roles that need one', async () => {
+    const admin: Account = { id: 3, username: 'admin', role: 'brand_admin', brand_id: 2, permissions: [], brand_name: 'Aurelia', mfa_required: true, mfa_enrolled: true };
+    const fetchMock = mockEngine({
+      'POST /api/auth/login': { mfa_required: true, mfa_token: 'ticket-1' },
+      'POST /api/auth/mfa/verify': { token: 'new-session', account: admin },
+      'GET /api/brand/overview': emptyOverview,
+    });
+    renderAt('/sign-in');
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Username'), 'admin');
+    await user.type(screen.getByLabelText('Password'), 'a-password-typed-in-test');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByRole('heading', { name: 'Enter your code' })).toBeInTheDocument();
+    expect(sessionStorage.getItem('userdashboard.token')).toBeNull();
+    await user.type(screen.getByLabelText('Code from your authenticator app'), '123456');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    const verify = fetchMock.mock.calls.find((c) => String(c[0]).includes('/api/auth/mfa/verify'));
+    expect(JSON.parse(String((verify?.[1] as RequestInit).body))).toEqual({ mfa_token: 'ticket-1', code: '123456' });
+    expect(sessionStorage.getItem('userdashboard.token')).toBe('new-session');
+  });
+
+  it('sends an admin who has not set up an authenticator to do so first', async () => {
+    mockEngine({
+      ...signedIn({ id: 3, username: 'admin', role: 'brand_admin', brand_id: 2, permissions: [], mfa_required: true, mfa_enrolled: false }),
+      'POST /api/auth/mfa/enrol': { secret: 'JBSWY3DPEHPK3PXP', otpauth_uri: 'otpauth://totp/TrueScan:admin?secret=JBSWY3DPEHPK3PXP' },
+    });
+    renderAt('/brand/overview');
+    expect(await screen.findByRole('heading', { name: 'Set up your authenticator' })).toBeInTheDocument();
+    expect(await screen.findByText('JBSW Y3DP EHPK 3PXP')).toBeInTheDocument();
   });
 });

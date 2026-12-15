@@ -149,7 +149,7 @@ export default function Brands() {
                     <td className="num">{formatNumber(b.labels)}</td>
                     <td className="num">{formatNumber(b.scans_30d)}</td>
                     <td className="small">
-                      {[plural(b.admins, 'admin'), plural(b.members, 'member'), plural(b.partners, 'printing partner')].join(' · ')}
+                      {[plural(b.admins, 'admin'), plural(b.members, 'member'), plural(b.vendors, 'printing vendor')].join(' · ')}
                     </td>
                     <td>{formatDate(b.created_at)}</td>
                     <td>

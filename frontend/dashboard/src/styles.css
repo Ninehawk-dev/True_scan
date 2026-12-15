@@ -147,6 +147,17 @@ tbody tr.link:hover td, tbody tr[aria-selected='true'] td { background: var(--su
 .steps span.on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
 .steps span.done { color: var(--ok); border-color: var(--ok); }
 .toast { position: fixed; right: 18px; bottom: 18px; z-index: 1000; background: var(--ink); color: var(--ground); padding: 10px 14px; border-radius: 8px; font-size: 13.5px; max-width: min(420px, calc(100vw - 36px)); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2); }
+.scrim { position: fixed; inset: 0; z-index: 900; background: rgba(0, 0, 0, 0.4); display: grid; place-items: center; padding: 16px; }
+.dialog { width: 100%; max-width: 380px; display: grid; gap: 12px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); }
+.kpis.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 960px) { .kpis.six { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.meter { height: 8px; border-radius: 999px; background: var(--fill); overflow: hidden; display: flex; margin: 0 0 14px; }
+.meter i { display: block; height: 100%; }
+.meter i.ok { background: var(--ok); }
+.meter i.bad { background: var(--bad); }
+.meter i.warn { background: var(--warn); }
+.meter i.neutral { background: var(--line-strong); }
+.checklist { display: grid; gap: 8px; }
 
 /* sign in */
 .center-page { min-height: 100%; display: grid; place-items: center; padding: 24px 16px; }
@@ -188,6 +199,8 @@ tbody tr.link:hover td, tbody tr[aria-selected='true'] td { background: var(--su
 .art-band .fold { left: 0; right: 0; top: 50%; height: 0; background: none; border-top: 1px dashed var(--proof); }
 .art-band .handle { position: absolute; right: -6px; bottom: -6px; width: 11px; height: 11px; border-radius: 2px; background: var(--accent); border: 1px solid #fff; cursor: nwse-resize; touch-action: none; }
 .art-band:focus-visible { outline: 2px solid var(--proof); outline-offset: 2px; }
+.art-qr { position: absolute; border: 2px solid var(--ink); background: repeating-conic-gradient(var(--ink) 0 25%, #fff 0 50%) 0 0 / 12px 12px; display: grid; place-items: center; pointer-events: none; }
+.art-qr span { background: #fff; color: var(--ink); font-size: 11px; font-weight: 700; padding: 1px 5px; border-radius: 3px; }
 .art-fallback { position: absolute; inset: 0; display: grid; place-items: center; color: #647083; font-size: 12.5px; text-align: center; padding: 16px; }
 .phone { width: 100%; max-width: 330px; background: var(--surface); border: 8px solid var(--ink); border-radius: 30px; overflow: hidden; margin: 0 auto; }
 .phone .bar { height: 28px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); }

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { footprintMm, placementProblem } from '../components/ArtworkEditor';
-import { ApiError, buildUrl, detailMessage, filenameFrom, request, setToken, setUnauthorizedHandler } from './api';
+import { defaultQr, footprintMm, placementProblem } from '../components/ArtworkEditor';
+import { ApiError, buildUrl, detailMessage, filenameFrom, request, setStepUpHandler, setToken, setUnauthorizedHandler } from './api';
 import type { ArtworkPage, Placement } from './types';
 
 afterEach(() => {
   setToken(null);
   setUnauthorizedHandler(null);
+  setStepUpHandler(null);
   vi.unstubAllGlobals();
 });
 
@@ -43,6 +44,43 @@ describe('request', () => {
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer session-token');
   });
 
+  it('asks for a fresh code on step_up_required, then sends the request again', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Enter a fresh code', code: 'step_up_required' }), { status: 403 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: 7 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    setToken('session-token');
+    const ask = vi.fn(async () => true);
+    setStepUpHandler(ask);
+
+    await expect(request('POST', '/api/brand/print-jobs', { body: { name: 'x' } })).resolves.toEqual({ id: 7 });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports the 403 when the person cancels the code prompt, and never asks twice', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ detail: 'Enter a fresh code', code: 'step_up_required' }), { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    setToken('session-token');
+    const ask = vi.fn(async () => false);
+    setStepUpHandler(ask);
+
+    await expect(request('POST', '/api/brand/vendors', { body: { vendor_id: 1 } })).rejects.toMatchObject({ status: 403, code: 'step_up_required' });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't sign anyone out for a wrong authenticator code", async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: "That code didn't work.", code: 'invalid_code' }), { status: 401 })));
+    const onUnauthorized = vi.fn();
+    setToken('session-token');
+    setUnauthorizedHandler(onUnauthorized);
+
+    await expect(request('POST', '/api/auth/mfa/stepup', { body: { code: '000000' } })).rejects.toMatchObject({ status: 401, code: 'invalid_code' });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
   it('explains when the engine is unreachable', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
     const error = await request('GET', '/api/health').catch((e: unknown) => e);
@@ -71,6 +109,20 @@ describe('placement rules (mirror the engine)', () => {
     expect(placementProblem(base, pages)).toBeNull();
     expect(placementProblem({ ...base, x_mm: 100 }, pages)).toMatch(/runs off the page/);
     expect(placementProblem({ ...base, page: 3 }, pages)).toMatch(/page that exists/);
+  });
+
+  it('keeps the QR at least 12 mm, on the page and clear of the code', () => {
+    const at = { x_mm: 5, y_mm: 5 };
+    expect(placementProblem({ ...base, qr: { ...at, size_mm: 14 } }, pages)).toBeNull();
+    expect(placementProblem({ ...base, qr: { ...at, size_mm: 11 } }, pages)).toMatch(/at least 12 mm/);
+    expect(placementProblem({ ...base, qr: { x_mm: 110, y_mm: 5, size_mm: 14 } }, pages)).toMatch(/runs off the page/);
+    expect(placementProblem({ ...base, qr: { x_mm: 92, y_mm: 52, size_mm: 14 } }, pages)).toMatch(/on top of the SecureCode/);
+  });
+
+  it('finds a place for a new QR that passes the same rules', () => {
+    const qr = defaultQr(pages[0] as ArtworkPage, base);
+    expect(qr.size_mm).toBeGreaterThanOrEqual(12);
+    expect(placementProblem({ ...base, qr }, pages)).toBeNull();
   });
 });
 

@@ -1,0 +1,139 @@
+import { useState, type FormEvent } from 'react';
+import { Chip, Empty, ErrorNote, Loading, PageHead, useToast, type Tone } from '../../components/ui';
+import { request } from '../../lib/api';
+import { formatDate } from '../../lib/format';
+import { useAction, useLoad } from '../../lib/hooks';
+import { useSession } from '../../lib/session';
+import type { Press, PressStatus, PressTechnology } from '../../lib/types';
+
+export const TECHNOLOGY_LABELS: Record<PressTechnology, string> = {
+  offset: 'Offset',
+  flexo: 'Flexo',
+  gravure: 'Gravure',
+  digital_toner: 'Digital (toner)',
+  digital_inkjet: 'Digital (inkjet)',
+  other: 'Other',
+};
+
+export const PRESS_STATUS: Record<PressStatus, { label: string; tone: Tone }> = {
+  pending: { label: 'Waiting for approval', tone: 'warn' },
+  approved: { label: 'Approved', tone: 'ok' },
+  rejected: { label: 'Not approved', tone: 'bad' },
+};
+
+export default function Presses() {
+  const toast = useToast();
+  const { grants } = useSession();
+  const canManage = grants('press:manage');
+  const presses = useLoad((signal) => request<Press[]>('GET', '/api/vendor/presses', { signal }), []);
+  const [draft, setDraft] = useState({ name: '', technology: 'offset' as PressTechnology, dpi: '', substrate: '', notes: '' });
+  const add = useAction();
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const dpi = draft.dpi.trim() ? Number(draft.dpi) : null;
+    const created = await add.run(() =>
+      request<Press>('POST', '/api/vendor/presses', {
+        body: { name: draft.name.trim(), technology: draft.technology, dpi, substrate: draft.substrate.trim() || null, notes: draft.notes.trim() || null },
+      }),
+    );
+    if (!created) return;
+    toast(`${created.name} sent for approval`);
+    setDraft({ name: '', technology: 'offset', dpi: '', substrate: '', notes: '' });
+    presses.reload();
+  }
+
+  const rows = presses.data ?? [];
+  const dpiBad = draft.dpi.trim() !== '' && !(Number(draft.dpi) >= 72 && Number(draft.dpi) <= 4800);
+  return (
+    <>
+      <PageHead
+        title="Presses"
+        description="A job can only be accepted for a press TrueScan has approved. The copy-detection pattern needs a press that can hold fine detail, so each one is checked before it prints labels."
+      />
+      <div className={canManage ? 'grid split' : undefined}>
+        <section className="panel scroll" aria-labelledby="presses-title">
+          <header>
+            <h3 id="presses-title">Your presses</h3>
+          </header>
+          {presses.error ? <ErrorNote message={presses.error} onRetry={presses.reload} /> : null}
+          {presses.loading && !presses.data ? <Loading /> : null}
+          {presses.data && rows.length === 0 ? <Empty>No presses registered yet.</Empty> : null}
+          {rows.length > 0 ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>Press</th>
+                  <th>Technology</th>
+                  <th>Resolution</th>
+                  <th>Status</th>
+                  <th>Added</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <b>{p.name}</b>
+                      {p.substrate ? <div className="small muted">{p.substrate}</div> : null}
+                    </td>
+                    <td>{TECHNOLOGY_LABELS[p.technology] ?? p.technology}</td>
+                    <td className="num">{p.dpi ? `${p.dpi} dpi` : '—'}</td>
+                    <td>
+                      <Chip tone={PRESS_STATUS[p.status]?.tone ?? 'neutral'}>{PRESS_STATUS[p.status]?.label ?? p.status}</Chip>
+                      {p.decision_note ? <div className="small muted">{p.decision_note}</div> : null}
+                    </td>
+                    <td>{formatDate(p.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </section>
+
+        {canManage ? (
+          <form className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="press-add-title">
+            <h3 id="press-add-title">Register a press</h3>
+            <div className="field">
+              <label htmlFor="press-name">Name</label>
+              <input id="press-name" maxLength={120} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="e.g. Heidelberg SM 52, line 2" />
+            </div>
+            <div className="inline">
+              <div className="field">
+                <label htmlFor="press-tech">Technology</label>
+                <select id="press-tech" value={draft.technology} onChange={(e) => setDraft({ ...draft, technology: e.target.value as PressTechnology })}>
+                  {(Object.keys(TECHNOLOGY_LABELS) as PressTechnology[]).map((t) => (
+                    <option key={t} value={t}>
+                      {TECHNOLOGY_LABELS[t]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="press-dpi">Resolution (dpi)</label>
+                <input id="press-dpi" type="number" min={72} max={4800} value={draft.dpi} onChange={(e) => setDraft({ ...draft, dpi: e.target.value })} />
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="press-substrate">Material it prints on</label>
+              <input id="press-substrate" maxLength={120} value={draft.substrate} onChange={(e) => setDraft({ ...draft, substrate: e.target.value })} placeholder="e.g. coated paper, BOPP film" />
+            </div>
+            <div className="field">
+              <label htmlFor="press-notes">Notes</label>
+              <textarea id="press-notes" maxLength={500} value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
+            </div>
+            {add.error ? (
+              <p className="notice error" role="alert">
+                {add.error}
+              </p>
+            ) : null}
+            <button type="submit" className="btn primary" disabled={add.busy || !draft.name.trim() || dpiBad}>
+              {add.busy ? 'Sending…' : 'Send for approval'}
+            </button>
+            {dpiBad ? <span className="small muted">Resolution should be between 72 and 4800 dpi.</span> : null}
+          </form>
+        ) : null}
+      </div>
+    </>
+  );
+}

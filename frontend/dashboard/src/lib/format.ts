@@ -69,7 +69,8 @@ export const ROLE_LABELS: Record<string, string> = {
   godmode: 'Godmode',
   brand_admin: 'Brand admin',
   brand_member: 'Brand member',
-  partner: 'Printing partner',
+  vendor_admin: 'Vendor admin',
+  vendor_operator: 'Vendor operator',
 };
 
 export const PERMISSION_LABELS: Record<string, string> = {

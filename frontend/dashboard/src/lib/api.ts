@@ -6,11 +6,14 @@ export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/
 
 export class ApiError extends Error {
   readonly status: number;
+  /** Machine-readable reason from the engine (e.g. "step_up_required"), when it sent one. */
+  readonly code: string | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -25,6 +28,15 @@ export function setToken(value: string | null): void {
 
 export function setUnauthorizedHandler(handler: (() => void) | null): void {
   onUnauthorized = handler;
+}
+
+// Some actions (creating a job, engaging a vendor, closing a job…) ask for a fresh authenticator
+// code. The screen that owns the prompt registers itself here: it resolves true once the code was
+// accepted, false if the person cancelled. The request is then sent once more.
+let onStepUp: (() => Promise<boolean>) | null = null;
+
+export function setStepUpHandler(handler: (() => Promise<boolean>) | null): void {
+  onStepUp = handler;
 }
 
 export function buildUrl(path: string, query?: Query): string {
@@ -88,7 +100,7 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
-async function send(method: string, path: string, options: RequestOptions = {}): Promise<Response> {
+async function send(method: string, path: string, options: RequestOptions = {}, retried = false): Promise<Response> {
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   let body: BodyInit | undefined;
@@ -108,19 +120,26 @@ async function send(method: string, path: string, options: RequestOptions = {}):
   if (response.ok) return response;
 
   let detail: unknown;
+  let code: string | null = null;
   try {
-    detail = ((await response.json()) as { detail?: unknown }).detail;
+    const body = (await response.json()) as { detail?: unknown; code?: unknown };
+    detail = body.detail;
+    code = typeof body.code === 'string' ? body.code : null;
   } catch {
     detail = undefined;
   }
-  if (response.status === 401 && token && onUnauthorized) onUnauthorized();
+  if (response.status === 403 && code === 'step_up_required' && onStepUp && !retried) {
+    if (await onStepUp()) return send(method, path, options, true);
+  }
+  // A wrong authenticator code is a 401 as well, but the session is fine: don't sign out for it.
+  if (response.status === 401 && code !== 'invalid_code' && token && onUnauthorized) onUnauthorized();
   const fallback =
     response.status === 401
       ? 'Your session has ended. Sign in again.'
       : response.status >= 500
         ? 'The engine hit a problem. Try again in a moment.'
         : `Request failed (${response.status}).`;
-  throw new ApiError(response.status, detailMessage(detail, fallback));
+  throw new ApiError(response.status, detailMessage(detail, fallback), code);
 }
 
 export async function request<T>(method: string, path: string, options?: RequestOptions): Promise<T> {

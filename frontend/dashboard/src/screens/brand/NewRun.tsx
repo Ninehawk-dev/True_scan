@@ -5,12 +5,13 @@ import PdfPreview from '../../components/PdfPreview';
 import ProductFields, { emptyProduct, productPayload, productProblem } from '../../components/ProductFields';
 import SheetPanel from '../../components/SheetPanel';
 import { Chip, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
+import VendorSelect from '../../components/VendorSelect';
 import { errorText } from '../../lib/api';
 import { formatNumber, serialRange } from '../../lib/format';
 import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import { defaultSheet, sheetLayout, sheetsFor } from '../../lib/sheet';
-import type { ArtworkConfig, PatternSize, Placement, PrintJob, ProductDetails, Rotation, Sheet, TeamMember } from '../../lib/types';
+import type { ArtworkConfig, PatternSize, Placement, PrintJob, ProductDetails, Rotation, Sheet } from '../../lib/types';
 
 export default function NewRun() {
   const api = useBrandApi();
@@ -20,8 +21,6 @@ export default function NewRun() {
   const brandName = viewBrand?.name ?? account?.brand_name ?? '';
 
   const configs = useLoad((signal) => api.get<ArtworkConfig[]>('/api/brand/artwork', undefined, signal), [api]);
-  const team = useLoad((signal) => (isBrandAdmin ? api.get<TeamMember[]>('/api/brand/team', undefined, signal) : Promise.resolve([])), [api, isBrandAdmin]);
-  const partners = (team.data ?? []).filter((m) => m.role === 'partner');
 
   const [config, setConfig] = useState<ArtworkConfig | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -29,7 +28,9 @@ export default function NewRun() {
   const [placement, setPlacement] = useState<Placement>({ page: 0, x_mm: 5, y_mm: 5, size_mm: 15, rotation: 0, white_backing: true });
   const [sheet, setSheet] = useState<Sheet>(defaultSheet());
   const [product, setProduct] = useState<ProductDetails>(() => emptyProduct(brandName));
-  const [run, setRun] = useState({ name: '', quantity: 100, prefix: '', start: 1, digits: 5, partner: '', due: '' });
+  const [run, setRun] = useState<{ name: string; quantity: number; prefix: string; start: number; digits: number; vendor: number | null; due: string }>({
+    name: '', quantity: 100, prefix: '', start: 1, digits: 5, vendor: null, due: '',
+  });
   const [job, setJob] = useState<PrintJob | null>(null);
   const [sheetBytes, setSheetBytes] = useState<ArrayBuffer | null>(null);
   const [downloading, setDownloading] = useState<number | null>(null);
@@ -95,7 +96,7 @@ export default function NewRun() {
         serial_digits: run.digits,
         per_file: Math.min(Math.max(perSheet * 2, 5), 100),
         product: productPayload(product),
-        partner_account_id: run.partner ? Number(run.partner) : null,
+        vendor_id: run.vendor,
         due_on: run.due || null,
       });
       // The labels exist now: a preview that fails must not hide that.
@@ -331,15 +332,7 @@ export default function NewRun() {
                     ))}
                   </select>
                 </div>
-                <div className="field">
-                  <label htmlFor="run-partner">Printing partner</label>
-                  <select id="run-partner" value={run.partner} disabled={!isBrandAdmin} onChange={(e) => setRun({ ...run, partner: e.target.value })}>
-                    <option value="">Not assigned</option>
-                    {partners.map((p) => (
-                      <option key={p.id} value={p.id}>{p.company || p.name || p.username}</option>
-                    ))}
-                  </select>
-                </div>
+                <VendorSelect id="run-vendor" value={run.vendor} disabled={!isBrandAdmin} onChange={(vendor) => setRun({ ...run, vendor })} />
                 <div className="field">
                   <label htmlFor="run-due">Due</label>
                   <input id="run-due" type="date" value={run.due} onChange={(e) => setRun({ ...run, due: e.target.value })} />
