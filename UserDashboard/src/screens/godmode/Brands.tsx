@@ -1,0 +1,176 @@
+import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
+import SecretCard from '../../components/SecretCard';
+import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
+import { request } from '../../lib/api';
+import { formatDate, formatNumber, temporaryPassword } from '../../lib/format';
+import { useAction, useLoad } from '../../lib/hooks';
+import { useSession } from '../../lib/session';
+import type { Account, BrandSummary } from '../../lib/types';
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export default function Brands() {
+  const { setViewBrand } = useSession();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const brands = useLoad((signal) => request<BrandSummary[]>('GET', '/api/godmode/brands', { signal }), []);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ name: '', admin_username: '', admin_name: '', admin_password: '' });
+  const [created, setCreated] = useState<{ brand: string; username: string; password: string } | null>(null);
+  const action = useAction();
+
+  function view(brand: BrandSummary) {
+    setViewBrand({ id: brand.id, name: brand.name });
+    navigate('/brand/overview');
+  }
+
+  async function create(event: FormEvent) {
+    event.preventDefault();
+    const result = await action.run(() =>
+      request<{ brand: { id: number; name: string }; admin: Account }>('POST', '/api/godmode/brands', {
+        body: { ...form, admin_name: form.admin_name.trim() || null },
+      }),
+    );
+    if (!result) return;
+    setCreated({ brand: result.brand.name, username: result.admin.username, password: form.admin_password });
+    setForm({ name: '', admin_username: '', admin_name: '', admin_password: '' });
+    setCreating(false);
+    brands.reload();
+    toast(`Created ${result.brand.name}`);
+  }
+
+  return (
+    <>
+      <PageHead
+        title="All brands"
+        description="Every brand on TrueScan. Open one to see its dashboard exactly as its team does."
+        actions={
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => {
+              setCreating((c) => !c);
+              setForm((f) => ({ ...f, admin_password: f.admin_password || temporaryPassword() }));
+            }}
+          >
+            {creating ? 'Close' : 'Create brand'}
+          </button>
+        }
+      />
+      <div className="stack">
+        {created ? (
+          <SecretCard
+            title={`Sign-in details for ${created.brand}'s brand admin`}
+            username={created.username}
+            password={created.password}
+            onDone={() => setCreated(null)}
+          />
+        ) : null}
+        {creating ? (
+          <form className="panel grid" style={{ gap: 12 }} onSubmit={create}>
+            <h3>New brand</h3>
+            <div className="inline">
+              <div className="field">
+                <label htmlFor="brand-name">Brand name</label>
+                <input id="brand-name" value={form.name} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor="brand-admin-name">Brand admin's name</label>
+                <input id="brand-admin-name" value={form.admin_name} maxLength={120} onChange={(e) => setForm({ ...form, admin_name: e.target.value })} />
+              </div>
+            </div>
+            <div className="inline">
+              <div className="field">
+                <label htmlFor="brand-admin-user">Brand admin's username or email</label>
+                <input
+                  id="brand-admin-user"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={form.admin_username}
+                  onChange={(e) => setForm({ ...form, admin_username: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="brand-admin-pass">Temporary password</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    id="brand-admin-pass"
+                    className="mono"
+                    autoComplete="off"
+                    value={form.admin_password}
+                    onChange={(e) => setForm({ ...form, admin_password: e.target.value })}
+                  />
+                  <button type="button" className="btn small" onClick={() => setForm({ ...form, admin_password: temporaryPassword() })}>
+                    New
+                  </button>
+                </div>
+                <span className="hint">They must replace it at first sign-in. At least 10 characters.</span>
+              </div>
+            </div>
+            {action.error ? (
+              <p className="notice error" role="alert">
+                {action.error}
+              </p>
+            ) : null}
+            <div className="actions">
+              <button
+                type="submit"
+                className="btn primary"
+                disabled={action.busy || !form.name.trim() || form.admin_username.trim().length < 3 || form.admin_password.length < 10}
+              >
+                {action.busy ? 'Creating…' : 'Create brand and admin'}
+              </button>
+            </div>
+          </form>
+        ) : null}
+        <div className="panel scroll">
+          {brands.error ? <ErrorNote message={brands.error} onRetry={brands.reload} /> : null}
+          {brands.loading && !brands.data ? <Loading /> : null}
+          {brands.data && brands.data.length === 0 ? <Empty>No brands yet.</Empty> : null}
+          {brands.data && brands.data.length > 0 ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>Brand</th>
+                  <th>Labels</th>
+                  <th>Scans (30 days)</th>
+                  <th>Team</th>
+                  <th>Created</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {brands.data.map((b) => (
+                  <tr key={b.id} className="link" onClick={() => view(b)}>
+                    <td>
+                      <b>{b.name}</b> {b.sample ? <Chip tone="neutral">sample data</Chip> : null}
+                    </td>
+                    <td className="num">{formatNumber(b.labels)}</td>
+                    <td className="num">{formatNumber(b.scans_30d)}</td>
+                    <td className="small">
+                      {[plural(b.admins, 'admin'), plural(b.members, 'member'), plural(b.partners, 'printing partner')].join(' · ')}
+                    </td>
+                    <td>{formatDate(b.created_at)}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn small"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          view(b);
+                        }}
+                      >
+                        View as brand
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </div>
+      </div>
+    </>
+  );
+}

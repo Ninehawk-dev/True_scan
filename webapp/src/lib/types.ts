@@ -1,0 +1,98 @@
+/** Shared types: truescan-spec.md §4 and §6. */
+
+export type Verdict = 'authentic' | 'suspicious' | 'not_found';
+
+export interface Product {
+  id: string;
+  name: string;
+  brand: string;
+  /** Image URLs; may be empty, in which case screens show a Placeholder. */
+  images: string[];
+  volume?: string;
+  batchNo: string;
+  /** ISO date, YYYY-MM-DD. */
+  mfgDate: string;
+  /** ISO date, YYYY-MM-DD. */
+  expiryDate: string;
+  mrp?: string;
+  origin: string;
+  description: string;
+  sellers: string[];
+  /** Not in spec §6: the FSSAI licence number captured when the code is generated. */
+  fssaiLicense?: string;
+}
+
+export type OfferEvent = 'view' | 'click' | 'copy';
+
+/** A brand promotion shown with a genuine result. */
+export interface Offer {
+  id: string;
+  brandName: string;
+  headline: string;
+  message?: string;
+  couponCode?: string;
+  /** https only. */
+  ctaUrl?: string;
+}
+
+export type LocationStatus = 'shared' | 'declined' | 'unavailable';
+
+/** Where a scan happened, or why that isn't known. Asked once per device. */
+export interface LocationReading {
+  status: LocationStatus;
+  position?: { lat: number; lng: number; accuracyM: number };
+}
+
+export interface VerificationResult {
+  code: string;
+  verdict: Verdict;
+  firstScan: boolean;
+  scanCount: number;
+  lastLocation?: string;
+  /** Human-readable reasons, shown on the alert screen. */
+  flags: string[];
+  /** Present for authentic and suspicious, absent for not_found. */
+  product?: Product;
+  /** A brand promotion; only ever on authentic results. */
+  offer?: Offer;
+}
+
+export interface JourneyEvent {
+  /** ISO date or date-time. */
+  date: string;
+  title: string;
+  location: string;
+  done: boolean;
+}
+
+export interface ScanRecord {
+  id: string;
+  /** Not in spec §6: lets a history item reopen its result. */
+  code: string;
+  productName: string;
+  /** ISO timestamp. */
+  scannedAt: string;
+  verdict: Verdict;
+}
+
+export interface ReportInput {
+  code?: string;
+  issueType: string;
+  store?: string;
+  notes?: string;
+  photos?: File[];
+}
+
+export interface WarrantyInput {
+  productId: string;
+  name: string;
+  email: string;
+  /** ISO date, YYYY-MM-DD. */
+  purchaseDate: string;
+}
+
+export type VerifyState =
+  | { status: 'idle' }
+  | { status: 'verifying'; code: string }
+  | { status: 'done'; result: VerificationResult }
+  | { status: 'error'; message: string; code?: string };

@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrueScan — UI trial</title><link rel="stylesheet" href="app.css">
+</head><body><div class="wrap">
+<h1 style="margin-bottom:4px">TrueScan — UI/UX trial</h1>
+<p class="mut" style="margin:0 0 20px;max-width:70ch">Four surfaces layered over the existing PhoneCDP engine.
+No engine code is changed. Switch <b>Mock → Live engine</b> in the top bar once the FastAPI app is running on :8000.</p>
+
+<div class="grid g2">
+  <a class="card" href="scanner.html" style="color:inherit">
+    <header><h2>Consumer scan</h2><span class="badge b-info"><b></b>public</span></header>
+    <p class="ink2" style="margin:0">Auto-capture — no shutter button. Genuine unlocks the product page:
+      FSSAI licence, batch, expiry, warnings, recall banner, how-to demo, coupon, other SKUs.
+      Anything short of genuine says “couldn’t verify”, never “counterfeit”.</p></a>
+
+  <a class="card" href="internal.html" style="color:inherit">
+    <header><h2>Internal capture</h2><span class="badge b-warn"><b></b>staff</span></header>
+    <p class="ink2" style="margin:0">Same gate, plus the four scores with their weights, seed, burst stats,
+      live-tunable thresholds, and a ground-truth prompt after every scan. This is the dataset factory.</p></a>
+
+  <a class="card" href="brand.html" style="color:inherit">
+    <header><h2>Brand dashboard</h2><span class="badge b-warn"><b></b>tenant</span></header>
+    <p class="ink2" style="margin:0">Scan volume, verdict mix, cloned-label alerts (one seed scanned in many
+      cities), recent scans and recall management.</p></a>
+
+  <a class="card" href="mfg.html" style="color:inherit">
+    <header><h2>Manufacturing</h2><span class="badge b-warn"><b></b>unit</span></header>
+    <p class="ink2" style="margin:0">Batch generation against the live <code>/api/patterns/generate</code>,
+      plus a print-quality gate that holds a run before it ships.</p></a>
+</div>
+
+<div class="card" style="margin-top:14px"><header><h2>What is real vs. mocked</h2></header>
+  <table><thead><tr><th>Area</th><th>State</th></tr></thead><tbody>
+    <tr><td>Camera, gate metrics, auto-capture, burst</td><td><span class="badge b-good"><b></b>Real, in-browser</span></td></tr>
+    <tr><td>Verify / patterns / results / stats</td><td><span class="badge b-good"><b></b>Real in Live mode</span></td></tr>
+    <tr><td>DataMatrix decode in the gate</td><td><span class="badge b-warn"><b></b>Stubbed — swap in zxing WASM</span></td></tr>
+    <tr><td>Product, FSSAI, batch, expiry, recalls, coupons, geo, cloned-label</td><td><span class="badge b-warn"><b></b>Mock — no such collections in the engine</span></td></tr>
+    <tr><td>Auth, tenancy, roles</td><td><span class="badge b-crit"><b></b>None — the engine has no auth at all</span></td></tr>
+  </tbody></table></div>
+</div>
+<script src="app.js"></script><script>TS.chrome('index.html');</script>
+</body></html>

@@ -1,0 +1,147 @@
+import type { ReactNode } from 'react';
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import Shell, { BRAND_LINKS } from './components/Shell';
+import { Loading, NoAccess, RegMark } from './components/ui';
+import { useSession } from './lib/session';
+import type { Permission, Role } from './lib/types';
+import Alerts from './screens/brand/Alerts';
+import BrandArtwork from './screens/brand/BrandArtwork';
+import BrandJob from './screens/brand/BrandJob';
+import Bulk from './screens/brand/Bulk';
+import NewRun from './screens/brand/NewRun';
+import Offers from './screens/brand/Offers';
+import Overview from './screens/brand/Overview';
+import Products from './screens/brand/Products';
+import Recalls from './screens/brand/Recalls';
+import ShopperScreen from './screens/brand/ShopperScreen';
+import Scans from './screens/brand/Scans';
+import Team from './screens/brand/Team';
+import Warranties from './screens/brand/Warranties';
+import ChangePassword from './screens/ChangePassword';
+import Brands from './screens/godmode/Brands';
+import People from './screens/godmode/People';
+import Tools from './screens/godmode/Tools';
+import PartnerJob from './screens/partner/PartnerJob';
+import PartnerJobs from './screens/partner/PartnerJobs';
+import SignIn from './screens/SignIn';
+
+function RequireAccount() {
+  const { status, account, refresh } = useSession();
+  const location = useLocation();
+  if (status === 'loading') {
+    return (
+      <div className="center-page">
+        <Loading label="Connecting to TrueScan… If the engine was asleep this can take up to a minute." />
+      </div>
+    );
+  }
+  if (status === 'unreachable') {
+    return (
+      <div className="center-page">
+        <div className="signin panel" style={{ padding: 24 }}>
+          <div className="mark">
+            <RegMark />
+            <h1>TrueScan</h1>
+          </div>
+          <h2>Can't reach TrueScan</h2>
+          <p className="small muted">The engine didn't respond. Check your connection, then try again.</p>
+          <button type="button" className="btn primary" onClick={() => void refresh()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (status === 'signed-out' || !account) {
+    return <Navigate to="/sign-in" replace state={{ from: location.pathname + location.search }} />;
+  }
+  if (account.must_change_password && location.pathname !== '/change-password') {
+    return <Navigate to="/change-password" replace />;
+  }
+  return <Outlet />;
+}
+
+function RequireRole({ roles }: { roles: Role[] }) {
+  const { account } = useSession();
+  if (!account || !roles.includes(account.role)) return <Navigate to="/" replace />;
+  return <Outlet />;
+}
+
+function RequireBrand() {
+  const { account, viewBrand } = useSession();
+  if (!account) return null;
+  if (account.role === 'partner') return <Navigate to="/partner/jobs" replace />;
+  if (account.role === 'godmode' && !viewBrand) return <Navigate to="/godmode/brands" replace />;
+  return <Outlet />;
+}
+
+function Need({ permission, adminOnly, what, children }: { permission?: Permission; adminOnly?: boolean; what: string; children: ReactNode }) {
+  const { can, isBrandAdmin } = useSession();
+  const allowed = adminOnly ? isBrandAdmin : permission ? can(permission) : true;
+  return allowed ? <>{children}</> : <NoAccess what={what} />;
+}
+
+function Home() {
+  const { account, viewBrand, can, isBrandAdmin } = useSession();
+  if (!account) return null;
+  if (account.role === 'godmode') return <Navigate to={viewBrand ? '/brand/overview' : '/godmode/brands'} replace />;
+  if (account.role === 'partner') return <Navigate to="/partner/jobs" replace />;
+  const first = BRAND_LINKS.find((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
+  return first ? <Navigate to={first.to} replace /> : <NoAccess what="any dashboard sections yet" />;
+}
+
+function NotFound() {
+  return (
+    <div className="panel">
+      <h3>This page doesn't exist</h3>
+      <p className="small muted" style={{ margin: '6px 0 12px' }}>
+        The link may be old, or it points to something your account can't open.
+      </p>
+      <Link className="btn" to="/">
+        Go to your dashboard
+      </Link>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/sign-in" element={<SignIn />} />
+      <Route element={<RequireAccount />}>
+        <Route path="/change-password" element={<ChangePassword />} />
+        <Route element={<Shell />}>
+          <Route index element={<Home />} />
+          <Route path="godmode" element={<RequireRole roles={['godmode']} />}>
+            <Route index element={<Navigate to="/godmode/brands" replace />} />
+            <Route path="brands" element={<Brands />} />
+            <Route path="people" element={<People />} />
+            <Route path="tools" element={<Tools />} />
+          </Route>
+          <Route path="brand" element={<RequireBrand />}>
+            <Route index element={<Navigate to="/" replace />} />
+            <Route path="overview" element={<Need permission="scans" what="scans"><Overview /></Need>} />
+            <Route path="scans" element={<Need permission="scans" what="scans"><Scans /></Need>} />
+            <Route path="alerts" element={<Need permission="scans" what="alerts and reports"><Alerts /></Need>} />
+            <Route path="products" element={<Need permission="labels" what="labels"><Products /></Need>} />
+            <Route path="recalls" element={<Need permission="labels" what="recalls"><Recalls /></Need>} />
+            <Route path="bulk" element={<Need permission="labels" what="bulk labels"><Bulk /></Need>} />
+            <Route path="bulk/new" element={<Need permission="labels" what="bulk labels"><NewRun /></Need>} />
+            <Route path="bulk/artwork/:id" element={<Need permission="labels" what="artwork"><BrandArtwork /></Need>} />
+            <Route path="bulk/jobs/:id" element={<Need permission="labels" what="print jobs"><BrandJob /></Need>} />
+            <Route path="warranties" element={<Need permission="warranties" what="warranties"><Warranties /></Need>} />
+            <Route path="offers" element={<Need permission="offers" what="offers and ads"><Offers /></Need>} />
+            <Route path="shopper-screen" element={<Need permission="offers" what="the shopper screen"><ShopperScreen /></Need>} />
+            <Route path="team" element={<Need adminOnly what="team access"><Team /></Need>} />
+          </Route>
+          <Route path="partner" element={<RequireRole roles={['partner']} />}>
+            <Route index element={<Navigate to="/partner/jobs" replace />} />
+            <Route path="jobs" element={<PartnerJobs />} />
+            <Route path="jobs/:id" element={<PartnerJob />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Route>
+    </Routes>
+  );
+}

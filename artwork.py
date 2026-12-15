@@ -1,0 +1,423 @@
+"""Place SecureCodes onto packaging artwork PDFs.
+
+The artwork page is never re-rendered: each output page is the original page's
+content with the SecureCode drawn on top, so colours, sizes and fonts pass
+through untouched. The SecureCode is drawn exactly like the Pattern + Matrix
+PDF: pattern image at the exact size, each DataMatrix module as a vector rect.
+"""
+import io
+import os
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from typing import Iterable, Optional
+
+from pypdf import PageObject, PdfReader, PdfWriter, Transformation
+from pypdf.generic import NameObject, RectangleObject
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas as rl_canvas
+
+import config
+import dm_color_config
+import seam_band
+from cdp_engine import calculate_auth_block_layout, generate_cropped_dm, generate_pattern, split_seed_for_dm
+
+# The whole SecureCode block is this many times the pattern's side (layout 762 / 504 px).
+BLOCK_PER_PATTERN = 762 / 504
+PATTERN_SIZES_MM = (7.5, 15.0)
+ROTATIONS = (0, 90, 180, 270)
+MAX_PAGES = 20
+MAX_ARTWORK_BYTES = 25 * 1024 * 1024
+# Paper-white margin knocked out around the code, so the DataMatrix light modules and quiet
+# zones read on any artwork colour. It is part of the placed footprint.
+QUIET_MM = 1.0
+
+# Sheet printing: many labels per sheet, each with its own code. Sizes in mm.
+PAPERS = {"A4": (210.0, 297.0), "A3": (297.0, 420.0), "Letter": (215.9, 279.4)}
+MIN_GUTTER_MM = 10.0   # at least 1 cm between labels, for cutting
+MIN_MARGIN_MM = 5.0    # most desktop printers cannot print closer to the edge
+MIN_LABEL_MM = 15.0
+MAX_PER_SHEET = 200
+CROP_MARK_LEN_MM = 3.0
+CROP_MARK_GAP_MM = 1.5
+
+
+def sheet_defaults() -> dict:
+    return {"enabled": False, "paper": "A4", "orientation": "portrait",
+            "margin_mm": 10.0, "gutter_mm": MIN_GUTTER_MM, "columns": None, "rows": None, "crop_marks": True}
+
+
+def sheet_layout(sheet: dict, page: dict, placement: Optional[dict] = None) -> dict:
+    """The grid one sheet is printed with: label size, how many fit, and why not more.
+
+    The label may be scaled to a chosen width; the SecureCode never is, so its position moves
+    with the artwork while its size stays exactly as placed.
+    """
+    paper_w, paper_h = PAPERS.get(sheet.get("paper", "A4"), PAPERS["A4"])
+    if sheet.get("orientation") == "landscape":
+        paper_w, paper_h = paper_h, paper_w
+    # The SecureCode keeps its exact size, so the label keeps its designed size too: scaling the
+    # artwork would shrink the space the code was placed in while the code stayed put.
+    label_w, label_h = page["width_mm"], page["height_mm"]
+    scale = 1.0
+    margin = max(float(sheet.get("margin_mm", 10.0)), MIN_MARGIN_MM)
+    gutter = max(float(sheet.get("gutter_mm", MIN_GUTTER_MM)), MIN_GUTTER_MM)
+
+    usable_w, usable_h = paper_w - 2 * margin, paper_h - 2 * margin
+    fit = lambda space, size: int((space + gutter) // (size + gutter)) if size > 0 else 0
+    max_cols, max_rows = fit(usable_w, label_w), fit(usable_h, label_h)
+    cols = min(int(sheet["columns"]), max_cols) if sheet.get("columns") else max_cols
+    rows = min(int(sheet["rows"]), max_rows) if sheet.get("rows") else max_rows
+    cols, rows = max(cols, 0), max(rows, 0)
+
+    problem = None
+    if max_cols < 1 or max_rows < 1:
+        problem = (f"A {label_w:.1f} × {label_h:.1f} mm label doesn't fit on {sheet.get('paper', 'A4')} "
+                   f"with {margin:.0f} mm margins. Use a bigger sheet, or smaller margins.")
+
+    per_sheet = min(cols * rows, MAX_PER_SHEET)
+    return {"paper_width_mm": paper_w, "paper_height_mm": paper_h, "label_width_mm": round(label_w, 2),
+            "label_height_mm": round(label_h, 2), "scale": scale, "margin_mm": margin, "gutter_mm": gutter,
+            "columns": cols, "rows": rows, "max_columns": max_cols, "max_rows": max_rows,
+            "per_sheet": per_sheet, "crop_marks": bool(sheet.get("crop_marks", True)), "problem": problem}
+
+
+def _slot_origins(layout: dict) -> list[tuple[float, float]]:
+    """Top-left corner of each label on the sheet, in mm from the sheet's top-left, reading order."""
+    step_x = layout["label_width_mm"] + layout["gutter_mm"]
+    step_y = layout["label_height_mm"] + layout["gutter_mm"]
+    return [(layout["margin_mm"] + c * step_x, layout["margin_mm"] + r * step_y)
+            for r in range(layout["rows"]) for c in range(layout["columns"])]
+
+
+def _crop_marks(c: rl_canvas.Canvas, left_mm: float, top_mm: float, layout: dict) -> None:
+    """Corner marks just outside a label, so a guillotine has a line to follow."""
+    w, h = layout["label_width_mm"], layout["label_height_mm"]
+    paper_h = layout["paper_height_mm"]
+    c.setStrokeColorCMYK(0, 0, 0, 1)
+    c.setLineWidth(0.25)
+    for x_mm in (left_mm, left_mm + w):
+        for y_mm in (top_mm, top_mm + h):
+            gap = CROP_MARK_GAP_MM * (1 if x_mm > left_mm else -1)
+            c.line((x_mm + gap) * mm, (paper_h - y_mm) * mm, (x_mm + gap + CROP_MARK_LEN_MM * (1 if x_mm > left_mm else -1)) * mm,
+                   (paper_h - y_mm) * mm)
+            vgap = CROP_MARK_GAP_MM * (1 if y_mm > top_mm else -1)
+            c.line(x_mm * mm, (paper_h - y_mm - vgap) * mm, x_mm * mm,
+                   (paper_h - y_mm - vgap - CROP_MARK_LEN_MM * (1 if y_mm > top_mm else -1)) * mm)
+
+
+def footprint_mm(size_mm: float, white_backing: bool = True) -> float:
+    """Side of the square the SecureCode occupies on the artwork."""
+    return size_mm * BLOCK_PER_PATTERN + (2 * QUIET_MM if white_backing else 0.0)
+PT_PER_MM = mm
+
+
+def _box(page: PageObject):
+    """The page's trim box when it has one (where the printed piece is cut), else its media box."""
+    box = page.trimbox if "/TrimBox" in page else page.mediabox
+    return float(box.left), float(box.bottom), float(box.width), float(box.height)
+
+
+def describe_pdf(path: str) -> list[dict]:
+    """Page sizes in mm, from each page's trim box. Raises ValueError for anything unusable."""
+    try:
+        reader = PdfReader(path)
+    except Exception as exc:
+        raise ValueError("That file isn't a readable PDF") from exc
+    if reader.is_encrypted:
+        raise ValueError("The PDF is password-protected; export it without a password")
+    if not reader.pages:
+        raise ValueError("The PDF has no pages")
+    if len(reader.pages) > MAX_PAGES:
+        raise ValueError(f"Artwork PDFs can have at most {MAX_PAGES} pages")
+    pages = []
+    for page in reader.pages:
+        if int(page.get("/Rotate", 0) or 0) % 360:
+            raise ValueError("A page in this PDF is rotated. Export it with page rotation 0 so the SecureCode lands where you place it")
+        left, bottom, width, height = _box(page)
+        view = page.cropbox  # what PDF viewers, and the dashboard preview, show
+        pages.append({"width_mm": round(width / PT_PER_MM, 2), "height_mm": round(height / PT_PER_MM, 2),
+                      "trim_box": "/TrimBox" in page,
+                      "view_width_mm": round(float(view.width) / PT_PER_MM, 2),
+                      "view_height_mm": round(float(view.height) / PT_PER_MM, 2),
+                      "trim_left_mm": round((left - float(view.left)) / PT_PER_MM, 2),
+                      "trim_top_mm": round((float(view.top) - (bottom + height)) / PT_PER_MM, 2)})
+    return pages
+
+
+def validate_placement(placement: dict, pages: list[dict]) -> Optional[str]:
+    """Why a placement can't be printed, or None when it's fine."""
+    page = placement.get("page", 0)
+    if not isinstance(page, int) or not 0 <= page < len(pages):
+        return "Choose a page that exists in the artwork"
+    if placement.get("size_mm") not in PATTERN_SIZES_MM:
+        return "Pattern size must be 7.5 or 15 mm"
+    if placement.get("rotation") not in ROTATIONS:
+        return "Rotation must be 0, 90, 180 or 270 degrees"
+    block = footprint_mm(placement["size_mm"], placement.get("white_backing", True))
+    x, y = placement.get("x_mm"), placement.get("y_mm")
+    if not isinstance(x, (int, float)) or not isinstance(y, (int, float)) or x < 0 or y < 0:
+        return "Position must be at least 0 mm from the top-left edge"
+    if x + block > pages[page]["width_mm"] + 1e-6 or y + block > pages[page]["height_mm"] + 1e-6:
+        return (f"The SecureCode ({block:.1f} mm square, including its white margin) would run off the page: keep it within "
+                f"{pages[page]['width_mm']} × {pages[page]['height_mm']} mm")
+
+    # The seal band is optional, and sized to the artwork rather than fixed.
+    band = placement.get("seam")
+    if band:
+        bw, bh = band.get("width_mm"), band.get("height_mm")
+        bx, by = band.get("x_mm"), band.get("y_mm")
+        if not all(isinstance(v, (int, float)) for v in (bw, bh, bx, by)):
+            return "The seal band needs a position and a size in mm"
+        if bx < 0 or by < 0:
+            return "The seal band must be at least 0 mm from the top-left edge"
+        if bx + bw > pages[page]["width_mm"] + 1e-6 or by + bh > pages[page]["height_mm"] + 1e-6:
+            return (f"The seal band would run off the page: keep it within "
+                    f"{pages[page]['width_mm']} × {pages[page]['height_mm']} mm")
+        too_small = seam_band.fits(bw, bh)
+        if too_small:
+            return too_small
+        return band_clash(placement)
+    return None
+
+
+def band_clash(placement: dict) -> Optional[str]:
+    """Why the band and the SecureCode can't both be printed, or None when they sit clear.
+
+    Printed over each other neither reads: the bars break up the code's quiet zone, and the
+    code hides the bars the seal check measures. Checked again at print time, because a
+    placement is only validated when it is saved.
+    """
+    band = placement.get("seam")
+    if not band:
+        return None
+    block = footprint_mm(placement["size_mm"], placement.get("white_backing", True))
+    x, y = placement["x_mm"], placement["y_mm"]
+    if (x < band["x_mm"] + band["width_mm"] and band["x_mm"] < x + block
+            and y < band["y_mm"] + band["height_mm"] and band["y_mm"] < y + block):
+        return "The SecureCode would print on top of the seal band: move one of them apart"
+    return None
+
+
+def draw_secure_code(c: rl_canvas.Canvas, seed: int, pattern_png: str, left_pt: float, bottom_pt: float, size_mm: float) -> None:
+    """Draw one SecureCode with its bottom-left corner at (left_pt, bottom_pt). Mirrors the Pattern + Matrix PDF."""
+    import cv2
+
+    share_a, share_b = split_seed_for_dm(seed)
+    top_dm_img, top_dm_mods = generate_cropped_dm(share_a)
+    right_dm_img, right_dm_mods = generate_cropped_dm(share_b)
+    pat = 512
+    layout_px = calculate_auth_block_layout(pat, int(0.5 * pat / 7.5), top_dm_img, right_dm_img,
+                                            top_dm_modules=top_dm_mods, right_dm_modules=right_dm_mods)
+    pw_px = layout_px["pattern_rect"][2]
+    qx_px = layout_px["right_dm_rect"][0] - pw_px
+    scale = (size_mm * mm) / pw_px
+    layout = calculate_auth_block_layout(pw_px, qx_px, top_dm_img, right_dm_img,
+                                         top_dm_modules=top_dm_mods, right_dm_modules=right_dm_mods)
+    auth_h = layout["auth_h"]
+
+    px, py, pw, ph = layout["pattern_rect"]
+    c.drawImage(ImageReader(pattern_png), left_pt + px * scale, bottom_pt + (auth_h - py - ph) * scale,
+                width=pw * scale, height=ph * scale)
+
+    def draw_dm(dm_img, bx, by, bw, bh, num_modules, label):
+        """Modules as vector rects. Neighbours sharing a colour are drawn as one rect: same result,
+        a fraction of the drawing operations (a code holds a few thousand modules)."""
+        rows, cols = dm_img.shape
+        mod_w, mod_h = bw / cols, bh / rows
+        colored = dm_color_config.DM_COLOR_MODE == "colored"
+        m_rows, m_cols = num_modules
+        block_h, block_w = max(rows // m_rows, 1), max(cols // m_cols, 1)
+        if not colored:
+            c.setFillColorRGB(0, 0, 0)
+        for r in range(rows):
+            y = bottom_pt + (auth_h - (by + r * mod_h) - mod_h) * scale
+            run_start, run_colour = None, None
+            for col in range(cols + 1):
+                dark = col < cols and dm_img[r, col] < 128
+                colour = None
+                if dark and colored:
+                    colour = dm_color_config.dark_color_for_module(r // block_h, col // block_w, seed=label)
+                if run_start is not None and (not dark or colour != run_colour):
+                    if colored and run_colour is not None:
+                        c.setFillColorRGB(*(v / 255.0 for v in run_colour))
+                    c.rect(left_pt + (bx + run_start * mod_w) * scale, y,
+                           (col - run_start) * mod_w * scale, mod_h * scale, stroke=0, fill=1)
+                    run_start, run_colour = None, None
+                if dark and run_start is None:
+                    run_start, run_colour = col, colour
+
+    tx, ty, tw, th = layout["top_dm_rect"]
+    draw_dm(top_dm_img, tx, ty, tw, th, top_dm_mods, "top")
+    rot = cv2.rotate(right_dm_img, cv2.ROTATE_90_CLOCKWISE)
+    rx, ry, rw, rh = layout["right_dm_rect"]
+    draw_dm(rot, rx, ry, rw, rh, (right_dm_mods[1], right_dm_mods[0]), "right")
+
+
+def _overlay_page(page: PageObject, placement: dict, seed: int, pattern_png: str) -> PageObject:
+    """A transparent page, the same size as `page`, carrying one SecureCode at the placement."""
+    media_w, media_h = float(page.mediabox.width), float(page.mediabox.height)
+    box_left, box_bottom, _, box_h = _box(page)
+    size_mm = placement["size_mm"]
+    backing = placement.get("white_backing", True)
+    foot_pt = footprint_mm(size_mm, backing) * mm
+    code_pt = size_mm * BLOCK_PER_PATTERN * mm
+    left = box_left - float(page.mediabox.left) + placement["x_mm"] * mm
+    top = box_bottom - float(page.mediabox.bottom) + box_h - placement["y_mm"] * mm
+    buffer = io.BytesIO()
+    c = rl_canvas.Canvas(buffer, pagesize=(media_w, media_h))
+    c.saveState()
+    c.translate(left + foot_pt / 2, top - foot_pt / 2)
+    c.rotate(-placement["rotation"])  # clockwise, as shown on screen
+    if backing:
+        c.setFillColorCMYK(0, 0, 0, 0)  # paper white: knocks out the artwork under the code
+        c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
+    draw_secure_code(c, seed, pattern_png, -code_pt / 2, -code_pt / 2, size_mm)
+    c.restoreState()
+
+    # The seal band, when the artwork carries one. Same on every label — it asks whether the
+    # pack has been opened, which has nothing to do with which label this is.
+    band = placement.get("seam")
+    if band:
+        seam_band.draw_seam_band(
+            c,
+            box_left - float(page.mediabox.left) + band["x_mm"] * mm,
+            box_bottom - float(page.mediabox.bottom) + box_h - (band["y_mm"] + band["height_mm"]) * mm,
+            band["width_mm"],
+            band["height_mm"],
+        )
+
+    c.showPage()
+    c.save()
+    buffer.seek(0)
+    return PdfReader(buffer).pages[0]
+
+
+def _pattern_png(workdir: str, pattern: dict) -> str:
+    """Rebuild a label's pattern image from its seed (the image is deterministic, so it isn't stored)."""
+    result = generate_pattern(output_dir=workdir, seed=pattern["seed"], serial_number=pattern.get("serial_number", ""),
+                              pattern_size=pattern.get("pattern_size", 512), block_size=pattern.get("block_size", 16))
+    return result["filepath"]
+
+
+def _pattern_pngs(workdir: str, patterns: list) -> list:
+    """Every unit's pattern image, built in parallel."""
+    if len(patterns) == 1:
+        return [_pattern_png(workdir, patterns[0])]
+    with ThreadPoolExecutor(max_workers=min(4, len(patterns))) as pool:
+        return list(pool.map(lambda p: _pattern_png(workdir, p), patterns))
+
+
+def build_sheet_pdf(artwork_path: str, placement: dict, sheet: dict, patterns: Iterable[dict]) -> str:
+    """Sheets of labels: the artwork placed once per slot, each with its own SecureCode.
+
+    Labels may be scaled to fit more per sheet; the codes are drawn at their exact placed size
+    on top, so pattern quality and code size never change with the layout.
+    """
+    reader = PdfReader(artwork_path)
+    source = reader.pages[placement["page"]] if placement["page"] < len(reader.pages) else reader.pages[0]
+    page_info = describe_pdf(artwork_path)[placement["page"]]
+    layout = sheet_layout(sheet, page_info, placement)
+    if layout["problem"]:
+        raise ValueError(layout["problem"])
+    origins = _slot_origins(layout)
+    per_sheet = len(origins)
+    paper_pt = (layout["paper_width_mm"] * mm, layout["paper_height_mm"] * mm)
+    scale = layout["scale"]
+    trim_left, trim_bottom, _, trim_h = _box(source)
+    size_mm = placement["size_mm"]
+    backing = placement.get("white_backing", True)
+    foot_pt = footprint_mm(size_mm, backing) * mm
+    code_pt = size_mm * BLOCK_PER_PATTERN * mm
+
+    band = placement.get("seam")
+    if band:
+        shrunk = seam_band.fits(band["width_mm"] * scale, band["height_mm"] * scale)
+        if shrunk:
+            raise ValueError(f"At {round(scale * 100)}% on this sheet, {shrunk[0].lower()}{shrunk[1:]}")
+        clash = band_clash(placement)
+        if clash:
+            raise ValueError(clash)
+
+    writer = PdfWriter()
+    units = list(patterns)
+    with tempfile.TemporaryDirectory(dir=config.DATA_DIR) as workdir:
+        for start in range(0, len(units), per_sheet):
+            batch = units[start:start + per_sheet]
+            page = PageObject.create_blank_page(width=paper_pt[0], height=paper_pt[1])
+            buffer = io.BytesIO()
+            c = rl_canvas.Canvas(buffer, pagesize=paper_pt)
+            pngs = _pattern_pngs(workdir, batch)
+            for slot, pattern in enumerate(batch):
+                left_mm, top_mm = origins[slot]
+                # The artwork itself: placed by transform, never re-rendered.
+                dx = left_mm * mm - trim_left * scale
+                dy = (layout["paper_height_mm"] - top_mm - layout["label_height_mm"]) * mm - trim_bottom * scale
+                page.merge_transformed_page(source, Transformation().scale(scale).translate(dx, dy))
+                # The code: exact size, wherever the artwork put its spot.
+                png = pngs[slot]
+                code_left = (left_mm + placement["x_mm"] * scale) * mm
+                code_top = (layout["paper_height_mm"] - top_mm - placement["y_mm"] * scale) * mm
+                c.saveState()
+                c.translate(code_left + foot_pt / 2, code_top - foot_pt / 2)
+                c.rotate(-placement["rotation"])
+                if backing:
+                    c.setFillColorCMYK(0, 0, 0, 0)
+                    c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
+                draw_secure_code(c, pattern["seed"], png, -code_pt / 2, -code_pt / 2, size_mm)
+                c.restoreState()
+                # The seal band is artwork, not a fixed-size security element, so it scales
+                # with the label. The measurement is scale-free — slip is read against the
+                # bar pitch — so a scaled band still reads; `fits` guards it getting too small.
+                if band:
+                    seam_band.draw_seam_band(
+                        c,
+                        (left_mm + band["x_mm"] * scale) * mm,
+                        (layout["paper_height_mm"] - top_mm - (band["y_mm"] + band["height_mm"]) * scale) * mm,
+                        band["width_mm"] * scale,
+                        band["height_mm"] * scale,
+                    )
+                os.remove(png)
+                if layout["crop_marks"]:
+                    _crop_marks(c, left_mm, top_mm, layout)
+            c.showPage()
+            c.save()
+            buffer.seek(0)
+            page.merge_page(PdfReader(buffer).pages[0])
+            writer.add_page(page)
+    out = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False, dir=config.DATA_DIR)
+    out.close()
+    with open(out.name, "wb") as fh:
+        writer.write(fh)
+    return out.name
+
+
+def build_print_pdf(artwork_path: str, placement: dict, patterns: Iterable[dict]) -> str:
+    """One PDF: for each label, every artwork page, with its SecureCode on the placement page."""
+    clash = band_clash(placement)
+    if clash:
+        raise ValueError(clash)
+    reader = PdfReader(artwork_path)
+    writer = PdfWriter()
+    with tempfile.TemporaryDirectory(dir=config.DATA_DIR) as workdir:
+        units = list(patterns)
+        for pattern, png in zip(units, _pattern_pngs(workdir, units)):
+            for index, source in enumerate(reader.pages):
+                # A fresh page per unit (so one unit's code never leaks into another's), with the
+                # artwork's own geometry: same media box origin, trim/bleed/crop/art boxes.
+                page = PageObject.create_blank_page(width=source.mediabox.width, height=source.mediabox.height)
+                page.mediabox = RectangleObject(source.mediabox)
+                page.merge_page(source)
+                if index == placement["page"]:
+                    page.merge_translated_page(_overlay_page(source, placement, pattern["seed"], png),
+                                               float(source.mediabox.left), float(source.mediabox.bottom))
+                for name in ("/TrimBox", "/BleedBox", "/ArtBox", "/CropBox"):
+                    if name in source:
+                        page[NameObject(name)] = RectangleObject(getattr(source, name[1:].lower()))
+                writer.add_page(page)
+            os.remove(png)
+    out = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False, dir=config.DATA_DIR)
+    out.close()
+    with open(out.name, "wb") as fh:
+        writer.write(fh)
+    return out.name

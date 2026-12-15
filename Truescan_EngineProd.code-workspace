@@ -1,0 +1,27 @@
+{
+  "folders": [
+    { "path": ".", "name": "Truescan_EngineProd" }
+  ],
+  "settings": {
+    "window.title": "Truescan_EngineProd — ${activeEditorShort}",
+    "files.exclude": {
+      "**/.DS_Store": true
+    },
+    "search.exclude": {
+      "**/.git": true,
+      "**/node_modules": true,
+      "**/dist": true,
+      "**/build": true,
+      "**/.venv": true
+    },
+    "search.useIgnoreFiles": true,
+    "editor.rulers": [100],
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true
+  },
+  "extensions": {
+    "recommendations": [
+      "anthropic.claude-code"
+    ]
+  }
+}

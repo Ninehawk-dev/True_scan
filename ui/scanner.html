@@ -1,0 +1,150 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TrueScan — Verify your product</title><link rel="stylesheet" href="app.css">
+</head><body>
+<div class="wrap narrow" id="app">
+
+  <!-- 1. intro -->
+  <section id="intro" class="card">
+    <h1>Verify your product</h1>
+    <p class="ink2" style="margin:8px 0 0">Point your camera at the TrueScan label on the pack.
+      There is no shutter button — the scan fires by itself once the label is sharp, steady and close enough.</p>
+    <div class="note">Camera needs HTTPS or localhost. On a phone over your LAN, use the tunnel described in the README.</div>
+    <button class="pri" id="go" style="width:100%;margin-top:14px;padding:12px">Start scanning</button>
+  </section>
+
+  <!-- 2. live scan -->
+  <section id="live" class="hidden">
+    <div class="stage">
+      <video id="vid" playsinline muted></video>
+      <div class="reticle" id="ret"><div class="box"></div></div>
+      <svg class="ring" viewBox="0 0 46 46"><circle class="bg" cx="23" cy="23" r="19"/>
+        <circle class="fg" id="ring" cx="23" cy="23" r="19" stroke-dasharray="119.4" stroke-dashoffset="119.4"
+          transform="rotate(-90 23 23)"/></svg>
+      <div class="hint"><div class="msg" id="msg">Looking for a label…</div>
+        <div class="sub" id="sub">Hold the pack 8–12 cm away</div></div>
+    </div>
+    <div class="meters" id="meters"></div>
+    <button id="cancel" style="width:100%;margin-top:12px">Cancel</button>
+  </section>
+
+  <!-- 3. verifying -->
+  <section id="busy" class="card hidden" style="text-align:center;padding:40px 20px">
+    <div class="mut">Captured. Verifying…</div>
+    <div style="font-size:13px;color:var(--muted);margin-top:6px" id="busysub"></div>
+  </section>
+
+  <!-- 4. result -->
+  <section id="result" class="hidden"></section>
+</div>
+
+<script src="app.js"></script><script src="scan.js"></script>
+<script>
+const $ = (s) => document.querySelector(s);
+const show = (id) => ['intro','live','busy','result'].forEach(k => $('#'+k).classList.toggle('hidden', k !== id));
+
+$('#go').onclick = async () => {
+  show('live');
+  try {
+    await TS.scan.start($('#vid'), { onReady, onFrame, onLock, onCapture });
+  } catch (e) {
+    show('intro');
+    $('#intro').insertAdjacentHTML('beforeend',
+      `<div class="note" style="border-color:var(--critical);color:var(--critical)">Camera unavailable: ${e.message}</div>`);
+  }
+};
+$('#cancel').onclick = () => { TS.scan.stop(); show('intro'); };
+
+function onReady(s) { $('#sub').textContent = `Camera ${s.width}×${s.height}`; }
+
+const METERS = [['fill','Distance'],['sharp','Focus'],['motion','Steady'],['brightness','Light']];
+function onFrame(m, fails, prog) {
+  $('#ring').style.strokeDashoffset = 119.4 * (1 - prog);
+  const ret = $('#ret');
+  ret.className = 'reticle' + (prog >= 1 ? ' locked' : fails.length ? '' : ' near');
+  $('#msg').textContent = fails.length ? fails[0][1] : 'Hold — capturing';
+  $('#sub').textContent = fails.length > 1 ? fails[1][1] : 'Keep the whole label inside the frame';
+  $('#meters').innerHTML = METERS.map(([k, lbl]) => {
+    const bad = fails.some(f => (k==='fill'&&(f[0]==='far'||f[0]==='near')) || (k==='sharp'&&f[0]==='focus')
+      || (k==='motion'&&f[0]==='motion') || (k==='brightness'&&(f[0]==='dark'||f[0]==='glare')));
+    const v = k==='fill' ? Math.round(m.fill*100)+'%' : k==='brightness' ? Math.round(m.brightness)
+      : k==='motion' ? m.motion.toFixed(1) : Math.round(m.sharp);
+    return `<div class="meter ${bad?'fail':'pass'}"><div class="k">${lbl}</div><div class="v">${v}</div></div>`;
+  }).join('');
+}
+
+function onLock() { $('#msg').textContent = 'Capturing…'; $('#ret').className = 'reticle locked'; }
+
+async function onCapture(r) {
+  TS.scan.stop();
+  show('busy');
+  $('#busysub').textContent = `${r.count} frames — uploading the sharpest`;
+  try { render(await TS.api.verify(r.best)); }
+  catch (e) { render(null, e); }
+}
+
+function render(v, err) {
+  const R = $('#result'); show('result');
+  const retry = `<button class="pri" style="width:100%;margin-top:16px;padding:12px" onclick="location.reload()">Scan again</button>`;
+
+  if (err || !v) {
+    const d = err && err.detail;
+    R.innerHTML = `<div class="card verdict v-un"><div class="vmark">?</div>
+      <h1>We couldn't verify this pack</h1>
+      <p>The label wasn't readable. Move to better light, hold the phone steady and try once more.</p>
+      ${d ? `<div class="note" style="text-align:left">${typeof d === 'string' ? d : (d.error || 'decode failed')}</div>` : ''}
+      ${retry}</div>`; return;
+  }
+
+  // Conservative mapping: a consumer is never told their product is fake.
+  if (v.verdict !== 'AUTHENTIC') {
+    R.innerHTML = `<div class="card verdict v-un"><div class="vmark">?</div>
+      <h1>We couldn't confirm this pack</h1>
+      <p>This can happen with glare, a worn label or an unusual angle. Try again — if it keeps failing, report it and we'll look into it.</p>
+      <div class="row" style="gap:9px;margin-top:16px">
+        <button class="pri" style="flex:1;padding:12px" onclick="location.reload()">Try again</button>
+        <button style="flex:1;padding:12px">Report this pack</button></div>
+      <div class="note" style="text-align:left">Internal only — engine said <b>${v.verdict}</b> at ${TS.pct(v.confidence)} confidence.
+        The consumer never sees that word. Flagged for review server-side.</div></div>`;
+    return;
+  }
+
+  const p = TS.api.product(v.seed_recovered), rc = TS.api.recall(v.seed_recovered);
+  R.innerHTML = `
+    ${rc.active ? `<div class="recall"><h3>⚠ Recall notice</h3><p style="margin:0;color:var(--ink)">${rc.msg}</p>
+      <div class="mut" style="font-size:12px;margin-top:7px">${rc.authority} · ${rc.date} · ${rc.scope}</div></div>` : ''}
+
+    <div class="card verdict v-ok"><div class="vmark">✓</div>
+      <h1>Genuine product</h1>
+      <p>Verified against the brand's registry just now.</p>
+      <div class="row" style="justify-content:center;gap:8px;margin-top:12px">
+        <span class="badge b-good"><b></b>Authentic</span>
+        <span class="badge b-info"><b></b>Unit ${v.pattern_serial || '—'}</span></div></div>
+
+    <div class="card"><header><h2>${p.name}</h2><span class="sub">${p.variant}</span></header>
+      <dl class="pdl">
+        <dt>Brand</dt><dd>${p.brand}</dd>
+        <dt>FSSAI licence</dt><dd class="tnum">${p.fssai}</dd>
+        <dt>Batch</dt><dd>${p.batch}</dd>
+        <dt>Manufactured</dt><dd>${p.mfg}</dd>
+        <dt>Use before</dt><dd>${p.exp}</dd>
+        <dt>MRP</dt><dd>${p.mrp} (incl. taxes)</dd></dl>
+      <span class="mockchip" style="margin-top:12px;display:inline-block">mock — no product tables in the engine yet</span></div>
+
+    <div class="card"><header><h2>Safety &amp; warnings</h2></header>
+      <ul class="warns">${p.warnings.map(w => `<li>${w}</li>`).join('')}</ul></div>
+
+    <div class="card"><header><h2>${p.demo.title}</h2></header>
+      <ol style="margin:0;padding-left:18px;color:var(--ink-2)">
+        ${p.demo.steps.map(s => `<li style="margin:5px 0">${s}</li>`).join('')}</ol></div>
+
+    <div class="card"><header><h2>Thanks for scanning</h2></header>
+      <div class="coupon"><div style="font-size:20px;font-weight:700;letter-spacing:.06em">${p.coupon.code}</div>
+        <div class="ink2" style="margin-top:3px">${p.coupon.text}</div>
+        <div class="mut" style="font-size:12px;margin-top:5px">Valid until ${p.coupon.expires} · one per pack</div></div>
+      <div style="margin-top:14px"><h3 class="mut" style="text-transform:uppercase;letter-spacing:.06em;font-size:11px">More from ${p.brand}</h3>
+        ${p.others.map(o => `<div class="sku"><span class="th"></span><span><div style="font-weight:600">${o.n}</div>
+          <div class="mut" style="font-size:12px">${o.s}</div></span></div>`).join('')}</div></div>
+    ${retry}`;
+}
+</script></body></html>

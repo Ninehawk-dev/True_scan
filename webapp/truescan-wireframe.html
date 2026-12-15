@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TrueScan — User Webapp Wireframe</title>
+<style>
+  :root{
+    --bg:#e8e9eb;
+    --ink:#2b2d31;
+    --muted:#8a8d93;
+    --line:#c7cace;
+    --line-strong:#9a9ea4;
+    --panel:#ffffff;
+    --fill:#dfe1e4;
+    --fill-2:#eceef0;
+    --ok:#1f9d55;
+    --ok-bg:#e6f4ec;
+    --bad:#d23b3b;
+    --bad-bg:#fbe9e9;
+    --warn:#c98a1b;
+    --warn-bg:#fbf1dd;
+    --accent:#2b3a67;
+    --radius:14px;
+    font-size:15px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+    background:
+      linear-gradient(0deg,rgba(0,0,0,.02) 1px,transparent 1px) 0 0/22px 22px,
+      linear-gradient(90deg,rgba(0,0,0,.02) 1px,transparent 1px) 0 0/22px 22px,
+      var(--bg);
+    color:var(--ink);
+    padding:28px 18px 60px;
+    line-height:1.45;
+  }
+  .head{max-width:1180px;margin:0 auto 26px;display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px}
+  .head h1{font-size:1.5rem;letter-spacing:-.01em;display:flex;align-items:center;gap:10px}
+  .logo-mark{width:26px;height:26px;border:2px solid var(--ink);border-radius:7px;position:relative;flex:none}
+  .logo-mark::before{content:"";position:absolute;inset:5px;border:2px solid var(--ink);border-radius:2px}
+  .logo-mark::after{content:"";position:absolute;left:5px;right:5px;top:12px;height:2px;background:var(--ink)}
+  .head p{color:var(--muted);font-size:.86rem;margin-top:4px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.76rem;color:var(--muted)}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .dot{width:11px;height:11px;border-radius:50%;display:inline-block}
+
+  /* screen index */
+  .index{max-width:1180px;margin:0 auto 22px;display:flex;flex-wrap:wrap;gap:8px}
+  .index button{
+    font:inherit;font-size:.8rem;padding:7px 13px;border:1px solid var(--line-strong);
+    background:var(--panel);color:var(--ink);border-radius:20px;cursor:pointer;transition:.12s;
+  }
+  .index button:hover{border-color:var(--ink)}
+  .index button.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+
+  /* phone stage */
+  .stage{max-width:1180px;margin:0 auto;display:flex;justify-content:center}
+  .phone{
+    width:380px;height:800px;background:#1c1d20;border-radius:44px;padding:12px;
+    box-shadow:0 26px 60px -20px rgba(0,0,0,.4);position:relative;flex:none;
+  }
+  .phone::after{content:"";position:absolute;top:22px;left:50%;transform:translateX(-50%);width:120px;height:26px;background:#1c1d20;border-radius:20px;z-index:20}
+  .viewport{width:100%;height:100%;background:var(--panel);border-radius:33px;overflow:hidden;position:relative}
+  .statusbar{height:38px;display:flex;align-items:center;justify-content:space-between;padding:0 26px 0 22px;font-size:.72rem;color:var(--muted);border-bottom:1px solid var(--fill-2)}
+  .statusbar b{color:var(--ink);font-weight:600}
+
+  .screen{display:none;height:calc(100% - 38px);flex-direction:column}
+  .screen.on{display:flex}
+  .body{flex:1;overflow-y:auto;padding:18px 18px 12px}
+  .body::-webkit-scrollbar{width:0}
+
+  /* generic wire pieces */
+  .topbar{display:flex;align-items:center;gap:12px;padding:14px 16px 12px;border-bottom:1px solid var(--fill-2)}
+  .topbar .ttl{font-size:1.02rem;font-weight:600}
+  .back{width:30px;height:30px;border:1px solid var(--line);border-radius:9px;display:grid;place-items:center;cursor:pointer;color:var(--ink);background:var(--panel);flex:none}
+  .back:hover{border-color:var(--ink)}
+  .ph-img{background:var(--fill);border:1px dashed var(--line-strong);border-radius:10px;display:grid;place-items:center;color:var(--muted);font-size:.72rem;text-align:center}
+  .ph-img svg{opacity:.5}
+  .lbl{font-size:.68rem;color:var(--muted);letter-spacing:.02em;margin-bottom:5px}
+  .bar{height:11px;background:var(--fill);border-radius:6px;margin:7px 0}
+  .bar.s{width:60%}.bar.m{width:80%}.bar.l{width:100%}
+  .card{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel)}
+  .row{display:flex;align-items:center;gap:12px}
+  .btn{font:inherit;width:100%;padding:14px;border-radius:12px;border:none;cursor:pointer;font-weight:600;font-size:.95rem;transition:.12s;display:flex;align-items:center;justify-content:center;gap:9px}
+  .btn.primary{background:var(--ink);color:#fff}
+  .btn.primary:hover{background:#000}
+  .btn.ghost{background:var(--panel);color:var(--ink);border:1.5px solid var(--line-strong);font-weight:600}
+  .btn.ghost:hover{border-color:var(--ink)}
+  .btn.ok{background:var(--ok);color:#fff}
+  .btn.bad{background:var(--bad);color:#fff}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:20px;font-size:.72rem;font-weight:600}
+  .note{font-size:.72rem;color:var(--muted)}
+  .divider{height:1px;background:var(--fill-2);margin:14px 0}
+
+  /* bottom tab bar */
+  .tabs{display:flex;border-top:1px solid var(--fill-2);background:var(--panel)}
+  .tabs button{flex:1;background:none;border:none;font:inherit;padding:9px 0 12px;color:var(--muted);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:.62rem}
+  .tabs button svg{opacity:.7}
+  .tabs button.sel{color:var(--ink)}
+  .tabs button.sel svg{opacity:1}
+
+  /* HOME */
+  .hero{background:var(--fill-2);border:1px solid var(--line);border-radius:16px;padding:22px 18px;text-align:center}
+  .scan-ring{width:120px;height:120px;margin:6px auto 14px;border-radius:26px;border:2px dashed var(--line-strong);display:grid;place-items:center;color:var(--muted);position:relative}
+  .corner{position:absolute;width:20px;height:20px;border:3px solid var(--ink)}
+  .corner.tl{top:-2px;left:-2px;border-right:none;border-bottom:none;border-radius:6px 0 0 0}
+  .corner.tr{top:-2px;right:-2px;border-left:none;border-bottom:none;border-radius:0 6px 0 0}
+  .corner.bl{bottom:-2px;left:-2px;border-right:none;border-top:none;border-radius:0 0 0 6px}
+  .corner.br{bottom:-2px;right:-2px;border-left:none;border-top:none;border-radius:0 0 6px 0}
+  .quick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+  .quick .card{padding:13px;cursor:pointer}
+  .quick .card:hover{border-color:var(--ink)}
+  .qicon{width:34px;height:34px;border-radius:9px;background:var(--fill);display:grid;place-items:center;margin-bottom:9px;color:var(--ink)}
+
+  /* SCAN */
+  .camera{position:relative;background:#26282c;border-radius:16px;height:340px;overflow:hidden;display:grid;place-items:center}
+  .camera .hint{color:#c7cace;font-size:.74rem;position:absolute;bottom:16px;left:0;right:0;text-align:center}
+  .reticle{width:210px;height:210px;position:relative}
+  .reticle .corner{width:30px;height:30px;border-color:#fff}
+  .scanline{position:absolute;left:8px;right:8px;top:14px;height:2px;background:linear-gradient(90deg,transparent,#fff,transparent);animation:sweep 2.2s ease-in-out infinite}
+  @keyframes sweep{0%{top:14px}50%{top:190px}100%{top:14px}}
+  .camtools{display:flex;justify-content:center;gap:22px;margin-top:16px}
+  .camtool{width:46px;height:46px;border-radius:50%;border:1px solid var(--line-strong);background:var(--panel);display:grid;place-items:center;cursor:pointer;color:var(--ink)}
+  .camtool:hover{border-color:var(--ink)}
+
+  /* VERIFYING */
+  .verify-wrap{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;text-align:center;padding:0 30px}
+  .spinner{width:66px;height:66px;border:5px solid var(--fill);border-top-color:var(--ink);border-radius:50%;animation:spin 1s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .steps{width:100%;text-align:left;font-size:.78rem;color:var(--muted);display:flex;flex-direction:column;gap:9px;margin-top:6px}
+  .steps div{display:flex;align-items:center;gap:9px}
+  .tick{width:16px;height:16px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;font-size:.6rem;flex:none}
+  .tick.pending{background:var(--fill);color:var(--muted)}
+
+  /* RESULT */
+  .verdict{text-align:center;padding:26px 18px 10px}
+  .badge{width:92px;height:92px;border-radius:50%;display:grid;place-items:center;margin:0 auto 14px}
+  .badge.ok{background:var(--ok-bg);color:var(--ok)}
+  .badge.bad{background:var(--bad-bg);color:var(--bad)}
+  .verdict h2{font-size:1.25rem;margin-bottom:5px}
+  .verdict.ok h2{color:var(--ok)}
+  .verdict.bad h2{color:var(--bad)}
+
+  /* details */
+  .kv{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid var(--fill-2);font-size:.84rem}
+  .kv:last-child{border-bottom:none}
+  .kv .k{color:var(--muted)}
+  .kv .v{font-weight:600;text-align:right}
+
+  /* timeline */
+  .tl{position:relative;padding-left:26px}
+  .tl::before{content:"";position:absolute;left:8px;top:6px;bottom:6px;width:2px;background:var(--line)}
+  .tl-item{position:relative;padding-bottom:20px}
+  .tl-item::before{content:"";position:absolute;left:-22px;top:3px;width:13px;height:13px;border-radius:50%;background:var(--panel);border:2px solid var(--ink)}
+  .tl-item.done::before{background:var(--ok);border-color:var(--ok)}
+  .tl-item .t-when{font-size:.68rem;color:var(--muted)}
+  .tl-item .t-what{font-weight:600;font-size:.86rem;margin:2px 0}
+  .tl-item .t-where{font-size:.76rem;color:var(--muted)}
+
+  /* history list */
+  .hist{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--fill-2);cursor:pointer}
+  .hist:hover{opacity:.75}
+  .hist .thumb{width:46px;height:46px;border-radius:10px;flex:none}
+
+  /* form */
+  .field{margin-bottom:14px}
+  .field label{display:block;font-size:.76rem;color:var(--muted);margin-bottom:6px}
+  .input{width:100%;border:1px solid var(--line-strong);border-radius:10px;padding:11px 12px;font:inherit;font-size:.86rem;background:var(--fill-2);color:var(--ink)}
+  .input.area{height:88px;resize:none}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chip{padding:8px 13px;border:1px solid var(--line-strong);border-radius:20px;font-size:.78rem;cursor:pointer;background:var(--panel)}
+  .chip:hover,.chip.on{border-color:var(--ink);background:var(--ink);color:#fff}
+
+  .annot{max-width:1180px;margin:22px auto 0;font-size:.8rem;color:var(--muted);text-align:center}
+  @media(max-width:440px){.phone{width:100%;height:88vh}}
+</style>
+</head>
+<body>
+
+<div class="head">
+  <div>
+    <h1><span class="logo-mark"></span> TrueScan — User Webapp Wireframe</h1>
+    <p>Clickable low-fidelity prototype · tap elements to move through the flow</p>
+  </div>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--ok)"></span>Authentic state</span>
+    <span><span class="dot" style="background:var(--bad)"></span>Counterfeit / alert</span>
+    <span><span class="dot" style="background:var(--fill)"></span>Placeholder block</span>
+  </div>
+</div>
+
+<div class="index" id="index"></div>
+
+<div class="stage">
+  <div class="phone">
+    <div class="viewport">
+      <div class="statusbar"><b>9:41</b><span>TrueScan · ▤ ▤ ▤  ▪</span></div>
+
+      <!-- ============ HOME ============ -->
+      <section class="screen on" data-screen="home">
+        <div class="body">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
+            <div style="display:flex;align-items:center;gap:9px"><span class="logo-mark" style="width:22px;height:22px"></span><b>TrueScan</b></div>
+            <div class="row" style="gap:8px">
+              <div class="back" title="Notifications">🔔</div>
+              <div class="back" title="Profile">👤</div>
+            </div>
+          </div>
+
+          <div class="hero">
+            <div class="scan-ring">
+              <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+              <span style="font-size:.72rem">QR / barcode</span>
+            </div>
+            <div style="font-weight:600;font-size:1.05rem;margin-bottom:3px">Is your product genuine?</div>
+            <div class="note" style="margin-bottom:16px">Scan the code on the pack to verify authenticity in seconds.</div>
+            <button class="btn primary" onclick="go('scan')">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10"/></svg>
+              Verify a product
+            </button>
+          </div>
+
+          <div class="quick">
+            <div class="card" onclick="go('manual')">
+              <div class="qicon">⌨️</div>
+              <div style="font-weight:600;font-size:.86rem">Enter code manually</div>
+              <div class="note">Type the batch / serial code</div>
+            </div>
+            <div class="card" onclick="go('history')">
+              <div class="qicon">🕑</div>
+              <div style="font-weight:600;font-size:.86rem">Scan history</div>
+              <div class="note">Your past verifications</div>
+            </div>
+            <div class="card" onclick="go('report')">
+              <div class="qicon">⚠️</div>
+              <div style="font-weight:600;font-size:.86rem">Report a fake</div>
+              <div class="note">Flag a suspicious product</div>
+            </div>
+            <div class="card" onclick="go('details')">
+              <div class="qicon">📖</div>
+              <div style="font-weight:600;font-size:.86rem">Learn more</div>
+              <div class="note">How verification works</div>
+            </div>
+          </div>
+        </div>
+        <nav class="tabs" data-tabs></nav>
+      </section>
+
+      <!-- ============ SCAN ============ -->
+      <section class="screen" data-screen="scan">
+        <div class="topbar">
+          <div class="back" onclick="go('home')">←</div>
+          <div class="ttl">Scan product code</div>
+        </div>
+        <div class="body">
+          <div class="camera">
+            <div class="reticle">
+              <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+              <span class="scanline"></span>
+            </div>
+            <div class="hint">Point at the QR / barcode — it scans automatically</div>
+          </div>
+          <div class="camtools">
+            <div class="camtool" title="Flashlight">🔦</div>
+            <div class="camtool" title="Gallery">🖼️</div>
+            <div class="camtool" title="Switch camera">🔄</div>
+          </div>
+          <div class="divider"></div>
+          <button class="btn ghost" onclick="go('manual')">Can't scan? Enter code manually</button>
+          <div class="note" style="text-align:center;margin-top:12px">Demo: <a href="#" onclick="go('verifying');return false" style="color:var(--ink)">tap to simulate a scan →</a></div>
+        </div>
+      </section>
+
+      <!-- ============ MANUAL ENTRY ============ -->
+      <section class="screen" data-screen="manual">
+        <div class="topbar">
+          <div class="back" onclick="go('scan')">←</div>
+          <div class="ttl">Enter code manually</div>
+        </div>
+        <div class="body">
+          <p class="note" style="margin-bottom:16px">Find the unique verification code printed on or under the product label / cap.</p>
+          <div class="field">
+            <label>Verification code</label>
+            <input class="input" placeholder="e.g. TS-4XK9-2210-QW" />
+          </div>
+          <div class="ph-img" style="height:110px;margin-bottom:16px">Where to find the code (illustration)</div>
+          <button class="btn primary" onclick="go('verifying')">Verify code</button>
+        </div>
+      </section>
+
+      <!-- ============ VERIFYING ============ -->
+      <section class="screen" data-screen="verifying">
+        <div class="topbar"><div class="ttl" style="margin-left:2px">Verifying…</div></div>
+        <div class="verify-wrap">
+          <div class="spinner"></div>
+          <div>
+            <div style="font-weight:600;font-size:1.05rem">Checking authenticity</div>
+            <div class="note">Matching the code against the manufacturer's ledger</div>
+          </div>
+          <div class="steps">
+            <div><span class="tick">✓</span> Code format valid</div>
+            <div><span class="tick">✓</span> Found in manufacturer registry</div>
+            <div><span class="tick pending">•</span> Checking scan count &amp; location…</div>
+          </div>
+          <div class="row" style="gap:10px;width:100%;margin-top:8px">
+            <button class="btn ok" style="flex:1" onclick="go('authentic')">→ Authentic</button>
+            <button class="btn bad" style="flex:1" onclick="go('counterfeit')">→ Suspicious</button>
+          </div>
+          <div class="note">(demo branch — pick a result)</div>
+        </div>
+      </section>
+
+      <!-- ============ RESULT: AUTHENTIC ============ -->
+      <section class="screen" data-screen="authentic">
+        <div class="verdict ok">
+          <div class="badge ok">
+            <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+          </div>
+          <h2>Genuine product ✓</h2>
+          <div class="note">Verified against the manufacturer's registry</div>
+        </div>
+        <div class="body" style="padding-top:6px">
+          <div class="card">
+            <div class="row">
+              <div class="ph-img" style="width:64px;height:64px;flex:none">IMG</div>
+              <div style="flex:1">
+                <div style="font-weight:600">Aurora Vitamin C Serum</div>
+                <div class="note">Glowsphere Labs · 30 ml</div>
+                <span class="pill" style="background:var(--ok-bg);color:var(--ok);margin-top:6px">● First scan of this code</span>
+              </div>
+            </div>
+          </div>
+          <div class="card" style="margin-top:12px">
+            <div class="kv"><span class="k">Batch no.</span><span class="v">B-2024-0917</span></div>
+            <div class="kv"><span class="k">Mfg date</span><span class="v">17 Sep 2024</span></div>
+            <div class="kv"><span class="k">Expires</span><span class="v">Sep 2026</span></div>
+            <div class="kv"><span class="k">Origin</span><span class="v">Pune, IN</span></div>
+          </div>
+          <button class="btn primary" style="margin-top:14px" onclick="go('details')">View full product details</button>
+          <div class="row" style="gap:10px;margin-top:10px">
+            <button class="btn ghost" style="flex:1" onclick="go('journey')">Trace journey</button>
+            <button class="btn ghost" style="flex:1" onclick="go('scan')">Scan another</button>
+          </div>
+        </div>
+        <nav class="tabs" data-tabs></nav>
+      </section>
+
+      <!-- ============ RESULT: COUNTERFEIT ============ -->
+      <section class="screen" data-screen="counterfeit">
+        <div class="verdict bad">
+          <div class="badge bad">
+            <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+          </div>
+          <h2>Could not verify ⚠</h2>
+          <div class="note">This code doesn't match a genuine record</div>
+        </div>
+        <div class="body" style="padding-top:6px">
+          <div class="card" style="border-color:var(--bad);background:var(--bad-bg)">
+            <div style="font-weight:600;margin-bottom:6px">Why you're seeing this</div>
+            <div class="kv" style="border-color:#f2d0d0"><span class="k">Code status</span><span class="v" style="color:var(--bad)">Not found / already used</span></div>
+            <div class="kv" style="border-color:#f2d0d0"><span class="k">Times scanned</span><span class="v" style="color:var(--bad)">142 times</span></div>
+            <div class="kv" style="border-color:#f2d0d0"><span class="k">Last location</span><span class="v">Different region</span></div>
+          </div>
+          <div class="card" style="margin-top:12px">
+            <div style="font-weight:600;font-size:.9rem;margin-bottom:4px">What to do</div>
+            <div class="note">Don't use the product. Keep it and the receipt, then report it so the brand can act.</div>
+          </div>
+          <button class="btn bad" style="margin-top:14px" onclick="go('report')">Report this product</button>
+          <button class="btn ghost" style="margin-top:10px" onclick="go('scan')">Try scanning again</button>
+        </div>
+        <nav class="tabs" data-tabs></nav>
+      </section>
+
+      <!-- ============ PRODUCT DETAILS ============ -->
+      <section class="screen" data-screen="details">
+        <div class="topbar">
+          <div class="back" onclick="go('authentic')">←</div>
+          <div class="ttl">Product details</div>
+          <div class="back" style="margin-left:auto" title="Share">⇪</div>
+        </div>
+        <div class="body">
+          <div class="ph-img" style="height:150px;margin-bottom:14px">Product image gallery</div>
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <div>
+              <div style="font-weight:700;font-size:1.05rem">Aurora Vitamin C Serum</div>
+              <div class="note">Glowsphere Labs</div>
+            </div>
+            <span class="pill" style="background:var(--ok-bg);color:var(--ok)">✓ Verified</span>
+          </div>
+          <div class="divider"></div>
+          <div class="lbl">SPECIFICATIONS</div>
+          <div class="card">
+            <div class="kv"><span class="k">Volume</span><span class="v">30 ml</span></div>
+            <div class="kv"><span class="k">Batch no.</span><span class="v">B-2024-0917</span></div>
+            <div class="kv"><span class="k">Manufactured</span><span class="v">17 Sep 2024</span></div>
+            <div class="kv"><span class="k">Best before</span><span class="v">Sep 2026</span></div>
+            <div class="kv"><span class="k">MRP</span><span class="v">₹1,299</span></div>
+          </div>
+          <div class="lbl" style="margin-top:16px">DESCRIPTION</div>
+          <div class="bar l"></div><div class="bar l"></div><div class="bar m"></div>
+          <div class="lbl" style="margin-top:16px">FEATURES</div>
+          <div class="row" style="gap:10px;margin-top:4px">
+            <button class="btn ghost" style="flex:1" onclick="go('journey')">🧭 Trace journey</button>
+            <button class="btn ghost" style="flex:1" onclick="go('warranty')">🛡 Register warranty</button>
+          </div>
+          <div class="card" style="margin-top:12px;cursor:pointer" onclick="go('home')">
+            <div class="row"><div style="flex:1"><b style="font-size:.9rem">Genuine-authorised sellers</b><div class="note">Where to buy the real thing</div></div><span>›</span></div>
+          </div>
+        </div>
+        <nav class="tabs" data-tabs></nav>
+      </section>
+
+      <!-- ============ JOURNEY / TRACEABILITY ============ -->
+      <section class="screen" data-screen="journey">
+        <div class="topbar">
+          <div class="back" onclick="go('details')">←</div>
+          <div class="ttl">Product journey</div>
+        </div>
+        <div class="body">
+          <p class="note" style="margin-bottom:16px">Every genuine unit is logged at each hand-off. Here's this item's trail.</p>
+          <div class="tl">
+            <div class="tl-item done"><div class="t-when">17 Sep 2024 · 08:12</div><div class="t-what">Manufactured</div><div class="t-where">Glowsphere Labs, Pune</div></div>
+            <div class="tl-item done"><div class="t-when">21 Sep 2024</div><div class="t-what">Quality passed &amp; sealed</div><div class="t-where">Batch B-2024-0917</div></div>
+            <div class="tl-item done"><div class="t-when">02 Oct 2024</div><div class="t-what">Shipped to distributor</div><div class="t-where">West-zone warehouse</div></div>
+            <div class="tl-item done"><div class="t-when">18 Oct 2024</div><div class="t-what">Delivered to retailer</div><div class="t-where">Authorised store, Indore</div></div>
+            <div class="tl-item"><div class="t-when">Now</div><div class="t-what">You scanned it</div><div class="t-where">First consumer scan ✓</div></div>
+          </div>
+          <div class="ph-img" style="height:120px;margin-top:8px">Map of route (placeholder)</div>
+        </div>
+        <nav class="tabs" data-tabs></nav>
+      </section>
+
+      <!-- ============ HISTORY ============ -->
+      <section class="screen" data-screen="history">
+        <div class="topbar">
+          <div class="back" onclick="go('home')">←</div>
+          <div class="ttl">Scan history</div>
+        </div>
+        <div class="body">
+          <div class="row" style="gap:8px;margin-bottom:6px">
+            <span class="chip on">All</span><span class="chip">Genuine</span><span class="chip">Flagged</span>
+          </div>
+          <div class="hist" onclick="go('authentic')">
+            <div class="ph-img thumb">IMG</div>
+            <div style="flex:1"><b style="font-size:.88rem">Aurora Vitamin C Serum</b><div class="note">Today · 9:41</div></div>
+            <span class="pill" style="background:var(--ok-bg);color:var(--ok)">✓</span>
+          </div>
+          <div class="hist" onclick="go('counterfeit')">
+            <div class="ph-img thumb">IMG</div>
+            <div style="flex:1"><b style="font-size:.88rem">Unknown fragrance</b><div class="note">Yesterday · 18:20</div></div>
+            <span class="pill" style="background:var(--bad-bg);color:var(--bad)">⚠</span>
+          </div>
+          <div class="hist" onclick="go('authentic')">
+            <div class="ph-img thumb">IMG</div>
+            <div style="flex:1"><b style="font-size:.88rem">Halo Face Cream</b><div class="note">9 Sep · 14:05</div></div>
+            <span class="pill" style="background:var(--ok-bg);color:var(--ok)">✓</span>
+          </div>
+          <div class="hist" onclick="go('authentic')">
+            <div class="ph-img thumb">IMG</div>
+            <div style="flex:1"><b style="font-size:.88rem">Sunveil SPF 50</b><div class="note">2 Sep · 11:47</div></div>
+            <span class="pill" style="background:var(--ok-bg);color:var(--ok)">✓</span>
+          </div>
+        </div>
+        <nav class="tabs" data-tabs></nav>
+      </section>
+
+      <!-- ============ REPORT ============ -->
+      <section class="screen" data-screen="report">
+        <div class="topbar">
+          <div class="back" onclick="go('counterfeit')">←</div>
+          <div class="ttl">Report a fake</div>
+        </div>
+        <div class="body">
+          <p class="note" style="margin-bottom:16px">Your report goes to the brand's anti-counterfeit team. Add what you can.</p>
+          <div class="field">
+            <label>What's wrong?</label>
+            <div class="chips">
+              <span class="chip on">Code failed</span><span class="chip">Looks fake</span><span class="chip">Bad quality</span><span class="chip">Other</span>
+            </div>
+          </div>
+          <div class="field"><label>Where did you buy it?</label><input class="input" placeholder="Store name or website"></div>
+          <div class="field"><label>Photos of product &amp; code</label><div class="ph-img" style="height:90px;cursor:pointer">＋ Add photos</div></div>
+          <div class="field"><label>Notes (optional)</label><textarea class="input area" placeholder="Anything else the brand should know…"></textarea></div>
+          <button class="btn bad" onclick="go('reported')">Submit report</button>
+        </div>
+      </section>
+
+      <!-- ============ REPORTED CONFIRMATION ============ -->
+      <section class="screen" data-screen="reported">
+        <div class="verify-wrap">
+          <div class="badge ok" style="width:80px;height:80px"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg></div>
+          <div><div style="font-weight:600;font-size:1.1rem">Report sent</div><div class="note">Ref #TS-RP-88213 · the brand will follow up by email</div></div>
+          <button class="btn primary" onclick="go('home')">Back to home</button>
+        </div>
+      </section>
+
+      <!-- ============ WARRANTY ============ -->
+      <section class="screen" data-screen="warranty">
+        <div class="topbar">
+          <div class="back" onclick="go('details')">←</div>
+          <div class="ttl">Register warranty</div>
+        </div>
+        <div class="body">
+          <div class="card" style="margin-bottom:16px"><div class="row"><div class="ph-img" style="width:48px;height:48px;flex:none">IMG</div><div><b style="font-size:.9rem">Aurora Vitamin C Serum</b><div class="note">Auto-filled from your scan</div></div></div></div>
+          <div class="field"><label>Full name</label><input class="input" placeholder="Your name"></div>
+          <div class="field"><label>Email</label><input class="input" placeholder="you@email.com"></div>
+          <div class="field"><label>Purchase date</label><input class="input" placeholder="DD / MM / YYYY"></div>
+          <button class="btn primary" onclick="go('reported')">Activate warranty</button>
+          <div class="note" style="text-align:center;margin-top:10px">Warranty runs from your purchase date.</div>
+        </div>
+        <nav class="tabs" data-tabs></nav>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<p class="annot">Wireframe · TrueScan consumer app · 11 screens — tap around, or use the buttons above to jump to any screen.</p>
+
+<script>
+  const screens = [
+    ['home','Home'],['scan','Scan'],['manual','Manual code'],['verifying','Verifying'],
+    ['authentic','Result: Genuine'],['counterfeit','Result: Alert'],['details','Product details'],
+    ['journey','Journey'],['history','History'],['report','Report fake'],['reported','Report sent'],['warranty','Warranty']
+  ];
+  const tabDefs = [
+    ['home','⌂','Home'],['scan','▢','Scan'],['history','≡','History'],['details','⚙','More']
+  ];
+  // build index
+  const idx = document.getElementById('index');
+  screens.forEach(([id,label])=>{
+    const b=document.createElement('button');
+    b.textContent=label; b.dataset.jump=id; b.onclick=()=>go(id);
+    if(id==='home') b.classList.add('active');
+    idx.appendChild(b);
+  });
+  // build bottom tabs on every screen that has a slot
+  document.querySelectorAll('[data-tabs]').forEach(nav=>{
+    tabDefs.forEach(([id,ic,lb])=>{
+      const btn=document.createElement('button');
+      btn.innerHTML=`<span style="font-size:1.1rem;line-height:1">${ic}</span>${lb}`;
+      btn.dataset.tab=id; btn.onclick=()=>go(id);
+      nav.appendChild(btn);
+    });
+  });
+  function go(id){
+    document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.dataset.screen===id));
+    document.querySelectorAll('#index button').forEach(b=>b.classList.toggle('active',b.dataset.jump===id));
+    // highlight the matching bottom tab
+    const map={home:'home',scan:'scan',manual:'scan',verifying:'scan',history:'history',
+      authentic:'details',counterfeit:'details',details:'details',journey:'details',warranty:'details'};
+    document.querySelectorAll('[data-tabs] button').forEach(b=>b.classList.toggle('sel',b.dataset.tab===map[id]));
+    document.querySelector('.viewport').scrollTop=0;
+  }
+  go('home');
+</script>
+</body>
+</html>

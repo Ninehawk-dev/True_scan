@@ -1,0 +1,616 @@
+"""Brand dashboard API, plus the public offer hooks the shopper webapp uses.
+
+Every /api/brand/* route resolves which brand it acts on through brand_scope():
+brand accounts act on their own brand; Godmode names one with ?brand_id=.
+Brand members only reach the areas their permissions allow.
+"""
+import math
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from typing import Any, Callable, Literal, Optional
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Body, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+import config
+from auth import PERMISSIONS, create_account, current_account, hash_password
+from database import get_db, get_next_id
+
+router = APIRouter()
+
+
+# ── Access ────────────────────────────────────────────────────────────────
+
+def brand_scope(request: Request, permission: Optional[str] = None, brand_id: Optional[int] = None) -> int:
+    """The brand this request may act on, or an HTTP error explaining why not."""
+    account = current_account(request)
+    if account is None:
+        raise HTTPException(401, "Sign in required")
+    role = account["role"]
+    if role == "godmode":
+        if brand_id is None:
+            raise HTTPException(400, "Choose a brand with ?brand_id=")
+        if not get_db().brands.find_one({"id": brand_id}):
+            raise HTTPException(404, "Brand not found")
+        return brand_id
+    if role in ("brand_admin", "brand_member"):
+        if brand_id is not None and brand_id != account.get("brand_id"):
+            raise HTTPException(403, "That brand isn't yours")
+        if role == "brand_member" and permission and permission not in account.get("permissions", []):
+            raise HTTPException(403, "Your brand admin hasn't given you access to this")
+        return account["brand_id"]
+    raise HTTPException(403, "Printing partners can't open this")
+
+
+def require_brand_admin(request: Request, brand_id: Optional[int] = None) -> int:
+    account = current_account(request)
+    if account is None:
+        raise HTTPException(401, "Sign in required")
+    if account["role"] not in ("godmode", "brand_admin"):
+        raise HTTPException(403, "Only brand admins can manage the team")
+    return brand_scope(request, None, brand_id)
+
+
+# ── Helpers ───────────────────────────────────────────────────────────────
+
+def _iso(value: Any) -> Any:
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
+def _brand_patterns(brand_id: int) -> dict[int, dict]:
+    return {p["id"]: p for p in get_db().patterns.find({"brand_id": brand_id}, {"_id": 0})}
+
+
+def _brand_scans(brand_id: int) -> list[dict]:
+    return list(get_db().verifications.find({"brand_id": brand_id}, {"_id": 0}))
+
+
+def _product_name(pattern: Optional[dict]) -> str:
+    return ((pattern or {}).get("product") or {}).get("name") or "No product details"
+
+
+def _genuine(scan: dict) -> bool:
+    return scan.get("verdict") == "AUTHENTIC"
+
+
+def _km(a: dict, b: dict) -> float:
+    lat1, lng1, lat2, lng2 = map(math.radians, (a["lat"], a["lng"], b["lat"], b["lng"]))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 6371.0 * 2 * math.asin(math.sqrt(h))
+
+
+# ── Scan location ─────────────────────────────────────────────────────────
+
+def clean_location(lat: Optional[float], lng: Optional[float], accuracy_m: Optional[float],
+                   status: str) -> tuple[Optional[dict], str]:
+    """A scan's GPS position as stored, and its status: shared, declined, unavailable or unknown."""
+    if lat is not None and lng is not None and -90 <= lat <= 90 and -180 <= lng <= 180 and not (lat == 0 and lng == 0):
+        accuracy = round(accuracy_m) if accuracy_m is not None and 0 <= accuracy_m <= 100_000 else None
+        return {"lat": round(lat, 6), "lng": round(lng, 6), "accuracy_m": accuracy}, "shared"
+    return None, status if status in ("declined", "unavailable") else "unknown"
+
+
+# ── Copied-label alerts ───────────────────────────────────────────────────
+
+FAILED_SCANS_24H = 3       # this many "could not verify" scans within 24 h flags a label
+GEO_KM, GEO_HOURS = 100, 6  # or two located scans this far apart within this time
+
+ALERT_STATUSES = ("new", "investigating", "closed")
+
+
+def compute_alerts(brand_id: int) -> list[dict]:
+    db = get_db()
+    patterns = _brand_patterns(brand_id)
+    by_pattern: dict[int, list[dict]] = defaultdict(list)
+    for scan in _brand_scans(brand_id):
+        if scan.get("pattern_id") in patterns:
+            by_pattern[scan["pattern_id"]].append(scan)
+    statuses = {s["pattern_id"]: s.get("status", "new") for s in db.alert_statuses.find({"brand_id": brand_id}, {"_id": 0})}
+
+    alerts = []
+    for pid, scans in by_pattern.items():
+        scans.sort(key=lambda s: s["created_at"])
+        reasons, severity = [], None
+
+        failed = [s for s in scans if not _genuine(s)]
+        most, start = 0, 0
+        for end, scan in enumerate(failed):
+            while scan["created_at"] - failed[start]["created_at"] > timedelta(hours=24):
+                start += 1
+            most = max(most, end - start + 1)
+        if most >= FAILED_SCANS_24H:
+            reasons.append(f"{most} scans could not verify within 24 h")
+            severity = "high"
+
+        located = [s for s in scans if s.get("location")]
+        spread = max((_km(a["location"], b["location"]) for i, a in enumerate(located) for b in located[i + 1:]), default=None)
+        fastest = None
+        for a, b in zip(located, located[1:]):
+            km = _km(a["location"], b["location"])
+            hours = (b["created_at"] - a["created_at"]).total_seconds() / 3600
+            if km > GEO_KM and hours <= GEO_HOURS and (fastest is None or km > fastest[0]):
+                fastest = (km, hours)
+        if fastest:
+            minutes = round(fastest[1] * 60)
+            gap = f"{minutes} min" if minutes < 60 else f"{fastest[1]:.1f} h"
+            reasons.append(f"Scanned {round(fastest[0]):,} km apart within {gap}")
+            severity = severity or "medium"
+
+        if reasons:
+            pattern = patterns[pid]
+            alerts.append({
+                "pattern_id": pid, "serial": pattern.get("serial_number"), "product": _product_name(pattern),
+                "scans": len(scans), "failed": len(failed),
+                "spread_km": round(spread) if spread is not None else None,
+                "first_seen": _iso(scans[0]["created_at"]), "last_seen": _iso(scans[-1]["created_at"]),
+                "severity": severity, "reasons": reasons, "status": statuses.get(pid, "new"),
+            })
+    alerts.sort(key=lambda a: (a["severity"] != "high", a["last_seen"]), reverse=False)
+    alerts.sort(key=lambda a: a["severity"] != "high")
+    return alerts
+
+
+class StatusBody(BaseModel):
+    status: Literal["new", "investigating", "closed"]
+
+
+@router.get("/api/brand/alerts")
+def list_alerts(request: Request, brand_id: Optional[int] = Query(None)):
+    return compute_alerts(brand_scope(request, "scans", brand_id))
+
+
+@router.patch("/api/brand/alerts/{pattern_id}")
+def set_alert_status(pattern_id: int, body: StatusBody, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "scans", brand_id)
+    if not get_db().patterns.find_one({"id": pattern_id, "brand_id": scope}):
+        raise HTTPException(404, "Label not found")
+    get_db().alert_statuses.update_one({"brand_id": scope, "pattern_id": pattern_id},
+                                       {"$set": {"status": body.status, "updated_at": datetime.utcnow()}}, upsert=True)
+    return {"pattern_id": pattern_id, "status": body.status}
+
+
+# ── Overview ──────────────────────────────────────────────────────────────
+
+@router.get("/api/brand/overview")
+def overview(request: Request, brand_id: Optional[int] = Query(None), days: int = Query(30, ge=1, le=365),
+             tz_offset_minutes: int = Query(0, ge=-720, le=840)):
+    scope = brand_scope(request, "scans", brand_id)
+    db = get_db()
+    now = datetime.utcnow()
+    since = now - timedelta(days=days)
+    offset = timedelta(minutes=tz_offset_minutes)
+    patterns = _brand_patterns(scope)
+    scans = [s for s in _brand_scans(scope) if s["created_at"] >= since]
+
+    today = (now + offset).date()
+    buckets = {(today - timedelta(days=i)).isoformat(): {"genuine": 0, "not_verified": 0} for i in range(days)}
+    for scan in scans:
+        day = (scan["created_at"] + offset).date().isoformat()
+        if day in buckets:
+            buckets[day]["genuine" if _genuine(scan) else "not_verified"] += 1
+
+    reports = list(db.reports.find({"brand_id": scope}, {"_id": 0}))
+    warranties = list(db.warranties.find({"pattern_id": {"$in": list(patterns)}}, {"_id": 0})) if patterns else []
+    located = sorted((s for s in scans if s.get("location")), key=lambda s: s["created_at"], reverse=True)[:300]
+    brand = db.brands.find_one({"id": scope}, {"_id": 0}) or {}
+
+    return {
+        "brand": {"id": scope, "name": brand.get("name"), "sample": bool(brand.get("sample"))},
+        "days": days,
+        "kpis": {
+            "scans": len(scans),
+            "genuine": sum(_genuine(s) for s in scans),
+            "not_verified": sum(not _genuine(s) for s in scans),
+            "suspicious": sum(s.get("verdict") == "SUSPICIOUS" for s in scans),
+            "counterfeit": sum(s.get("verdict") == "COUNTERFEIT" for s in scans),
+            "labels_scanned": len({s.get("pattern_id") for s in scans if s.get("pattern_id") is not None}),
+            "open_reports": sum(r.get("status", "new") != "closed" for r in reports),
+            "new_warranties": sum(w["created_at"] >= since for w in warranties),
+        },
+        "series": [{"date": day, **counts} for day, counts in sorted(buckets.items())],
+        "points": [{"lat": s["location"]["lat"], "lng": s["location"]["lng"], "accuracy_m": s["location"].get("accuracy_m"),
+                    "genuine": _genuine(s), "serial": patterns.get(s.get("pattern_id"), {}).get("serial_number"),
+                    "created_at": _iso(s["created_at"])} for s in located],
+        "attention": [a for a in compute_alerts(scope) if a["status"] != "closed"][:5],
+    }
+
+
+# ── Scans ─────────────────────────────────────────────────────────────────
+
+def _scan_row(scan: dict, patterns: dict[int, dict]) -> dict:
+    pattern = patterns.get(scan.get("pattern_id"))
+    return {
+        "id": scan["id"], "created_at": _iso(scan["created_at"]), "pattern_id": scan.get("pattern_id"),
+        "serial": (pattern or {}).get("serial_number"), "product": _product_name(pattern) if pattern else None,
+        "verdict": scan.get("verdict"), "confidence": scan.get("confidence"),
+        "location": scan.get("location"), "location_status": scan.get("location_status", "unknown"),
+    }
+
+
+@router.get("/api/brand/scans")
+def list_scans(request: Request, brand_id: Optional[int] = Query(None),
+               result: Literal["all", "genuine", "not_verified"] = Query("all"),
+               location: Literal["any", "shared", "not_shared"] = Query("any"),
+               q: str = Query("", max_length=100), limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+    scope = brand_scope(request, "scans", brand_id)
+    patterns = _brand_patterns(scope)
+    rows = [_scan_row(s, patterns) for s in sorted(_brand_scans(scope), key=lambda s: s["created_at"], reverse=True)]
+    if result != "all":
+        rows = [r for r in rows if (r["verdict"] == "AUTHENTIC") == (result == "genuine")]
+    if location != "any":
+        rows = [r for r in rows if bool(r["location"]) == (location == "shared")]
+    if q.strip():
+        needle = q.strip().lower()
+        rows = [r for r in rows if needle in (r["serial"] or "").lower() or needle in (r["product"] or "").lower()]
+    return {"total": len(rows), "scans": rows[offset:offset + limit]}
+
+
+@router.get("/api/brand/scans/{vid}")
+def scan_detail(vid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "scans", brand_id)
+    scan = get_db().verifications.find_one({"id": vid, "brand_id": scope}, {"_id": 0})
+    if not scan:
+        raise HTTPException(404, "Scan not found")
+    row = _scan_row(scan, _brand_patterns(scope))
+    row.update({
+        "scores": {k: scan.get(f"score_{k}") for k in ("moire", "color", "correlation", "gradient")},
+        "photo_url": scan.get("captured_url") if str(scan.get("captured_url", "")).startswith("https://") else None,
+        "retake_requested": scan.get("retake_requested", False),
+    })
+    return row
+
+
+# ── Shopper reports ───────────────────────────────────────────────────────
+
+@router.get("/api/brand/reports")
+def list_reports(request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "scans", brand_id)
+    reports = sorted(get_db().reports.find({"brand_id": scope}, {"_id": 0}), key=lambda r: r["created_at"], reverse=True)
+    return [{"id": r["id"], "ref": r.get("ref"), "code": r.get("code"), "issue_type": r.get("issue_type"),
+             "store": r.get("store"), "notes": r.get("notes"), "status": r.get("status", "new"),
+             "created_at": _iso(r["created_at"])} for r in reports]
+
+
+@router.patch("/api/brand/reports/{rid}")
+def set_report_status(rid: int, body: StatusBody, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "scans", brand_id)
+    if not get_db().reports.find_one({"id": rid, "brand_id": scope}):
+        raise HTTPException(404, "Report not found")
+    get_db().reports.update_one({"id": rid}, {"$set": {"status": body.status}})
+    return {"id": rid, "status": body.status}
+
+
+# ── Products & labels ─────────────────────────────────────────────────────
+
+# Filled in by app.py: the label generator and file renderers live there.
+_label_tools: dict[str, Callable] = {}
+
+
+def register_label_tools(**tools: Callable) -> None:
+    _label_tools.update(tools)
+
+
+def _scan_counts(brand_id: int) -> tuple[dict, dict, dict]:
+    counts, genuine, last = defaultdict(int), defaultdict(int), {}
+    for scan in _brand_scans(brand_id):
+        pid = scan.get("pattern_id")
+        counts[pid] += 1
+        genuine[pid] += _genuine(scan)
+        if pid not in last or scan["created_at"] > last[pid]:
+            last[pid] = scan["created_at"]
+    return counts, genuine, last
+
+
+@router.get("/api/brand/products")
+def list_products(request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "labels", brand_id)
+    counts, genuine, _ = _scan_counts(scope)
+    groups: dict[str, dict] = {}
+    for pattern in _brand_patterns(scope).values():
+        name = _product_name(pattern)
+        product = pattern.get("product") or {}
+        group = groups.setdefault(name, {"name": name, "brand": product.get("brand"), "batches": set(), "labels": 0,
+                                         "scans": 0, "genuine": 0, "expiry_date": None})
+        group["labels"] += 1
+        group["scans"] += counts[pattern["id"]]
+        group["genuine"] += genuine[pattern["id"]]
+        if product.get("batch_no"):
+            group["batches"].add(product["batch_no"])
+        if product.get("expiry_date") and (group["expiry_date"] is None or product["expiry_date"] > group["expiry_date"]):
+            group["expiry_date"] = product["expiry_date"]
+    out = []
+    for group in groups.values():
+        group["batches"] = sorted(group["batches"])
+        group["genuine_rate"] = round(group["genuine"] / group["scans"], 3) if group["scans"] else None
+        out.append(group)
+    return sorted(out, key=lambda g: (-g["labels"], g["name"]))
+
+
+@router.get("/api/brand/labels")
+def list_labels(request: Request, brand_id: Optional[int] = Query(None), product: str = Query("", max_length=200)):
+    scope = brand_scope(request, "labels", brand_id)
+    counts, _, last = _scan_counts(scope)
+    labels = [p for p in _brand_patterns(scope).values() if not product or _product_name(p) == product]
+    labels.sort(key=lambda p: p["created_at"], reverse=True)
+    return [{"id": p["id"], "serial": p.get("serial_number"), "product": _product_name(p),
+             "batch_no": (p.get("product") or {}).get("batch_no"), "created_at": _iso(p["created_at"]),
+             "scans": counts[p["id"]], "last_scan": _iso(last.get(p["id"]))} for p in labels]
+
+
+@router.post("/api/brand/labels")
+def create_label(request: Request, body: dict = Body(...), brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "labels", brand_id)
+    model, create = _label_tools["pattern_model"], _label_tools["create"]
+    try:
+        data = model(**{k: v for k, v in body.items() if k != "brand_id"}, brand_id=scope)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_url=False, include_context=False))
+    if data.product is None:
+        raise HTTPException(422, "Product details are required for brand labels")
+    return create(data)
+
+
+_FILES = {
+    "pattern-png": lambda pid, size: _label_tools["pattern_png"](pid),
+    "label-png": lambda pid, size: _label_tools["label_png"](pid, 512),
+    "label-pdf": lambda pid, size: _label_tools["label_pdf"](pid, size),
+    "pattern-matrix-png": lambda pid, size: _label_tools["matrix_png"](pid, 512),
+    "pattern-matrix-pdf": lambda pid, size: _label_tools["matrix_pdf"](pid, size),
+}
+
+
+@router.get("/api/brand/labels/{pid}/files/{kind}")
+def label_file(pid: int, kind: str, request: Request, brand_id: Optional[int] = Query(None),
+               size_mm: float = Query(15, gt=0, le=100)):
+    scope = brand_scope(request, "labels", brand_id)
+    if kind not in _FILES:
+        raise HTTPException(404, "Unknown file type")
+    if not get_db().patterns.find_one({"id": pid, "brand_id": scope}):
+        raise HTTPException(404, "Label not found")
+    return _FILES[kind](pid, size_mm)
+
+
+# ── Warranties ────────────────────────────────────────────────────────────
+
+@router.get("/api/brand/warranties")
+def list_warranties(request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "warranties", brand_id)
+    patterns = _brand_patterns(scope)
+    if not patterns:
+        return []
+    warranties = sorted(get_db().warranties.find({"pattern_id": {"$in": list(patterns)}}, {"_id": 0}),
+                        key=lambda w: w["created_at"], reverse=True)
+    return [{"id": w["id"], "name": w.get("name"), "email": w.get("email"), "purchase_date": w.get("purchase_date"),
+             "created_at": _iso(w["created_at"]), "serial": patterns[w["pattern_id"]].get("serial_number"),
+             "product": _product_name(patterns[w["pattern_id"]])} for w in warranties]
+
+
+# ── Team ──────────────────────────────────────────────────────────────────
+
+class TeamMemberBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    username: str = Field(min_length=3, max_length=254, pattern=r"^[^\s]+$")
+    name: Optional[str] = Field(None, max_length=120)
+    company: Optional[str] = Field(None, max_length=120)
+    role: Literal["brand_admin", "brand_member", "partner"]
+    permissions: list[Literal["labels", "scans", "warranties", "offers"]] = Field(default_factory=list)
+    password: str = Field(min_length=10, max_length=200)
+
+
+class TeamMemberPatch(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: Optional[str] = Field(None, max_length=120)
+    role: Optional[Literal["brand_admin", "brand_member", "partner"]] = None
+    permissions: Optional[list[Literal["labels", "scans", "warranties", "offers"]]] = None
+    new_password: Optional[str] = Field(None, min_length=10, max_length=200)
+
+
+def team_row(account: dict) -> dict:
+    return {k: _iso(account.get(k)) for k in ("id", "username", "name", "company", "role", "permissions",
+                                              "must_change_password", "created_at")}
+
+
+@router.get("/api/brand/team")
+def list_team(request: Request, brand_id: Optional[int] = Query(None)):
+    scope = require_brand_admin(request, brand_id)
+    accounts = sorted(get_db().accounts.find({"brand_id": scope}, {"_id": 0}), key=lambda a: a["created_at"])
+    return [team_row(a) for a in accounts]
+
+
+@router.post("/api/brand/team")
+def add_team_member(body: TeamMemberBody, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = require_brand_admin(request, brand_id)
+    creator = current_account(request)
+    account = create_account(
+        username=body.username, password=body.password, role=body.role, brand_id=scope, name=body.name,
+        company=body.company, permissions=body.permissions if body.role == "brand_member" else
+        (list(PERMISSIONS) if body.role == "brand_admin" else []),
+        created_by=creator["id"],
+    )
+    return team_row(account)
+
+
+@router.patch("/api/brand/team/{aid}")
+def update_team_member(aid: int, body: TeamMemberPatch, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = require_brand_admin(request, brand_id)
+    db = get_db()
+    account = db.accounts.find_one({"id": aid, "brand_id": scope}, {"_id": 0})
+    if not account:
+        raise HTTPException(404, "Team member not found")
+    me = current_account(request)
+    if me["id"] == aid and body.role is not None and body.role != account["role"]:
+        raise HTTPException(400, "You can't change your own role")
+    changes: dict[str, Any] = {}
+    if body.name is not None:
+        changes["name"] = body.name
+    role = body.role or account["role"]
+    if body.role is not None:
+        changes["role"] = body.role
+    if body.permissions is not None or body.role is not None:
+        changes["permissions"] = (body.permissions if body.permissions is not None else account.get("permissions", [])) \
+            if role == "brand_member" else (list(PERMISSIONS) if role == "brand_admin" else [])
+    if body.new_password:
+        changes.update({"password_hash": hash_password(body.new_password), "must_change_password": True})
+    if changes:
+        db.accounts.update_one({"id": aid}, {"$set": changes})
+        if body.new_password or body.role is not None:
+            db.sessions.delete_many({"account_id": aid}) if hasattr(db.sessions, "delete_many") else \
+                [db.sessions.delete_one({"token_hash": s["token_hash"]}) for s in db.sessions.find({"account_id": aid})]
+    return team_row({**account, **changes})
+
+
+@router.delete("/api/brand/team/{aid}")
+def remove_team_member(aid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = require_brand_admin(request, brand_id)
+    if current_account(request)["id"] == aid:
+        raise HTTPException(400, "You can't remove yourself")
+    db = get_db()
+    if not db.accounts.find_one({"id": aid, "brand_id": scope}):
+        raise HTTPException(404, "Team member not found")
+    db.accounts.delete_one({"id": aid})
+    for session in db.sessions.find({"account_id": aid}):
+        db.sessions.delete_one({"token_hash": session["token_hash"]})
+    return {"ok": True}
+
+
+# ── Offers ────────────────────────────────────────────────────────────────
+
+_URL = r"^https://\S+$"
+
+
+def _blank_to_none(values: dict) -> dict:
+    return {k: (None if v == "" else v) for k, v in values.items()}
+
+
+class OfferBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    headline: str = Field(min_length=1, max_length=80)
+    message: Optional[str] = Field(None, max_length=240)
+    coupon_code: Optional[str] = Field(None, max_length=40)
+    cta_url: Optional[str] = Field(None, max_length=300, pattern=_URL)
+    starts_on: date
+    ends_on: date
+    # Product names from the labels' Product Details; empty means every product.
+    product_names: list[str] = Field(default_factory=list)
+    active: bool = True
+
+    @model_validator(mode="after")
+    def _ends_after_start(self):
+        if self.ends_on < self.starts_on:
+            raise ValueError("ends_on must not be before starts_on")
+        return self
+
+
+class OfferPatch(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    headline: Optional[str] = Field(None, min_length=1, max_length=80)
+    message: Optional[str] = Field(None, max_length=240)
+    coupon_code: Optional[str] = Field(None, max_length=40)
+    cta_url: Optional[str] = Field(None, max_length=300, pattern=_URL)
+    starts_on: Optional[date] = None
+    ends_on: Optional[date] = None
+    product_names: Optional[list[str]] = None
+    active: Optional[bool] = None
+
+
+def _offer_out(offer: dict) -> dict:
+    out = {k: v for k, v in offer.items() if k != "_id"}
+    for key in ("created_at", "updated_at"):
+        out[key] = _iso(out.get(key))
+    return out
+
+
+@router.get("/api/brand/offers")
+def list_offers(request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "offers", brand_id)
+    offers = get_db().offers.find({"brand_id": scope}, {"_id": 0}).sort("updated_at", -1)
+    return [_offer_out(offer) for offer in offers]
+
+
+@router.post("/api/brand/offers")
+def create_offer(body: OfferBody, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "offers", brand_id)
+    now = datetime.utcnow()
+    offer = {"id": get_next_id("offers"), "brand_id": scope, **_blank_to_none(body.model_dump(mode="json")),
+             "views": 0, "clicks": 0, "copies": 0, "created_at": now, "updated_at": now}
+    get_db().offers.insert_one(dict(offer))
+    return _offer_out(offer)
+
+
+@router.patch("/api/brand/offers/{oid}")
+def update_offer(oid: int, body: OfferPatch, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "offers", brand_id)
+    db = get_db()
+    offer = db.offers.find_one({"id": oid, "brand_id": scope}, {"_id": 0})
+    if not offer:
+        raise HTTPException(404, "Offer not found")
+    changes = _blank_to_none(body.model_dump(mode="json", exclude_unset=True))
+    if changes.get("headline") is None and "headline" in changes:
+        raise HTTPException(422, "headline can't be empty")
+    if changes.get("starts_on", offer["starts_on"]) > changes.get("ends_on", offer["ends_on"]):
+        raise HTTPException(422, "ends_on must not be before starts_on")
+    changes["updated_at"] = datetime.utcnow()
+    db.offers.update_one({"id": oid}, {"$set": changes})
+    return _offer_out({**offer, **changes})
+
+
+@router.delete("/api/brand/offers/{oid}")
+def delete_offer(oid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    scope = brand_scope(request, "offers", brand_id)
+    db = get_db()
+    if not db.offers.find_one({"id": oid, "brand_id": scope}):
+        raise HTTPException(404, "Offer not found")
+    db.offers.delete_one({"id": oid})
+    return {"ok": True}
+
+
+class OfferEventBody(BaseModel):
+    type: Literal["view", "click", "copy"]
+
+
+_EVENT_COUNTERS = {"view": "views", "click": "clicks", "copy": "copies"}
+
+
+@router.post("/api/offers/{oid}/events")
+def offer_event(oid: int, body: OfferEventBody):
+    """Public: the webapp counts an offer being seen, clicked or its code copied. Anonymous by design."""
+    db = get_db()
+    if not db.offers.find_one({"id": oid}):
+        raise HTTPException(404, "Offer not found")
+    db.offers.update_one({"id": oid}, {"$inc": {_EVENT_COUNTERS[body.type]: 1}})
+    return {"ok": True}
+
+
+def brand_name_for(pattern: Optional[dict]) -> Optional[str]:
+    if not pattern or pattern.get("brand_id") is None:
+        return None
+    brand = get_db().brands.find_one({"id": pattern["brand_id"]}, {"_id": 0})
+    return brand.get("name") if brand else None
+
+
+def offer_today() -> str:
+    """Today's date where the offers run (config.OFFER_TIMEZONE), not on the server's UTC clock."""
+    try:
+        zone = ZoneInfo(config.OFFER_TIMEZONE)
+    except Exception:
+        zone = ZoneInfo("Asia/Kolkata")
+    return datetime.now(zone).date().isoformat()
+
+
+def active_offer_for(pattern: Optional[dict]) -> Optional[dict]:
+    """The offer to show after a genuine scan of this label: live today, matching its product."""
+    if not pattern or pattern.get("brand_id") is None:
+        return None
+    today = offer_today()
+    product_name = (pattern.get("product") or {}).get("name")
+    offers = get_db().offers.find({"brand_id": pattern["brand_id"], "active": True}, {"_id": 0}).sort("updated_at", -1)
+    for offer in offers:
+        if offer["starts_on"] <= today <= offer["ends_on"] and (not offer.get("product_names") or product_name in offer["product_names"]):
+            return {"id": offer["id"], "brand_name": brand_name_for(pattern) or "", "headline": offer["headline"],
+                    "message": offer.get("message"), "coupon_code": offer.get("coupon_code"), "cta_url": offer.get("cta_url")}
+    return None

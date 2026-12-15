@@ -1,0 +1,82 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrueScan — Manufacturing</title><link rel="stylesheet" href="app.css">
+</head><body><div class="wrap">
+<h1 style="margin-bottom:4px">Manufacturing</h1>
+<p class="mut" style="margin:0 0 18px">Generate label batches, send them to the printer, and gate every run on print quality
+before it ships.</p>
+
+<div class="grid g3" id="tiles"></div>
+
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><header><h2>New batch</h2></header>
+    <div class="field"><label>Product / SKU</label><select id="sku">
+      <option>GlowLite Face Cream 50g</option><option>Herb Hair Oil 100ml</option><option>Turmeric Latte Mix 200g</option></select></div>
+    <div class="grid g2" style="margin-top:11px">
+      <div class="field"><label>Quantity</label><input id="qty" type="number" value="500"></div>
+      <div class="field"><label>Lot code</label><input id="lot" value="AN-2609-B15"></div>
+      <div class="field"><label>Pattern size (px)</label><select id="psize"><option>512</option></select></div>
+      <div class="field"><label>Block size</label><select id="bsize"><option>16</option><option>8</option></select></div>
+      <div class="field"><label>Printer</label><select><option>HP Smart Tank 580</option></select></div>
+      <div class="field"><label>Stock</label><select><option>Matte coated label</option><option>Plain label</option></select></div>
+    </div>
+    <button class="pri" id="gen" style="width:100%;margin-top:14px">Generate batch</button>
+    <div id="genout"></div>
+    <div class="note">Label rendering shells out to a Chromium subprocess per label
+      (<code>_playwright_render.py</code>). Fine for one, unusable for 500 inside an HTTP request —
+      this must become a queued job before real volume.</div></div>
+
+  <div class="card"><header><h2>Print quality gate</h2><span class="sub">sample a sheet, score the run</span></header>
+    <p class="ink2" style="margin:0 0 12px">Scan 5–10 labels from the finished sheet. The run only ships if the
+      sample clears spec — bad prints in the field come back later as false counterfeits on genuine stock.</p>
+    <table><thead><tr><th>Check</th><th class="num">Measured</th><th class="num">Spec</th><th></th></tr></thead><tbody>
+      <tr><td>DM decode rate</td><td class="num tnum">10/10</td><td class="num mut">≥ 10/10</td><td><span class="badge b-good"><b></b>Pass</span></td></tr>
+      <tr><td>Mean verify score</td><td class="num tnum">0.842</td><td class="num mut">≥ 0.780</td><td><span class="badge b-good"><b></b>Pass</span></td></tr>
+      <tr><td>Dot gain</td><td class="num tnum">18.4%</td><td class="num mut">≤ 22%</td><td><span class="badge b-good"><b></b>Pass</span></td></tr>
+      <tr><td>DM edge sharpness</td><td class="num tnum">0.61</td><td class="num mut">≥ 0.70</td><td><span class="badge b-warn"><b></b>Review</span></td></tr>
+    </tbody></table>
+    <div class="row" style="margin-top:14px"><button class="ok" style="flex:1">Approve run</button>
+      <button class="bad" style="flex:1">Reject run</button></div>
+    <div class="note">Dot gain and edge sharpness aren't computed by the engine yet — they're the print-QC features
+      worth adding, and they measure known structures rather than random noise, so they survive at 7.5&nbsp;mm.</div></div>
+</div>
+
+<div class="card"><header><h2>Recent runs</h2></header>
+  <table><thead><tr><th>Lot</th><th>SKU</th><th class="num">Qty</th><th>Printer / stock</th><th class="num">QC</th><th>Status</th><th>Date</th></tr></thead>
+    <tbody id="batches"></tbody></table></div>
+</div>
+
+<script src="app.js"></script>
+<script>
+TS.chrome('mfg.html');
+const B = TS.mock.batches();
+document.querySelector('#tiles').innerHTML = [
+  ['Labels printed (30d)', B.reduce((a, b) => a + b.qty, 0).toLocaleString(), B.length + ' runs'],
+  ['QC pass rate', Math.round((B.filter(b => b.status === 'passed').length / B.length) * 100) + '%', B.filter(b => b.status !== 'passed').length + ' held'],
+  ['Mean QC score', (B.reduce((a, b) => a + b.qc, 0) / B.length).toFixed(3), 'spec ≥ 0.880'],
+].map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v tnum">${v}</div><div class="d">${d}</div></div>`).join('');
+
+document.querySelector('#batches').innerHTML = B.map(b => {
+  const c = b.status === 'passed' ? 'b-good' : b.status === 'review' ? 'b-warn' : 'b-crit';
+  const t = b.status[0].toUpperCase() + b.status.slice(1);
+  return `<tr><td class="tnum">${b.id}</td><td>${b.sku}</td><td class="num">${b.qty}</td>
+    <td class="mut">${b.printer} · ${b.stock}</td><td class="num tnum">${b.qc.toFixed(3)}</td>
+    <td><span class="badge ${c}"><b></b>${t}</span></td><td class="mut">${b.date}</td></tr>`;
+}).join('');
+
+document.querySelector('#gen').onclick = async () => {
+  const btn = document.querySelector('#gen'); btn.disabled = true; btn.textContent = 'Generating…';
+  const out = document.querySelector('#genout');
+  try {
+    const r = await TS.api.generate({ serial_number: document.querySelector('#lot').value + '-0001',
+      label: document.querySelector('#sku').value, pattern_size: +document.querySelector('#psize').value,
+      block_size: +document.querySelector('#bsize').value, notes: 'trial' });
+    out.innerHTML = `<div class="note" style="border-color:var(--good);color:var(--ink-2)">
+      Created pattern <b>#${r.id}</b> · seed <b class="tnum">${r.seed}</b> · block ${r.block_size}px.
+      ${TS.isMock() ? '<span class="mockchip">mock</span>' : 'Live engine — one label of ' + document.querySelector('#qty').value + '.'}</div>`;
+  } catch (e) {
+    out.innerHTML = `<div class="note" style="border-color:var(--critical);color:var(--critical)">Failed: ${e.message}</div>`;
+  }
+  btn.disabled = false; btn.textContent = 'Generate batch';
+};
+</script></body></html>

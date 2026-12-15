@@ -1,0 +1,983 @@
+/* The calibrated demo's result screens. Everything here is scoped to `.night`
+ * or to [data-night='on'], so none of it can reach the shopper's own screens.
+ * Delete this folder and the two call sites to roll the whole thing back. */
+
+.night {
+  --n-bg: #0c110f;
+  --n-surface: #151d1a;
+  --n-line: #273330;
+  --n-ink: #eaefec;
+  --n-ink-2: #c3cfca;
+  --n-muted: #8c9a94;
+  --n-ok: #5fc594;
+  --n-brass: #d4ae6a;
+  --n-bad: #f0867a;
+  --n-bad-bg: #3a1512;
+  --n-warn: #e9b45c;
+  --n-warn-bg: #2b2110;
+
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  background: var(--n-bg);
+  color: var(--n-ink);
+}
+
+/* ── pieces ─────────────────────────────────────────────────────── */
+.night-ok-head {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 30px 16px 24px;
+  text-align: center;
+  overflow: hidden;
+  background: radial-gradient(110% 70% at 50% 26%, #1b2d25 0%, #101a16 60%, #0c110f 100%);
+}
+.night-ok-head h1 {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 600;
+  color: #e6f4ec;
+}
+.night-ok-head img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.18;
+}
+/* Where the landing mark comes to rest; both verdicts use it. */
+.night-mark-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.night-hero {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 186px;
+  background: radial-gradient(120% 80% at 50% 22%, #2a3a34 0%, #16201c 55%, #0c110f 100%);
+}
+.night-hero img {
+  opacity: 0.72;
+  max-height: 206px;
+  width: auto;
+  object-fit: contain;
+}
+.night-body {
+  display: grid;
+  gap: 13px;
+  padding: 16px;
+}
+.night-brandline {
+  font-size: 0.68rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--n-muted);
+}
+.night-name {
+  margin: 2px 0 4px;
+  font-size: 1.4rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.night-sub {
+  font-size: 0.78rem;
+  color: var(--n-muted);
+}
+.night-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--n-line);
+  border-radius: 14px;
+  background: var(--n-line);
+}
+.night-cell {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--n-surface);
+}
+.night-cell dt {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--n-muted);
+}
+.night-cell dd {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 500;
+}
+.night-card {
+  border: 1px solid var(--n-line);
+  border-radius: 14px;
+  background: var(--n-surface);
+}
+.night-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+}
+.night-key {
+  font-size: 0.62rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--n-muted);
+}
+.night-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+.night-label {
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--n-muted);
+}
+
+.night-btn {
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.night-btn-gold {
+  background: var(--n-brass);
+  color: #16110a;
+}
+.night-btn-wire {
+  border-color: var(--n-line);
+  background: transparent;
+  color: var(--n-ink);
+}
+.night-btn-bad {
+  background: #c4362b;
+  color: #fff1ef;
+}
+.night-btn-warn {
+  background: #d9a032;
+  color: #231803;
+}
+.night-actions {
+  display: grid;
+  gap: 8px;
+}
+.night-actions-row {
+  display: flex;
+  gap: 8px;
+}
+
+/* ── the brand's block: one fixed size, whatever they upload ─────── */
+.night-media {
+  display: grid;
+  gap: 8px;
+  padding: 11px;
+}
+.night-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  max-width: 100%;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: #1e2825;
+  padding: 0;
+  cursor: pointer;
+}
+.night-frame img,
+.night-frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  object-fit: cover;
+}
+.night-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(212, 174, 106, 0.92);
+  color: #16110a;
+  transform: translate(-50%, -50%);
+}
+.night-strip {
+  display: flex;
+  gap: 8px;
+  height: 58px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.night-strip::-webkit-scrollbar {
+  display: none;
+}
+.night-strip img {
+  flex: 0 0 auto;
+  width: 92px;
+  height: 58px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.night-related {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.night-related::-webkit-scrollbar {
+  display: none;
+}
+.night-related a {
+  flex: 0 0 auto;
+  width: 94px;
+  color: inherit;
+  text-decoration: none;
+}
+.night-related img,
+.night-related span.ph {
+  display: block;
+  width: 94px;
+  height: 94px;
+  border-radius: 10px;
+  background: #1e2825;
+  object-fit: cover;
+}
+.night-related b {
+  display: block;
+  margin-top: 5px;
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+/* ── notices ────────────────────────────────────────────────────── */
+.night-band {
+  display: grid;
+  gap: 8px;
+  padding: 18px 16px 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.night-band h1 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.12;
+}
+.night-band p {
+  margin: 0;
+  font-size: 0.82rem;
+}
+.night-band .meta {
+  font-size: 0.7rem;
+}
+.night-band .ok {
+  font-weight: 600;
+  color: var(--n-ok);
+}
+.night-band-bad {
+  border-bottom: 1px solid #5a251f;
+  background: var(--n-bad-bg);
+  color: #e7c7c2;
+}
+.night-band-bad h1 {
+  color: #ffd9d4;
+}
+.night-band-warn {
+  border-bottom: 1px solid #5c4518;
+  background: var(--n-warn-bg);
+  color: #dfcca8;
+}
+.night-band-warn h1 {
+  color: #ffe3ae;
+}
+.night-band .tagline {
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.night-band-bad .tagline {
+  color: var(--n-bad);
+}
+.night-band-warn .tagline {
+  color: var(--n-warn);
+}
+.night-stripe {
+  height: 4px;
+  margin: 8px -16px -16px;
+}
+.night-band-bad .night-stripe {
+  background: repeating-linear-gradient(135deg, #c4362b 0 7px, #3a1512 7px 14px);
+}
+.night-band-warn .night-stripe {
+  background: repeating-linear-gradient(135deg, #c98a1b 0 7px, #2b2110 7px 14px);
+}
+.night-soon {
+  padding: 9px 11px;
+  border: 1px solid #5c4518;
+  border-radius: 10px;
+  background: var(--n-warn-bg);
+  font-size: 0.78rem;
+  color: #f2e4cb;
+}
+.night-faded {
+  opacity: 0.55;
+}
+
+/* ── the alert screen ───────────────────────────────────────────── */
+.night-alert-head {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 26px 16px 22px;
+  text-align: center;
+  background: radial-gradient(110% 70% at 50% 26%, #2b1d1a 0%, #170f0e 60%, #0c110f 100%);
+}
+.night-alert-head h1 {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 600;
+  color: #ffd9d4;
+}
+.night-alert-mark {
+  display: grid;
+  width: 92px;
+  height: 92px;
+  place-items: center;
+  border-radius: 999px;
+  background: #2a1512;
+}
+.night-why {
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+  border: 1px solid #5a251f;
+  border-radius: 14px;
+  background: #1d1412;
+}
+.night-why .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.8rem;
+}
+.night-why .row span {
+  color: #c0a5a1;
+}
+.night-why ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.78rem;
+  list-style: disc;
+}
+
+.night-sub-strong {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.night-note {
+  font-size: 0.78rem;
+  color: var(--n-muted);
+}
+.night-pad {
+  display: grid;
+  gap: 7px;
+  padding: 13px;
+}
+.night-h {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.night-coupon {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.night-coupon .code {
+  padding: 5px 9px;
+  border: 1px dashed #4a5b52;
+  border-radius: 7px;
+}
+.night-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--n-brass);
+  cursor: pointer;
+}
+.night-link-plain {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.night-recall-failed {
+  margin: 12px 16px 0;
+}
+.night-band-actions {
+  margin-top: 4px;
+}
+.night-bad-ink {
+  color: var(--n-bad);
+}
+
+/* ── the rest of the flow: details, journey, scan ───────────────── */
+.night-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--n-line);
+}
+.night-top h1 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.night-top .right {
+  margin-left: auto;
+}
+.night-icon-btn {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--n-line);
+  border-radius: 9px;
+  background: var(--n-surface);
+  color: var(--n-ink);
+  cursor: pointer;
+}
+.night-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  padding: 5px 11px 5px 7px;
+  border: 1px solid #2e4c3e;
+  border-radius: 999px;
+  background: #13211b;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--n-ok);
+}
+.night-gallery {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.night-gallery::-webkit-scrollbar {
+  display: none;
+}
+.night-gallery img,
+.night-gallery .ph {
+  display: grid;
+  flex: 0 0 auto;
+  width: 132px;
+  height: 132px;
+  place-items: center;
+  border-radius: 10px;
+  background: #1e2825;
+  object-fit: cover;
+}
+.night-headline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.night-headline h2 {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 600;
+}
+.night-prose {
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--n-ink-2);
+}
+.night-sellers {
+  display: grid;
+  gap: 8px;
+  padding: 11px 13px;
+  font-size: 0.82rem;
+}
+.night-sellers .sep {
+  height: 1px;
+  background: var(--n-line);
+}
+.night-empty {
+  font-size: 0.82rem;
+  color: var(--n-muted);
+}
+
+/* the trail: green for steps the registry recorded, brass for the shopper's own scan */
+.night-trail {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.night-trail li {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 12px;
+}
+.night-trail .dotcol {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  justify-items: center;
+}
+.night-trail .node {
+  width: 9px;
+  height: 9px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: var(--n-ok);
+}
+.night-trail .node.now {
+  width: 11px;
+  height: 11px;
+  margin-top: 4px;
+  border: 2px solid var(--n-brass);
+  background: transparent;
+}
+.night-trail .wire {
+  width: 1px;
+  height: 100%;
+  background: linear-gradient(#4e6b5d, #3a4d45);
+}
+.night-trail .step {
+  padding-bottom: 18px;
+}
+.night-trail li:last-child .step {
+  padding-bottom: 0;
+}
+.night-trail .when {
+  font-size: 0.68rem;
+  color: var(--n-muted);
+}
+.night-trail .what {
+  margin: 1px 0;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.night-trail li.now .what {
+  color: var(--n-brass);
+}
+.night-trail .where {
+  font-size: 0.74rem;
+  color: var(--n-muted);
+}
+
+/* The camera keeps its own markup; only its light chrome is restated here. */
+.night-camera .bg-panel {
+  background: var(--n-surface);
+}
+.night-camera .border-line-strong {
+  border-color: #3a4a44;
+}
+.night-camera .text-ink {
+  color: var(--n-ink);
+}
+.night-camera .text-muted {
+  color: var(--n-muted);
+}
+
+/* ── the wait, and the verdict it becomes ───────────────────────────
+   One element on <body>, three phases, never unmounted. The wait is the
+   verdict's first phase: the printed pattern under a sweep, nothing else.
+   The ring only exists once there is a verdict to state. */
+.night-verify {
+  justify-content: flex-end;
+  min-height: 100%;
+}
+.night-verify-body {
+  display: grid;
+  gap: 6px;
+  padding: 22px 20px calc(30px + env(safe-area-inset-bottom, 0px));
+  text-align: center;
+  justify-items: center;
+}
+.night-verify-line {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 600;
+}
+.night-verify-note {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--n-muted);
+}
+.night-verify-actions {
+  width: 100%;
+  margin-top: 12px;
+  animation: night-line-in 0.4s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+@keyframes night-line-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* ── the mark ────────────────────────────────────────────────────── */
+.night-mark {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  --m-ok: #5fc594;
+  --m-brass: #d4ae6a;
+  --m-bad: #f0867a;
+}
+.night-mark[data-phase='hidden'] {
+  display: none;
+}
+.night-mark-veil {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(74% 34% at 50% 42%, #16241e 0%, #0d1311 62%, #0a0e0d 100%);
+}
+.night-mark[data-tone='bad'] .night-mark-veil {
+  background: radial-gradient(74% 34% at 50% 42%, #2b1d1a 0%, #140d0c 62%, #0a0e0d 100%);
+}
+.night-mark-body {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: 86vw;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+.night-mark-glyph {
+  width: 148px;
+  height: 148px;
+}
+.night-mark-word {
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #eaefec;
+}
+.night-mark[data-tone='bad'] .night-mark-word {
+  color: #ffd9d4;
+}
+.night-mark-sub {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #8c9a94;
+}
+
+.night-mark .dot {
+  fill: var(--m-ok);
+  opacity: 0.26;
+}
+.night-mark .ring,
+.night-mark .tick {
+  stroke: var(--m-ok);
+  opacity: 0;
+}
+.night-mark .ring {
+  stroke-dashoffset: 214;
+}
+.night-mark .tick {
+  stroke-dashoffset: 34;
+}
+.night-mark .alert {
+  stroke: var(--m-bad);
+  opacity: 0;
+}
+.night-mark .tri {
+  stroke-dashoffset: 100;
+}
+
+/* the sweep: a full-height box carrying the line at its top edge */
+.night-mark-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 100%;
+  background-image:
+    linear-gradient(90deg, transparent, var(--m-brass) 22%, #ffe6b8 50%, var(--m-brass) 78%, transparent),
+    linear-gradient(90deg, transparent, rgba(212, 174, 106, 0.22) 32%, rgba(212, 174, 106, 0.22) 68%, transparent);
+  background-size:
+    100% 2px,
+    100% 16px;
+  background-position:
+    0 0,
+    0 -7px;
+  background-repeat: no-repeat;
+  will-change: transform;
+  transform: translate3d(0, 28%, 0);
+}
+
+/* ── phase 1 · scanning ──────────────────────────────────────────── */
+.night-mark[data-phase='scan'] .night-mark-line {
+  animation: night-sweep-loop 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+.night-mark[data-phase='scan'] .dot {
+  animation: night-dot 2.6s ease-in-out infinite;
+  animation-delay: var(--d, 0s);
+}
+.night-mark[data-phase='scan'] .night-mark-body {
+  animation: night-mark-in 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+@keyframes night-sweep-loop {
+  from {
+    transform: translate3d(0, 28%, 0);
+  }
+  to {
+    transform: translate3d(0, 72%, 0);
+  }
+}
+@keyframes night-dot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.24;
+  }
+  22% {
+    opacity: 0.86;
+  }
+}
+@keyframes night-mark-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* ── phase 2 · resolving ─────────────────────────────────────────── */
+.night-mark[data-phase='resolve'] .night-mark-line {
+  animation: night-sweep-out 0.44s cubic-bezier(0.35, 0, 0.3, 1) forwards;
+}
+.night-mark[data-phase='resolve'] .dot {
+  animation: night-dot-clear 0.34s ease-out forwards;
+  animation-delay: var(--d, 0s);
+}
+.night-mark[data-tone='ok'][data-phase='resolve'] .ring {
+  animation: night-ring-close 0.36s cubic-bezier(0.35, 0, 0.2, 1) 0.26s forwards;
+}
+.night-mark[data-tone='ok'][data-phase='resolve'] .tick {
+  animation: night-tick-strike 0.28s cubic-bezier(0.4, 0, 0.3, 1) 0.48s forwards;
+}
+.night-mark[data-phase='resolve'] .night-mark-word,
+.night-mark[data-phase='resolve'] .night-mark-sub {
+  animation: night-word-swap 0.4s cubic-bezier(0.2, 0.8, 0.3, 1) 0.44s both;
+}
+/* could not verify: nothing resolved, so the pattern stays and dims */
+.night-mark[data-tone='bad'][data-phase='resolve'] .dot {
+  animation: night-dot-dim 0.32s ease-out forwards;
+}
+.night-mark[data-tone='bad'][data-phase='resolve'] .alert {
+  animation: night-fade-in 0.2s ease-out 0.22s forwards;
+}
+.night-mark[data-tone='bad'][data-phase='resolve'] .tri {
+  animation: night-tri-draw 0.52s cubic-bezier(0.4, 0, 0.25, 1) 0.22s forwards;
+}
+.night-mark[data-tone='bad'][data-phase='resolve'] .bang {
+  animation: night-fade-in 0.22s ease-out 0.64s both;
+}
+@keyframes night-sweep-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, var(--from, 50%), 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 100%, 0);
+  }
+}
+@keyframes night-dot-clear {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes night-dot-dim {
+  to {
+    opacity: 0.42;
+    fill: #b4766c;
+  }
+}
+@keyframes night-ring-close {
+  from {
+    opacity: 1;
+    stroke-dashoffset: 214;
+  }
+  to {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes night-tick-strike {
+  from {
+    opacity: 1;
+    stroke-dashoffset: 34;
+  }
+  to {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes night-tri-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes night-fade-in {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes night-word-swap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* ── phase 3 · collapsing into the badge ─────────────────────────── */
+.night-mark[data-phase='collapse'] .dot {
+  opacity: 0;
+}
+.night-mark[data-tone='ok'][data-phase='collapse'] .ring,
+.night-mark[data-tone='ok'][data-phase='collapse'] .tick {
+  opacity: 1;
+  stroke-dashoffset: 0;
+}
+.night-mark[data-tone='bad'][data-phase='collapse'] .alert {
+  opacity: 1;
+}
+.night-mark[data-tone='bad'][data-phase='collapse'] .tri {
+  stroke-dashoffset: 0;
+}
+.night-mark[data-tone='bad'][data-phase='collapse'] .dot {
+  opacity: 0.42;
+  fill: #b4766c;
+}
+.night-mark[data-phase='collapse'] .night-mark-line {
+  opacity: 0;
+}
+/* The mark travels to the badge and stays solid the whole way; only at the very
+   end, sitting exactly on top of the real one, does it hand over. */
+.night-mark[data-phase='collapse'] .night-mark-veil {
+  animation: night-veil-out 0.52s cubic-bezier(0.4, 0, 0.3, 1) forwards;
+}
+.night-mark[data-phase='collapse'] .night-mark-body {
+  animation: night-mark-collapse 0.62s cubic-bezier(0.32, 0.72, 0.28, 1) forwards;
+}
+.night-mark[data-phase='collapse'] .night-mark-word,
+.night-mark[data-phase='collapse'] .night-mark-sub {
+  animation: night-word-out 0.22s ease-out forwards;
+}
+.night-mark[data-phase='collapse'] .night-mark-glyph {
+  animation: night-glyph-handover 0.1s linear 0.55s forwards;
+}
+@keyframes night-veil-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes night-word-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes night-glyph-handover {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes night-mark-collapse {
+  from {
+    transform: translate(-50%, -50%) translate(0, 0) scale(1);
+  }
+  to {
+    transform: translate(-50%, -50%) translate(var(--dx, 0px), var(--dy, -220px)) scale(var(--s, 0.2));
+  }
+}
+
+/* The screen waits under the veil, then comes up as the mark leaves. */
+.night-hold {
+  opacity: 0;
+}
+
+.night-rise {
+  animation: night-rise 0.46s cubic-bezier(0.3, 0, 0.2, 1) both;
+}
+@keyframes night-rise {
+  from {
+    opacity: 0.25;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .night-mark {
+    display: none;
+  }
+  .night-rise {
+    animation: none;
+  }
+}

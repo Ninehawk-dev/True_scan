@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "TrueScan UI (port 8002)",
+      "type": "shell",
+      "command": "python3 ui/serve.py",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "detail": "Serves ui/ on 8002 and proxies /api to the engine on 8000."
+    },
+    {
+      "label": "Preview (port 8002)",
+      "type": "shell",
+      "command": "python3 -m http.server 8002",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "detail": "Serves this folder over HTTP on 8002. Repoint cwd at a subfolder once real code lands."
+    }
+  ]
+}

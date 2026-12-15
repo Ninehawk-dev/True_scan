@@ -1,0 +1,201 @@
+const gtBlock = () => `<div style="margin-top:16px;border-top:1px solid var(--grid);padding-top:14px">
+  <h3 class="mut" style="text-transform:uppercase;letter-spacing:.06em;font-size:11px">Ground truth — what is this actually?</h3>
+  <div class="field" style="margin-top:9px"><label>If counterfeit, how was it made?</label>
+    <select id="ctype"><option value="">—</option><option>reprint</option><option>laser</option>
+      <option>photocopier</option><option>screen</option><option>other</option></select></div>
+  <div class="gt"><button class="ok" data-gt="genuine">Genuine</button>
+    <button class="bad" data-gt="counterfeit">Counterfeit</button>
+    <button data-gt="unsure">Unsure</button></div>
+  <div id="gtmsg"></div></div>`;
+
+function wireGT(verdict) {
+  const out = $('#out');
+  out.querySelectorAll('[data-gt]').forEach(b => b.onclick = async () => {
+    const gt = b.dataset.gt;
+    out.querySelectorAll('[data-gt]').forEach(x => x.disabled = true);
+    const msg = $('#gtmsg');
+
+    if (!last || TS.isMock()) {
+      msg.innerHTML = `<div class="note">Mock mode — not saved. Switch to Live to record labels.</div>`;
+      pushSession(verdict, gt, $('#ctype').value, null);
+      return;
+    }
+    try {
+      const r = await fetch(`${TS.cfg.api}/verify/${last.id}/ground-truth`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ truth: gt, counterfeit_type: $('#ctype').value || null,
+                               operator: 'internal', notes: '' }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      const ok = d.engine_correct;
+      msg.innerHTML = ok === null
+        ? `<div class="note">Saved as “unsure” — excluded from accuracy.</div>`
+        : `<div class="note" style="border-color:${ok ? 'var(--good)' : 'var(--critical)'};color:var(--ink-2)">
+             Saved. Engine said <b>${d.verdict}</b>, truth is <b>${gt}</b> →
+             <b style="color:${ok ? 'var(--good)' : 'var(--critical)'}">${ok ? 'CORRECT' : 'WRONG'}</b></div>`;
+      pushSession(verdict, gt, $('#ctype').value, ok);
+      loadAccuracy();
+    } catch (e) {
+      msg.innerHTML = `<div class="note" style="border-color:var(--critical);color:var(--critical)">Save failed: ${e.message}</div>`;
+      out.querySelectorAll('[data-gt]').forEach(x => x.disabled = false);
+    }
+  });
+}
+
+function pushSession(verdict, gt, type, ok) {
+  session.unshift({ t: new Date(), verdict, conf: last ? last.confidence : 0, gt, type, ok });
+  $('#log').innerHTML = session.map(s => `<tr><td class="mut">${s.t.toLocaleTimeString()}</td>
+    <td>${s.verdict}</td><td class="num">${s.conf ? TS.pct(s.conf) : '—'}</td>
+    <td>${s.gt}${s.type ? ' · ' + s.type : ''}${s.ok === null || s.ok === undefined ? ''
+      : s.ok ? ' <span class="badge b-good"><b></b>ok</span>' : ' <span class="badge b-crit"><b></b>wrong</span>'}</td></tr>`).join('');
+}
+
+async function loadAccuracy() {
+  if (TS.isMock()) return;
+  try {
+    const d = await (await fetch(`${TS.cfg.api}/results/accuracy`)).json();
+    const c = d.confusion;
+    $('#acc').innerHTML = d.labelled === 0
+      ? `<p class="mut" style="margin:0">No labelled scans yet. Label a few and this fills in.</p>`
+      : `<div class="tile" style="padding:0;border:0;background:none">
+           <div class="k">Accuracy over ${d.labelled} labelled scan${d.labelled===1?'':'s'}</div>
+           <div class="v tnum">${(d.accuracy*100).toFixed(1)}%</div></div>
+         <table style="margin-top:12px"><thead><tr><th></th><th class="num">count</th></tr></thead><tbody>
+           <tr><td>Genuine, accepted</td><td class="num tnum">${c.genuine_accepted}</td></tr>
+           <tr><td>Genuine, <b style="color:var(--warn)">wrongly rejected</b></td><td class="num tnum">${c.genuine_rejected}</td></tr>
+           <tr><td>Counterfeit, <b style="color:var(--critical)">wrongly accepted</b></td><td class="num tnum">${c.counterfeit_accepted}</td></tr>
+           <tr><td>Counterfeit, caught</td><td class="num tnum">${c.counterfeit_rejected}</td></tr>
+         </tbody></table>
+         <div class="note">False alarm rate ${d.false_alarm_rate ?? '—'} · miss rate ${d.miss_rate ?? '—'}${d.unsure ? ` · ${d.unsure} unsure excluded` : ''}</div>`;
+  } catch (e) { /* leave the placeholder */ }
+}
+loadAccuracy();
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrueScan — Internal capture &amp; labelling</title><link rel="stylesheet" href="app.css">
+</head><body><div class="wrap">
+<h1 style="margin-bottom:4px">Internal capture &amp; labelling</h1>
+<p class="mut" style="margin:0 0 18px">Same auto-capture gate as the consumer app, plus full diagnostics and
+a ground-truth prompt. Every scan here is training data.</p>
+
+<div class="grid g2">
+  <div>
+    <div class="card">
+      <header><h2>Scan</h2><span class="sub" id="camres"></span></header>
+      <div class="stage" style="aspect-ratio:3/4;max-height:56vh">
+        <video id="vid" playsinline muted></video>
+        <div class="reticle" id="ret"><div class="box"></div></div>
+        <svg class="ring" viewBox="0 0 46 46"><circle class="bg" cx="23" cy="23" r="19"/>
+          <circle class="fg" id="ring" cx="23" cy="23" r="19" stroke-dasharray="119.4" stroke-dashoffset="119.4"
+            transform="rotate(-90 23 23)"/></svg>
+        <div class="hint"><div class="msg" id="msg">Camera off</div><div class="sub" id="sub">Press start</div></div>
+      </div>
+      <div class="meters" id="meters"></div>
+      <div class="row" style="margin-top:12px">
+        <button class="pri" id="go" style="flex:1">Start camera</button>
+        <button id="again" style="flex:1" disabled>Scan next</button></div>
+    </div>
+
+    <div class="card"><header><h2>Gate thresholds</h2><span class="sub">live-tunable</span></header>
+      <div id="tunes" class="grid" style="grid-template-columns:1fr 1fr;gap:9px"></div>
+      <div class="note">These are <b>not</b> the server's <code>assess_capture_quality</code> numbers — those were
+        calibrated on the post-alignment 512×512 ROI, not raw frames. Log live values against verdicts, then re-fit.</div></div>
+  </div>
+
+  <div>
+    <div class="card" id="out"><header><h2>Result</h2></header>
+      <p class="mut" style="margin:0">Nothing captured yet.</p></div>
+    <div class="card"><header><h2>Engine accuracy</h2><span class="sub">all labelled scans</span></header>
+      <div id="acc"><p class="mut" style="margin:0">No labelled scans yet.</p></div></div>
+    <div class="card"><header><h2>Recent</h2><span class="sub">this session</span></header>
+      <table><thead><tr><th>Time</th><th>Verdict</th><th class="num">Conf</th><th>Ground truth</th></tr></thead>
+        <tbody id="log"><tr><td colspan="4" class="mut">—</td></tr></tbody></table></div>
+  </div>
+</div></div>
+
+<script src="app.js"></script><script src="scan.js"></script>
+<script>
+TS.chrome('internal.html');
+const $ = (s) => document.querySelector(s);
+let last = null, session = [];
+
+const TUNE_KEYS = [['fillMin','Fill min'],['fillMax','Fill max'],['sharpMin','Focus min'],
+  ['motionMax','Motion max'],['brightMin','Bright min'],['brightMax','Bright max'],
+  ['lockFrames','Lock frames'],['burst','Burst size']];
+$('#tunes').innerHTML = TUNE_KEYS.map(([k,l]) =>
+  `<div class="field"><label>${l}</label><input type="number" step="any" data-k="${k}" value="${TS.scan.tune[k]}"></div>`).join('');
+$('#tunes').oninput = (e) => { const k = e.target.dataset.k; if (k) TS.scan.tune[k] = parseFloat(e.target.value); };
+
+$('#go').onclick = async () => {
+  $('#go').disabled = true;
+  try { await TS.scan.start($('#vid'), { onReady, onFrame, onLock, onCapture }); }
+  catch (e) { $('#msg').textContent = 'Camera error'; $('#sub').textContent = e.message; $('#go').disabled = false; }
+};
+$('#again').onclick = () => { $('#again').disabled = true; TS.scan.resume(); };
+
+function onReady(s) { $('#camres').textContent = `${s.width}×${s.height}`; }
+const METERS = [['fill','Distance'],['sharp','Focus'],['motion','Steady'],['brightness','Light']];
+function onFrame(m, fails, prog) {
+  $('#ring').style.strokeDashoffset = 119.4 * (1 - prog);
+  $('#ret').className = 'reticle' + (prog >= 1 ? ' locked' : fails.length ? '' : ' near');
+  $('#msg').textContent = fails.length ? fails[0][1] : 'Hold — capturing';
+  $('#sub').textContent = fails.map(f => f[0]).join(' · ') || 'all gates pass';
+  $('#meters').innerHTML = METERS.map(([k,l]) => {
+    const bad = fails.some(f => (k==='fill'&&['far','near'].includes(f[0])) || (k==='sharp'&&f[0]==='focus')
+      || (k==='motion'&&f[0]==='motion') || (k==='brightness'&&['dark','glare'].includes(f[0])));
+    const v = k==='fill'?Math.round(m.fill*100)+'%':k==='brightness'?Math.round(m.brightness)
+      :k==='motion'?m.motion.toFixed(1):Math.round(m.sharp);
+    return `<div class="meter ${bad?'fail':'pass'}"><div class="k">${l}</div><div class="v">${v}</div></div>`;
+  }).join('');
+}
+function onLock() { $('#msg').textContent = 'Capturing burst…'; }
+
+async function onCapture(r) {
+  $('#out').innerHTML = `<header><h2>Result</h2></header><p class="mut">Verifying ${r.count} frames…</p>`;
+  try { last = await TS.api.verify(r.best); paint(last, r); }
+  catch (e) { paint(null, r, e); }
+  $('#again').disabled = false;
+}
+
+function paint(v, r, err) {
+  if (err || !v) {
+    $('#out').innerHTML = `<header><h2>Result</h2><span class="badge b-warn"><b></b>Unable to verify</span></header>
+      <p class="ink2" style="margin:0">${err && err.detail ? (err.detail.error || JSON.stringify(err.detail)) : 'request failed'}</p>
+      ${gtBlock()}`; wireGT('UNABLE'); return;
+  }
+  const cls = v.verdict === 'AUTHENTIC' ? 'b-good' : v.verdict === 'SUSPICIOUS' ? 'b-warn' : 'b-crit';
+  const S = v.scores, W = v.weights || { moire:.65, color:.1, correlation:.1, gradient:.15 };
+  $('#out').innerHTML = `<header><h2>Result</h2><span class="badge ${cls}"><b></b>${v.verdict}</span>
+      <span class="sub">${TS.pct(v.confidence)} confidence</span></header>
+    <div class="scores">${['moire','correlation','gradient','color'].map(k =>
+      `<div class="sc"><div class="k">${k} · ${Math.round(W[k]*100)}%</div><div class="v">${(S[k]??0).toFixed(3)}</div></div>`).join('')}</div>
+    <dl class="pdl" style="margin-top:14px">
+      <dt>Seed</dt><dd class="tnum">${v.seed_recovered ?? '—'}</dd>
+      <dt>Serial</dt><dd>${v.pattern_serial || '—'}</dd>
+      <dt>Burst</dt><dd>${r.count} frames · sharpest ${Math.round(r.sharp)}</dd>
+      <dt>Capture detail</dt><dd>${v.capture_px ? `${v.capture_px}px real · scored at ${v.score_resolution}px (${v.capture_upsample}× upsampled)` : '—'}</dd>
+      <dt>Retake asked</dt><dd>${v.retake_requested ? v.retake_reasons.join(', ') : 'no'}</dd></dl>
+    ${gtBlock()}`;
+  wireGT(v.verdict);
+}
+
+const gtBlock = () => `<div style="margin-top:16px;border-top:1px solid var(--grid);padding-top:14px">
+  <h3 class="mut" style="text-transform:uppercase;letter-spacing:.06em;font-size:11px">Ground truth — what is this actually?</h3>
+  <div class="gt"><button class="ok" data-gt="genuine">Genuine</button>
+    <button class="bad" data-gt="counterfeit">Counterfeit</button>
+    <button data-gt="unsure">Unsure</button></div>
+  <div class="field" style="margin-top:11px"><label>Counterfeit type / notes</label>
+    <select id="ctype"><option value="">—</option><option>Same printer reprint</option><option>Laser printer</option>
+      <option>Office photocopier</option><option>Photo of a screen</option><option>Other</option></select></div></div>`;
+
+function wireGT(verdict) {
+  $('#out').querySelectorAll('[data-gt]').forEach(b => b.onclick = () => {
+    const gt = b.dataset.gt, t = $('#ctype').value;
+    session.unshift({ t: new Date(), verdict, conf: last ? last.confidence : 0, gt, type: t });
+    $('#log').innerHTML = session.map(s => `<tr><td class="mut">${s.t.toLocaleTimeString()}</td>
+      <td>${s.verdict}</td><td class="num">${s.conf ? TS.pct(s.conf) : '—'}</td>
+      <td>${s.gt}${s.type ? ' · ' + s.type : ''}</td></tr>`).join('');
+    $('#out').querySelectorAll('[data-gt]').forEach(x => x.disabled = true);
+  });
+}
+</script></body></html>

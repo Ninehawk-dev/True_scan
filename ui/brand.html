@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TrueScan — Brand dashboard</title><link rel="stylesheet" href="app.css">
+</head><body><div class="wrap">
+<div class="row" style="margin-bottom:16px">
+  <div><h1>Aurelia Naturals</h1><div class="mut" style="font-size:13px">Scan intelligence · last 30 days</div></div>
+  <span class="spacer"></span>
+  <select id="range" style="width:auto"><option>Last 30 days</option><option>Last 7 days</option><option>Last 90 days</option></select>
+</div>
+
+<div class="grid g4" id="tiles"></div>
+
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><header><h2>Scan volume</h2><span class="sub">daily</span></header><div id="vol"></div></div>
+  <div class="card"><header><h2>Verdict mix</h2><span class="sub">what scanners saw</span></header>
+    <div id="mix" style="margin-top:6px"></div>
+    <div class="note">Consumers are never shown the word “counterfeit”. Those scans surface here and to review, not to the shopper.</div></div>
+</div>
+
+<div class="card"><header><h2>Cloned-label alerts</h2>
+    <span class="sub">one seed, many scans — the strongest signal you have that doesn't depend on the image pipeline</span></header>
+  <table><thead><tr><th>Unit</th><th class="num">Scans</th><th class="num">Cities</th><th>First seen</th><th>Severity</th></tr></thead>
+    <tbody id="dupes"></tbody></table></div>
+
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><header><h2>Recent scans</h2></header>
+    <table><thead><tr><th>Time</th><th>Unit</th><th>Verdict</th><th class="num">Conf</th></tr></thead>
+      <tbody id="recent"></tbody></table></div>
+  <div class="card"><header><h2>Recalls</h2><span class="sub">high-privilege</span></header>
+    <table><thead><tr><th>Scope</th><th>Issued</th><th>Status</th></tr></thead><tbody>
+      <tr><td>Batch AN-2609-B14</td><td>2026-08-28</td><td><span class="badge b-crit"><b></b>Active</span></td></tr>
+      <tr><td>SKU Herb Hair Oil 100ml</td><td>2026-05-02</td><td><span class="badge b-good"><b></b>Closed</span></td></tr></tbody></table>
+    <button class="pri" style="width:100%;margin-top:14px">Issue a recall…</button>
+    <div class="note">Publishing a recall is outward-facing and effectively irreversible once shoppers see it —
+      it should require confirmation, an audit entry and ideally two-person approval.</div></div>
+</div>
+</div>
+
+<script src="app.js"></script>
+<script>
+TS.chrome('brand.html');
+(async () => {
+  const s = await TS.api.stats();
+  const unver = s.verdicts.suspicious + s.verdicts.counterfeit;
+  document.querySelector('#tiles').innerHTML = [
+    ['Scans', s.total_verifications.toLocaleString(), 'across ' + s.total_patterns.toLocaleString() + ' units'],
+    ['Verified genuine', s.pass_rate + '%', s.verdicts.authentic.toLocaleString() + ' scans'],
+    ['Unverified', ((unver / s.total_verifications) * 100).toFixed(1) + '%', unver.toLocaleString() + ' need review'],
+    ['Cloned-label alerts', '6', '2 critical'],
+  ].map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v tnum">${v}</div><div class="d">${d}</div></div>`).join('');
+
+  TS.lineChart(document.querySelector('#vol'), {
+    rows: TS.mock.series(),
+    series: [{ key: 'total', label: 'All scans', color: 'var(--s1)' },
+             { key: 'failed', label: 'Unverified', color: 'var(--s2)' }],
+    fmtX: (d) => d.d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+  });
+
+  TS.hbars(document.querySelector('#mix'), [
+    { k: 'Genuine', v: s.verdicts.authentic, d: s.verdicts.authentic.toLocaleString(), color: 'var(--good)' },
+    { k: 'Inconclusive', v: s.verdicts.suspicious, d: s.verdicts.suspicious.toLocaleString(), color: 'var(--warn)' },
+    { k: 'Flagged', v: s.verdicts.counterfeit, d: s.verdicts.counterfeit.toLocaleString(), color: 'var(--critical)' },
+  ]);
+
+  document.querySelector('#dupes').innerHTML = TS.mock.duplicates().map((d) =>
+    `<tr><td class="tnum">${d.seed}</td><td class="num">${d.scans}</td><td class="num">${d.cities}</td>
+      <td class="mut">${d.first}</td><td><span class="badge ${d.sev === 'critical' ? 'b-crit' : 'b-warn'}"><b></b>
+      ${d.sev === 'critical' ? 'Critical' : 'Watch'}</span></td></tr>`).join('');
+
+  const r = await TS.api.results(9);
+  document.querySelector('#recent').innerHTML = r.results.map((v) => {
+    const c = v.verdict === 'AUTHENTIC' ? 'b-good' : v.verdict === 'SUSPICIOUS' ? 'b-warn' : 'b-crit';
+    const t = v.verdict === 'AUTHENTIC' ? 'Genuine' : v.verdict === 'SUSPICIOUS' ? 'Inconclusive' : 'Flagged';
+    return `<tr><td class="mut">${TS.fmtDate(v.created_at)}</td><td class="tnum">${v.pattern_serial || '—'}</td>
+      <td><span class="badge ${c}"><b></b>${t}</span></td><td class="num">${TS.pct(v.confidence)}</td></tr>`;
+  }).join('');
+})();
+</script></body></html>

@@ -1,0 +1,841 @@
+<title>UserDashboard Wireframes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  :root {
+    --ground: #F3F5F8;
+    --surface: #FFFFFF;
+    --surface-2: #F7F9FB;
+    --ink: #1B2230;
+    --ink-2: #4A5566;
+    --muted: #647083;
+    --line: #D9DFE7;
+    --line-strong: #AEB8C5;
+    --fill: #E4E9EF;
+    --accent: #1F3A5F;
+    --accent-ink: #FFFFFF;
+    --proof: #C8157A;
+    --proof-bg: #FBE7F2;
+    --ok: #1E7F4F;
+    --ok-bg: #E3F3EA;
+    --bad: #B8322A;
+    --bad-bg: #F9E5E3;
+    --warn: #8F5C0E;
+    --warn-bg: #F8EEDC;
+    --radius: 8px;
+    --display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+    --body: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground: #0F141B; --surface: #161C25; --surface-2: #1B222C; --ink: #E7ECF2; --ink-2: #B7C1CE;
+      --muted: #8E99A9; --line: #2A3340; --line-strong: #4A5566; --fill: #222B36; --accent: #A9C3E6;
+      --accent-ink: #0F141B; --proof: #FF6DB5; --proof-bg: #3A1830; --ok: #62CF95; --ok-bg: #15301F;
+      --bad: #FF8F85; --bad-bg: #3A1A18; --warn: #E8B563; --warn-bg: #33270F;
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground: #0F141B; --surface: #161C25; --surface-2: #1B222C; --ink: #E7ECF2; --ink-2: #B7C1CE;
+    --muted: #8E99A9; --line: #2A3340; --line-strong: #4A5566; --fill: #222B36; --accent: #A9C3E6;
+    --accent-ink: #0F141B; --proof: #FF6DB5; --proof-bg: #3A1830; --ok: #62CF95; --ok-bg: #15301F;
+    --bad: #FF8F85; --bad-bg: #3A1A18; --warn: #E8B563; --warn-bg: #33270F;
+  }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { background: var(--ground); color: var(--ink); font: 15px/1.5 var(--body); padding: 28px 20px 64px; margin: 0; }
+  h1, h2, h3 { font-family: var(--display); font-stretch: 80%; text-wrap: balance; margin: 0; line-height: 1.15; }
+  h1 { font-size: 30px; font-weight: 750; letter-spacing: -0.01em; }
+  h2 { font-size: 22px; font-weight: 700; }
+  h3 { font-size: 15px; font-weight: 700; font-stretch: 90%; }
+  p { margin: 0; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .num { font-variant-numeric: tabular-nums; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--proof); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+  .wrap { max-width: 1320px; margin: 0 auto; display: grid; gap: 18px; }
+  .masthead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+  .title-row { display: flex; align-items: center; gap: 12px; }
+  .reg { width: 30px; height: 30px; flex: none; }
+  .reg circle, .reg line { stroke: var(--ink); fill: none; stroke-width: 1.6; }
+  .lede { color: var(--ink-2); max-width: 64ch; margin-top: 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+
+  .controls { display: grid; gap: 10px; }
+  .row-label { font-size: 11.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg button { border: 1px solid var(--line-strong); background: var(--surface); padding: 7px 13px; border-radius: 999px; cursor: pointer; font-size: 13.5px; }
+  .seg button:hover { border-color: var(--ink); }
+  .seg button[aria-current="true"] { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+  .seg.screens button { border-radius: 6px; font-size: 13px; padding: 6px 11px; }
+
+  .stage { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
+  @media (max-width: 1100px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+
+  /* desktop frame */
+  .browser { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; overflow: hidden; min-width: 0; }
+  .urlbar { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  .urlbar .addr { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
+  .app { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 640px; }
+  .app.no-side { grid-template-columns: minmax(0, 1fr); }
+  .side { border-right: 1px solid var(--line); background: var(--surface-2); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .side .brandline { padding: 4px 10px 14px; display: grid; gap: 2px; }
+  .side .brandline b { font-family: var(--display); font-stretch: 80%; font-size: 17px; }
+  .side button { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; cursor: pointer; color: var(--ink-2); font-size: 14px; }
+  .side button:hover { background: var(--fill); color: var(--ink); }
+  .side button[aria-current="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+  .side .sep { height: 1px; background: var(--line); margin: 10px 6px; }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .side { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
+    .side .brandline, .side .sep { display: none; }
+    .side button { white-space: nowrap; }
+  }
+  .main { padding: 22px 24px 28px; min-width: 0; }
+  @media (max-width: 760px) { .main { padding: 16px; } }
+
+  /* phone frame */
+  .phone-wrap { display: flex; justify-content: center; padding: 18px 0; }
+  .phone { width: 100%; max-width: 360px; background: var(--surface); border: 10px solid var(--ink); border-radius: 34px; overflow: hidden; }
+  .phone .bar { height: 30px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; font-size: 11.5px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .phone .body { padding: 18px; display: grid; gap: 12px; min-height: 600px; align-content: start; }
+
+  /* building blocks */
+  .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 18px; }
+  .page-head p { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn { border: 1px solid var(--line-strong); background: var(--surface); padding: 8px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13.5px; }
+  .btn:hover { border-color: var(--ink); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.block { width: 100%; padding: 11px; }
+  .grid { display: grid; gap: 14px; }
+  .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .split { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+  @media (max-width: 900px) { .cols-2, .cols-3, .split { grid-template-columns: minmax(0, 1fr); } }
+  .panel { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 14px 16px; min-width: 0; }
+  .panel > header { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .panel > header .muted { font-size: 12.5px; }
+  .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-bottom: 14px; }
+  .kpi { padding: 12px 14px; border-right: 1px solid var(--line); display: grid; gap: 2px; }
+  .kpi:last-child { border-right: 0; }
+  .kpi .k { min-height: 2.7em; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .kpi .v { font-family: var(--display); font-stretch: 80%; font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi .d { font-size: 12.5px; color: var(--ink-2); }
+  @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpi { border-bottom: 1px solid var(--line); } }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .chip.ok { background: var(--ok-bg); color: var(--ok); }
+  .chip.bad { background: var(--bad-bg); color: var(--bad); }
+  .chip.warn { background: var(--warn-bg); color: var(--warn); }
+  .chip.neutral { background: var(--fill); color: var(--ink-2); }
+  .tag { font-family: var(--mono); font-size: 11px; color: var(--proof); border: 1px dashed var(--proof); border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th { text-align: left; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr.link { cursor: pointer; }
+  tbody tr.link:hover td { background: var(--surface-2); }
+  .ph { background: var(--fill); border: 1px dashed var(--line-strong); border-radius: 6px; display: grid; place-items: center; color: var(--muted); font-size: 12.5px; text-align: center; padding: 8px; }
+  .field { display: grid; gap: 5px; }
+  .field label { font-size: 12.5px; color: var(--ink-2); font-weight: 600; }
+  .field input, .field select, .field textarea { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 6px; padding: 8px 10px; width: 100%; }
+  .field textarea { min-height: 70px; resize: vertical; }
+  .inline { display: flex; flex-wrap: wrap; gap: 10px; }
+  .inline > .field { flex: 1 1 140px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .filters select, .filters input { border: 1px solid var(--line-strong); background: var(--surface); border-radius: 6px; padding: 6px 9px; font-size: 13px; }
+  .list { display: grid; }
+  .list > div { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .list > div:last-child { border-bottom: 0; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13.5px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .banner { border: 1px solid var(--line-strong); background: var(--surface-2); border-radius: var(--radius); padding: 10px 14px; font-size: 13.5px; margin-bottom: 14px; }
+  .steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .steps span { font-size: 13px; padding: 6px 11px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
+  .steps span.on { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+  .steps span.done { color: var(--ok); border-color: var(--ok); }
+
+  /* charts & map */
+  svg text { font-family: var(--mono); font-size: 10.5px; fill: var(--muted); }
+  .grid-line { stroke: var(--line); stroke-width: 1; }
+  .bar-ok { fill: var(--ok); }
+  .bar-bad { fill: var(--bad); }
+  .map-bg { fill: var(--fill); }
+  .map-road { stroke: var(--line-strong); stroke-width: 1.2; fill: none; }
+  .pin-ok { fill: var(--ok); stroke: var(--surface); stroke-width: 2; }
+  .pin-bad { fill: var(--bad); stroke: var(--surface); stroke-width: 2; }
+  .map-label { fill: var(--ink-2); }
+
+  /* artwork editor */
+  .artboard { position: relative; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); padding: 26px; }
+  .artboard svg { width: 100%; height: auto; display: block; }
+  .art-trim { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1; }
+  .art-bleed { fill: none; stroke: var(--proof); stroke-width: 1; stroke-dasharray: 4 3; }
+  .art-crop { stroke: var(--ink); stroke-width: 1; }
+  .art-block { fill: var(--fill); stroke: var(--line-strong); stroke-width: 1; }
+  .art-code { fill: var(--surface); stroke: var(--proof); stroke-width: 2; }
+  .art-code-fill { fill: var(--ink); opacity: 0.8; }
+  .art-dim { stroke: var(--proof); stroke-width: 1; }
+  .art-dim-text { fill: var(--proof); }
+
+  /* proof notes */
+  .notes { position: sticky; top: 16px; display: grid; gap: 10px; }
+  @media (max-width: 1100px) { .notes { position: static; } }
+  .notes h3 { display: flex; align-items: center; gap: 8px; color: var(--proof); }
+  .note { border-left: 2px solid var(--proof); background: var(--proof-bg); padding: 9px 12px; border-radius: 0 6px 6px 0; font-size: 13.5px; color: var(--ink); }
+  .note b { color: var(--proof); }
+  .notes .screen-name { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <header class="masthead">
+    <div>
+      <div class="title-row">
+        <svg class="reg" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="8"></circle><line x1="15" y1="1" x2="15" y2="29"></line><line x1="1" y1="15" x2="29" y2="15"></line></svg>
+        <h1>UserDashboard</h1>
+      </div>
+      <p class="lede">Clickable wireframe of the brand dashboard, printing partner access and Godmode, plus the two shopper screens it changes. For review before anything is built.</p>
+    </div>
+    <div class="legend" aria-label="Legend">
+      <span><i class="swatch" style="background: var(--ok)"></i>Genuine</span>
+      <span><i class="swatch" style="background: var(--bad)"></i>Could not verify</span>
+      <span><i class="swatch" style="background: var(--fill); border: 1px dashed var(--line-strong)"></i>Placeholder</span>
+      <span><i class="swatch" style="background: var(--proof)"></i>Review note</span>
+      <span><span class="tag">example</span> made-up values</span>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="row-label" id="roles-label">Signed in as</div>
+    <div class="seg" id="roles" role="group" aria-labelledby="roles-label"></div>
+    <div class="row-label" id="screens-label">Screens</div>
+    <div class="seg screens" id="screens" role="group" aria-labelledby="screens-label"></div>
+  </div>
+
+  <div class="stage">
+    <div>
+      <!-- ================= DESKTOP ================= -->
+      <div class="browser" id="desktop">
+        <div class="urlbar">
+          <div class="addr mono" id="addr">UserDashboard</div>
+          <div class="who" id="who"></div>
+        </div>
+        <div class="app" id="app">
+          <nav class="side" id="side" aria-label="Dashboard sections"></nav>
+          <main class="main">
+
+            <!-- Sign in -->
+            <section data-screen="signin" hidden>
+              <div style="max-width: 380px; margin: 40px auto; display: grid; gap: 14px;">
+                <h2>Sign in to TrueScan</h2>
+                <p class="muted small">Godmode, brand teams and printing partners all sign in here. Each account only sees what its role allows.</p>
+                <div class="field"><label for="signin-user">Username or email</label><input id="signin-user" autocomplete="username" placeholder="Your username or email"></div>
+                <div class="field"><label for="signin-pass">Password</label><input id="signin-pass" type="password" autocomplete="current-password"></div>
+                <button class="btn primary block" data-go="g-brands">Sign in</button>
+                <p class="small muted">Forgot your password? Ask your brand admin, or Godmode for brand admins.</p>
+              </div>
+            </section>
+
+            <!-- Godmode: brands -->
+            <section data-screen="g-brands" hidden>
+              <div class="page-head">
+                <div><h2>All brands</h2><p>Every brand on TrueScan. Open one to see its dashboard exactly as its team does.</p></div>
+                <div class="actions"><button class="btn primary">Create brand</button></div>
+              </div>
+              <div class="panel scroll">
+                <table>
+                  <thead><tr><th>Brand</th><th>Brand admin</th><th>Labels</th><th>Scans (30 days)</th><th>Printing partners</th><th>Status</th><th></th></tr></thead>
+                  <tbody>
+                    <tr class="link" data-go="b-overview"><td><b>NINEHAWK</b> <span class="chip neutral">sample data</span></td><td>You</td><td class="num">3</td><td class="num">39</td><td class="num">1 <span class="tag">example</span></td><td><span class="chip ok">Active</span></td><td><button class="btn" data-go="b-overview">View as brand</button></td></tr>
+                    <tr><td><b>Aurelia Naturals</b> <span class="tag">example</span></td><td>priya@aurelia.example</td><td class="num">12,500</td><td class="num">1,284</td><td class="num">2</td><td><span class="chip ok">Active</span></td><td><button class="btn">View as brand</button></td></tr>
+                    <tr><td><b>Halden Foods</b> <span class="tag">example</span></td><td>ops@halden.example</td><td class="num">0</td><td class="num">0</td><td class="num">0</td><td><span class="chip warn">Invite pending</span></td><td><button class="btn">Resend invite</button></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Godmode: access -->
+            <section data-screen="g-access" hidden>
+              <div class="page-head"><div><h2>People &amp; access</h2><p>Every account on the platform and what its role can do.</p></div></div>
+              <div class="grid split">
+                <div class="panel scroll">
+                  <header><h3>Accounts</h3><span class="muted">Brand teams manage their own people</span></header>
+                  <table>
+                    <thead><tr><th>Account</th><th>Role</th><th>Brand / company</th><th>Last sign-in</th></tr></thead>
+                    <tbody>
+                      <tr><td class="mono">Godmode</td><td><span class="chip neutral">Godmode</span></td><td>All brands</td><td>Today</td></tr>
+                      <tr><td>You</td><td><span class="chip neutral">Brand admin</span></td><td>NINEHAWK</td><td>Today</td></tr>
+                      <tr><td>rahul@ninehawk.example <span class="tag">example</span></td><td><span class="chip neutral">Brand member</span></td><td>NINEHAWK</td><td>2 days ago</td></tr>
+                      <tr><td>jobs@printworks.example <span class="tag">example</span></td><td><span class="chip warn">Printing partner</span></td><td>PrintWorks, Indore</td><td>Yesterday</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="panel scroll">
+                  <header><h3>What each role can do</h3></header>
+                  <table>
+                    <thead><tr><th></th><th>Godmode</th><th>Brand admin</th><th>Brand member</th><th>Printing partner</th></tr></thead>
+                    <tbody>
+                      <tr><td>Generator &amp; lab tools</td><td>✓</td><td>–</td><td>–</td><td>–</td></tr>
+                      <tr><td>Create labels (bulk)</td><td>✓</td><td>✓</td><td>If granted</td><td>–</td></tr>
+                      <tr><td>Place codes in artwork</td><td>✓</td><td>✓</td><td>If granted</td><td>✓</td></tr>
+                      <tr><td>Scans &amp; GPS locations</td><td>✓</td><td>✓</td><td>If granted</td><td>–</td></tr>
+                      <tr><td>Warranties (personal data)</td><td>✓</td><td>✓</td><td>If granted</td><td>–</td></tr>
+                      <tr><td>Offers &amp; ads</td><td>✓</td><td>✓</td><td>If granted</td><td>–</td></tr>
+                      <tr><td>Invite people</td><td>✓</td><td>✓</td><td>–</td><td>–</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+
+            <!-- Godmode: admin tools -->
+            <section data-screen="g-tools" hidden>
+              <div class="page-head"><div><h2>Admin tools</h2><p>The engine's own screens, now only reachable after signing in as Godmode.</p></div></div>
+              <div class="grid cols-3">
+                <div class="panel"><header><h3>Generator</h3><span class="chip ok">Locked</span></header><p class="small muted">Create single labels for any brand, with Product Details.</p><p class="mono muted" style="margin-top: 10px;">/#/generate</p></div>
+                <div class="panel"><header><h3>Lab scanner</h3><span class="chip ok">Locked</span></header><p class="small muted">Capture test scans and mark each as genuine or counterfeit to measure accuracy.</p><p class="mono muted" style="margin-top: 10px;">/lab</p></div>
+                <div class="panel"><header><h3>Results &amp; accuracy</h3><span class="chip ok">Locked</span></header><p class="small muted">Every verification with its four test scores, and the accuracy report from labelled scans.</p><p class="mono muted" style="margin-top: 10px;">/#/results · /api/results/accuracy</p></div>
+              </div>
+            </section>
+
+            <!-- Brand: overview -->
+            <section data-screen="b-overview" hidden>
+              <div class="page-head">
+                <div><h2>Overview</h2><p>NINEHAWK · sample data from your engine: 39 real scans of SN-2026-00003 on 14 Sep 2026</p></div>
+                <div class="filters" style="margin: 0;"><select id="ov-range" aria-label="Date range"><option>Last 30 days</option><option>Last 7 days</option><option>Last 90 days</option></select><select id="ov-product" aria-label="Product"><option>All products</option></select></div>
+              </div>
+              <div class="kpis">
+                <div class="kpi"><span class="k">Scans</span><span class="v">39</span><span class="d">1 label scanned</span></div>
+                <div class="kpi"><span class="k">Genuine</span><span class="v" style="color: var(--ok)">26</span><span class="d">67% of scans</span></div>
+                <div class="kpi"><span class="k">Could not verify</span><span class="v" style="color: var(--bad)">13</span><span class="d">10 suspicious · 3 counterfeit</span></div>
+                <div class="kpi"><span class="k">Open reports</span><span class="v">2</span><span class="d"><span class="tag">example</span></span></div>
+                <div class="kpi"><span class="k">New warranties</span><span class="v">1</span><span class="d"><span class="tag">example</span></span></div>
+              </div>
+              <div class="grid split">
+                <div class="panel">
+                  <header><h3>Scans per day</h3><span class="muted">Days before 14 Sep are example values</span></header>
+                  <div class="scroll"><svg id="chart" viewBox="0 0 640 220" role="img" aria-label="Scans per day, genuine and could not verify"></svg></div>
+                </div>
+                <div class="panel">
+                  <header><h3>Where it was scanned</h3><span class="tag">example pins</span></header>
+                  <svg viewBox="0 0 400 250" role="img" aria-label="Map of scan locations">
+                    <rect class="map-bg" x="0" y="0" width="400" height="250" rx="6"></rect>
+                    <path class="map-road" d="M0 60 C120 80 220 40 400 90 M40 250 C90 170 150 120 260 0 M0 190 C140 170 280 210 400 160"></path>
+                    <circle class="pin-ok" cx="238" cy="96" r="7"></circle><text class="map-label" x="250" y="100">Indore · 18 genuine</text>
+                    <circle class="pin-ok" cx="120" cy="170" r="7"></circle><text class="map-label" x="132" y="174">Pune · 8 genuine</text>
+                    <circle class="pin-bad" cx="72" cy="120" r="7"></circle><text class="map-label" x="84" y="124">Mumbai · 13 could not verify</text>
+                    <text x="12" y="238">Map tiles placeholder</text>
+                  </svg>
+                </div>
+              </div>
+              <div class="panel" style="margin-top: 14px;">
+                <header><h3>Needs attention</h3><button class="btn" data-go="b-alerts">Open alerts</button></header>
+                <div class="list">
+                  <div><span><b class="mono">SN-2026-00003</b> · 13 of 39 scans could not verify on 14 Sep</span><span class="chip bad">High</span></div>
+                  <div><span>Same label scanned in Mumbai and Indore, 590 km apart, 2 h apart <span class="tag">example</span></span><span class="chip warn">Medium</span></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Brand: scans -->
+            <section data-screen="b-scans" hidden>
+              <div class="page-head"><div><h2>Scans</h2><p>Every check of your labels. Results and confidence are real; GPS columns are examples until location capture ships.</p></div><div class="actions"><button class="btn">Export CSV</button></div></div>
+              <div class="filters">
+                <input id="scans-search" aria-label="Search serial" placeholder="Search serial">
+                <select id="scans-result" aria-label="Result"><option>All results</option><option>Genuine</option><option>Could not verify</option></select>
+                <select id="scans-product" aria-label="Product"><option>All products</option></select>
+                <select id="scans-location" aria-label="Location"><option>Any location</option><option>Location shared</option><option>Not shared</option></select>
+              </div>
+              <div class="grid split">
+                <div class="panel scroll">
+                  <table>
+                    <thead><tr><th>Time (IST)</th><th>Label</th><th>Result</th><th>Confidence</th><th>GPS</th></tr></thead>
+                    <tbody>
+                      <tr class="link"><td>14 Sep 22:32</td><td class="mono">SN-2026-00003</td><td><span class="chip bad">Suspicious</span></td><td class="num">0.643</td><td class="mono">19.07601, 72.87774 ±12 m</td></tr>
+                      <tr><td>14 Sep 22:31</td><td class="mono">SN-2026-00003</td><td><span class="chip ok">Genuine</span></td><td class="num">0.737</td><td class="mono">22.71962, 75.85771 ±8 m</td></tr>
+                      <tr><td>14 Sep 22:31</td><td class="mono">SN-2026-00003</td><td><span class="chip bad">Suspicious</span></td><td class="num">0.552</td><td class="mono">19.07588, 72.87790 ±15 m</td></tr>
+                      <tr><td>14 Sep 22:30</td><td class="mono">SN-2026-00003</td><td><span class="chip ok">Genuine</span></td><td class="num">0.850</td><td class="mono">22.71955, 75.85760 ±9 m</td></tr>
+                      <tr><td>14 Sep 22:30</td><td class="mono">SN-2026-00003</td><td><span class="chip ok">Genuine</span></td><td class="num">0.687</td><td class="muted">Not shared</td></tr>
+                      <tr><td>14 Sep 21:14</td><td class="mono">SN-2026-00003</td><td><span class="chip ok">Genuine</span></td><td class="num">0.694</td><td class="mono">18.52043, 73.85674 ±20 m</td></tr>
+                      <tr><td>14 Sep 20:23</td><td class="mono">SN-2026-00003</td><td><span class="chip ok">Genuine</span></td><td class="num">0.828</td><td class="mono">18.52039, 73.85690 ±11 m</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="panel">
+                  <header><h3>Scan #45</h3><span class="chip bad">Suspicious</span></header>
+                  <div class="grid" style="grid-template-columns: 96px 1fr;">
+                    <div class="ph" style="height: 96px;">Shopper photo</div>
+                    <dl class="kv">
+                      <dt>Label</dt><dd class="mono">SN-2026-00003</dd>
+                      <dt>Time</dt><dd>14 Sep 2026, 22:32 IST</dd>
+                      <dt>Confidence</dt><dd>0.643</dd>
+                      <dt>GPS</dt><dd class="mono">19.07601, 72.87774 <span class="tag">example</span></dd>
+                    </dl>
+                  </div>
+                  <h3 style="margin: 14px 0 6px;">Test scores</h3>
+                  <dl class="kv">
+                    <dt>Moiré</dt><dd>0.616</dd><dt>Colour</dt><dd>0.265</dd><dt>Correlation</dt><dd>0.789</dd><dt>Gradient</dt><dd>0.912</dd>
+                  </dl>
+                  <div class="ph" style="height: 110px; margin-top: 12px;">Map with this scan's pin</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Brand: alerts & reports -->
+            <section data-screen="b-alerts" hidden>
+              <div class="page-head"><div><h2>Alerts &amp; reports</h2><p>Labels that look copied, and what shoppers reported.</p></div></div>
+              <div class="panel scroll" style="margin-bottom: 14px;">
+                <header><h3>Possible copied labels</h3><span class="muted">Flagged automatically</span></header>
+                <table>
+                  <thead><tr><th>Label</th><th>Why it's flagged</th><th>Scans</th><th>Spread</th><th>Severity</th><th>Status</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">SN-2026-00003</td><td>13 of 39 scans could not verify in one day</td><td class="num">39</td><td class="num">590 km <span class="tag">example</span></td><td><span class="chip bad">High</span></td><td><select id="alert-status-1" aria-label="Status"><option>New</option><option>Investigating</option><option>Closed</option></select></td></tr>
+                    <tr><td class="mono">SN-2026-00118 <span class="tag">example</span></td><td>Scanned in two cities 2 h apart</td><td class="num">4</td><td class="num">1,240 km</td><td><span class="chip warn">Medium</span></td><td><select id="alert-status-2" aria-label="Status"><option>Investigating</option><option>New</option><option>Closed</option></select></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="panel scroll">
+                <header><h3>Shopper reports</h3><span class="tag">example</span></header>
+                <table>
+                  <thead><tr><th>Ref</th><th>Label</th><th>Issue</th><th>Where bought</th><th>Received</th><th>Status</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">TS-RP-00002</td><td class="mono">SN-2026-00003</td><td>Looks fake</td><td>Crawford Market stall, Mumbai</td><td>14 Sep, 22:40</td><td><span class="chip warn">New</span></td></tr>
+                    <tr><td class="mono">TS-RP-00001</td><td class="mono">SN-2026-00003</td><td>Code failed</td><td>Online marketplace</td><td>14 Sep, 21:02</td><td><span class="chip neutral">Investigating</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Brand: products & labels -->
+            <section data-screen="b-products" hidden>
+              <div class="page-head"><div><h2>Products &amp; labels</h2><p>Products come from the Product Details entered when labels are created.</p></div><div class="actions"><button class="btn">Create one label</button><button class="btn primary" data-go="b-bulk">Bulk labels &amp; artwork</button></div></div>
+              <div class="panel scroll" style="margin-bottom: 14px;">
+                <table>
+                  <thead><tr><th>Product</th><th>Batch</th><th>Labels</th><th>Scans</th><th>Genuine rate</th><th>Expiry</th></tr></thead>
+                  <tbody>
+                    <tr class="link"><td><b>Sample product</b> <span class="chip neutral">sample data</span></td><td class="mono">—</td><td class="num">3</td><td class="num">39</td><td class="num">67%</td><td>—</td></tr>
+                    <tr><td><b>Face Serum 30 ml</b> <span class="tag">example</span></td><td class="mono">B-2026-0915</td><td class="num">5,000</td><td class="num">0</td><td class="num">—</td><td>Sep 2028</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="panel scroll">
+                <header><h3>Labels · Sample product</h3><span class="muted">Download for printing</span></header>
+                <table>
+                  <thead><tr><th>Serial</th><th>Created</th><th>Scans</th><th>Last scan</th><th>Downloads</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">SN-2026-00003</td><td>13 Sep 2026</td><td class="num">39</td><td>14 Sep, 22:32</td><td class="actions"><button class="btn">Label PDF</button><button class="btn">Pattern + Matrix PDF</button></td></tr>
+                    <tr><td class="mono">PROD-0001</td><td>2 Sep 2026</td><td class="num">0</td><td>—</td><td class="actions"><button class="btn">Label PDF</button><button class="btn">Pattern + Matrix PDF</button></td></tr>
+                    <tr><td class="mono">TEST-0001</td><td>2 Sep 2026</td><td class="num">0</td><td>—</td><td class="actions"><button class="btn">Label PDF</button><button class="btn">Pattern + Matrix PDF</button></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Brand: bulk & artwork -->
+            <section data-screen="b-bulk" hidden>
+              <div class="page-head"><div><h2>Bulk labels &amp; artwork</h2><p>Place the SecureCode on your packaging once, then every unit gets its own code in print-ready files.</p></div></div>
+              <div class="steps" aria-label="Steps"><span class="done">Upload packaging PDF</span><span class="on">Place the SecureCode</span><span>Quantity &amp; serials</span><span>Review &amp; generate</span></div>
+              <div class="grid split">
+                <div class="artboard">
+                  <svg viewBox="0 0 520 400" role="img" aria-label="Carton front panel with the SecureCode placed">
+                    <rect class="art-bleed" x="46" y="30" width="428" height="340"></rect>
+                    <rect class="art-trim" x="56" y="40" width="408" height="320"></rect>
+                    <line class="art-crop" x1="56" y1="10" x2="56" y2="26"></line><line class="art-crop" x1="26" y1="40" x2="42" y2="40"></line>
+                    <line class="art-crop" x1="464" y1="10" x2="464" y2="26"></line><line class="art-crop" x1="478" y1="40" x2="494" y2="40"></line>
+                    <line class="art-crop" x1="56" y1="374" x2="56" y2="390"></line><line class="art-crop" x1="26" y1="360" x2="42" y2="360"></line>
+                    <line class="art-crop" x1="464" y1="374" x2="464" y2="390"></line><line class="art-crop" x1="478" y1="360" x2="494" y2="360"></line>
+                    <rect class="art-block" x="86" y="70" width="220" height="40" rx="3"></rect><text x="96" y="95">Brand logo &amp; product name (your artwork)</text>
+                    <rect class="art-block" x="86" y="126" width="180" height="150" rx="3"></rect><text x="100" y="205">Product photo</text>
+                    <rect class="art-block" x="86" y="290" width="240" height="46" rx="3"></rect><text x="96" y="317">Ingredients, MRP, FSSAI</text>
+                    <rect class="art-code" x="330" y="200" width="110" height="110"></rect>
+                    <rect class="art-code-fill" x="338" y="208" width="68" height="28"></rect>
+                    <rect class="art-code-fill" x="338" y="244" width="68" height="58" opacity="0.45"></rect>
+                    <rect class="art-code-fill" x="412" y="244" width="22" height="58"></rect>
+                    <line class="art-dim" x1="56" y1="384" x2="330" y2="384"></line><text class="art-dim-text" x="170" y="396">x 42.0 mm</text>
+                    <line class="art-dim" x1="484" y1="40" x2="484" y2="200"></line><text class="art-dim-text" x="488" y="124">y 58.5</text>
+                  </svg>
+                  <p class="small muted" style="margin-top: 8px;">Front panel · trim 102 × 80 mm · 3 mm bleed shown dashed</p>
+                </div>
+                <div class="panel grid" style="gap: 12px;">
+                  <h3>Placement</h3>
+                  <div class="inline">
+                    <div class="field"><label for="pl-page">Page</label><select id="pl-page"><option>1 · Front panel</option><option>2 · Back panel</option></select></div>
+                  </div>
+                  <div class="inline">
+                    <div class="field"><label for="pl-x">From left edge (mm)</label><input id="pl-x" class="mono" value="42.0"></div>
+                    <div class="field"><label for="pl-y">From top edge (mm)</label><input id="pl-y" class="mono" value="58.5"></div>
+                  </div>
+                  <div class="inline">
+                    <div class="field"><label for="pl-size">Pattern size</label><select id="pl-size"><option>15 mm (block 22.7 mm)</option><option>7.5 mm (block 11.3 mm)</option></select></div>
+                    <div class="field"><label for="pl-rot">Rotation</label><select id="pl-rot"><option>0°</option><option>90°</option><option>180°</option><option>270°</option></select></div>
+                  </div>
+                  <div class="banner" style="margin: 0;"><b>Artwork colours untouched.</b> Your PDF's colours, size and fonts pass through as-is; only the SecureCode is added on top.</div>
+                  <div class="list small">
+                    <div><span>White space around the code</span><span class="chip ok">2 mm clear</span></div>
+                    <div><span>Inside trim, outside bleed</span><span class="chip ok">OK</span></div>
+                  </div>
+                  <div class="field"><label for="pl-name">Save as configuration</label><input id="pl-name" value="Face Serum 30 ml carton v3"></div>
+                  <div class="actions"><button class="btn">Back</button><button class="btn primary">Next: quantity &amp; serials</button></div>
+                </div>
+              </div>
+              <div class="panel" style="margin-top: 14px;">
+                <header><h3>Next step preview: quantity &amp; serials</h3><span class="tag">example</span></header>
+                <dl class="kv">
+                  <dt>Quantity</dt><dd>5,000 units</dd>
+                  <dt>Serials</dt><dd class="mono">SN-2026-00004 → SN-2026-05003</dd>
+                  <dt>Product details</dt><dd>Face Serum 30 ml · batch B-2026-0915 · filled in on every label</dd>
+                  <dt>Print files</dt><dd>One print-ready PDF per 500 units (10 files)</dd>
+                  <dt>Send to</dt><dd>PrintWorks, Indore (printing partner)</dd>
+                </dl>
+              </div>
+            </section>
+
+            <!-- Brand: warranties -->
+            <section data-screen="b-warranties" hidden>
+              <div class="page-head"><div><h2>Warranties</h2><p>Registrations from shoppers. Contains personal data: visible to admins and members granted access.</p></div><div class="actions"><button class="btn">Export CSV</button></div></div>
+              <div class="panel scroll">
+                <table>
+                  <thead><tr><th>Name</th><th>Email</th><th>Label</th><th>Product</th><th>Purchased</th><th>Registered</th></tr></thead>
+                  <tbody>
+                    <tr><td>Asha Rao <span class="tag">example</span></td><td>asha@example.com</td><td class="mono">SN-2026-00003</td><td>Sample product</td><td>5 Sep 2026</td><td>14 Sep 2026</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Brand: offers & ads -->
+            <section data-screen="b-offers" hidden>
+              <div class="page-head"><div><h2>Offers &amp; ads</h2><p>Shown to shoppers on the "Genuine product" screen after a successful scan. Never on "Could not verify".</p></div><div class="actions"><button class="btn primary">New offer</button></div></div>
+              <div class="grid split">
+                <div class="grid" style="gap: 14px;">
+                  <div class="panel grid" style="gap: 12px;">
+                    <header style="margin: 0;"><h3>Edit offer</h3><span class="chip ok">Live</span></header>
+                    <div class="field"><label for="of-head">Headline</label><input id="of-head" value="10% off your next order"></div>
+                    <div class="field"><label for="of-body">Message</label><textarea id="of-body">Thanks for buying genuine. Use this code on our store.</textarea></div>
+                    <div class="inline">
+                      <div class="field"><label for="of-code">Coupon code</label><input id="of-code" class="mono" value="GENUINE10"></div>
+                      <div class="field"><label for="of-link">Button link</label><input id="of-link" class="mono" value="https://ninehawk.example/shop"></div>
+                    </div>
+                    <div class="inline">
+                      <div class="field"><label for="of-start">Starts</label><input id="of-start" value="15 Sep 2026"></div>
+                      <div class="field"><label for="of-end">Ends</label><input id="of-end" value="15 Oct 2026"></div>
+                      <div class="field"><label for="of-prod">Show on</label><select id="of-prod"><option>All products</option></select></div>
+                    </div>
+                    <div class="ph" style="height: 70px;">Offer image (optional)</div>
+                  </div>
+                  <div class="kpis" style="grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0;">
+                    <div class="kpi"><span class="k">Shown</span><span class="v">412</span><span class="d"><span class="tag">example</span></span></div>
+                    <div class="kpi"><span class="k">Clicks</span><span class="v">37</span><span class="d">9.0% of views</span></div>
+                    <div class="kpi"><span class="k">Codes copied</span><span class="v">21</span><span class="d">5.1% of views</span></div>
+                  </div>
+                </div>
+                <div class="phone-wrap" style="padding: 0;">
+                  <div class="phone" style="border-width: 8px;">
+                    <div class="bar"><span>9:41</span><span>truescan-verify</span></div>
+                    <div class="body" style="min-height: 0;">
+                      <div style="text-align: center; display: grid; gap: 6px;">
+                        <div style="width: 58px; height: 58px; border-radius: 50%; background: var(--ok-bg); color: var(--ok); display: grid; place-items: center; margin: 0 auto; font-size: 26px;" aria-hidden="true">✓</div>
+                        <h3 style="color: var(--ok); font-size: 18px;">Genuine product</h3>
+                      </div>
+                      <div class="panel small" style="display: flex; gap: 10px; align-items: center;"><div class="ph" style="width: 44px; height: 44px; padding: 0;">IMG</div><div><b>Sample product</b><br><span class="muted">NINEHAWK</span></div></div>
+                      <div class="panel" style="border-color: var(--line-strong); display: grid; gap: 6px;">
+                        <span class="small muted">Offer from NINEHAWK · Ad</span>
+                        <b>10% off your next order</b>
+                        <span class="small">Thanks for buying genuine. Use this code on our store.</span>
+                        <span class="mono" style="border: 1px dashed var(--line-strong); padding: 4px 8px; border-radius: 5px; justify-self: start;">GENUINE10</span>
+                        <button class="btn primary">Shop now</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Brand: team -->
+            <section data-screen="b-team" hidden>
+              <div class="page-head"><div><h2>Team &amp; access</h2><p>Share access with colleagues and printing partners. Each only sees what you allow.</p></div></div>
+              <div class="grid split">
+                <div class="panel scroll">
+                  <table>
+                    <thead><tr><th>Person or company</th><th>Role</th><th>Can</th><th></th></tr></thead>
+                    <tbody>
+                      <tr><td>You</td><td><span class="chip neutral">Brand admin</span></td><td>Everything</td><td></td></tr>
+                      <tr><td>rahul@ninehawk.example <span class="tag">example</span></td><td><span class="chip neutral">Brand member</span></td><td>Create labels · Scans · Offers</td><td><button class="btn">Edit</button></td></tr>
+                      <tr><td>PrintWorks, Indore <span class="tag">example</span></td><td><span class="chip warn">Printing partner</span></td><td>Place codes in artwork · Download print files</td><td><button class="btn">Edit</button></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="panel grid" style="gap: 12px;">
+                  <h3>Invite</h3>
+                  <div class="field"><label for="inv-email">Email</label><input id="inv-email" placeholder="name@company.com"></div>
+                  <div class="field"><label for="inv-role">Role</label><select id="inv-role"><option>Brand member</option><option>Brand admin</option><option>Printing partner</option></select></div>
+                  <fieldset style="border: 0; padding: 0; margin: 0; display: grid; gap: 6px;">
+                    <legend class="small" style="font-weight: 600; color: var(--ink-2); margin-bottom: 4px;">Brand member can</legend>
+                    <label class="small"><input type="checkbox" id="perm-labels" checked> Create labels and bulk print files</label>
+                    <label class="small"><input type="checkbox" id="perm-scans" checked> See scans and GPS locations</label>
+                    <label class="small"><input type="checkbox" id="perm-warranty"> See warranties (personal data)</label>
+                    <label class="small"><input type="checkbox" id="perm-offers" checked> Manage offers and ads</label>
+                  </fieldset>
+                  <button class="btn primary">Send invite</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Partner: jobs -->
+            <section data-screen="p-jobs" hidden>
+              <div class="banner">Signed in as <b>PrintWorks, Indore</b> <span class="tag">example</span> · printing partner for NINEHAWK. Scans, warranties and offers aren't available to printing partners.</div>
+              <div class="page-head"><div><h2>Print jobs</h2><p>Artwork and code runs brands have shared with you.</p></div></div>
+              <div class="panel scroll">
+                <table>
+                  <thead><tr><th>Brand</th><th>Job</th><th>Configuration</th><th>Units</th><th>Status</th><th>Due</th><th></th></tr></thead>
+                  <tbody>
+                    <tr class="link" data-go="p-artwork"><td>NINEHAWK</td><td>Face Serum carton, Sep run</td><td>Face Serum 30 ml carton v3</td><td class="num">5,000</td><td><span class="chip ok">Ready to print</span></td><td>20 Sep</td><td><button class="btn" data-go="p-artwork">Open</button></td></tr>
+                    <tr><td>NINEHAWK</td><td>Refill sachet</td><td>Not configured</td><td class="num">2,000</td><td><span class="chip warn">Needs artwork</span></td><td>28 Sep</td><td><button class="btn">Upload artwork</button></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- Partner: artwork -->
+            <section data-screen="p-artwork" hidden>
+              <div class="page-head"><div><h2>Face Serum carton, Sep run</h2><p>NINEHAWK · 5,000 units · serials SN-2026-00004 → SN-2026-05003</p></div><div class="actions"><button class="btn">Replace artwork PDF</button><button class="btn primary">Download print files (10 PDFs)</button></div></div>
+              <div class="grid split">
+                <div class="artboard"><div class="ph" style="height: 300px;">Same placement editor as the brand's, showing the carton with the SecureCode at x 42.0 mm, y 58.5 mm</div></div>
+                <div class="panel grid" style="gap: 10px;">
+                  <h3>What you can change</h3>
+                  <div class="list small">
+                    <div><span>Position, size and rotation of the code</span><span class="chip ok">Allowed</span></div>
+                    <div><span>Upload or replace the artwork PDF</span><span class="chip ok">Allowed</span></div>
+                    <div><span>Quantity and serial range</span><span class="chip neutral">Set by brand</span></div>
+                    <div><span>Product details on labels</span><span class="chip neutral">Set by brand</span></div>
+                  </div>
+                  <p class="small muted">Each download is logged for the brand: who downloaded which serial range, and when.</p>
+                </div>
+              </div>
+            </section>
+
+          </main>
+        </div>
+      </div>
+
+      <!-- ================= PHONE (shopper webapp) ================= -->
+      <div class="phone-wrap" id="phone" hidden>
+        <div class="phone">
+          <div class="bar"><span>9:41</span><span>truescan-verify.onrender.com</span></div>
+
+          <section class="body" data-screen="s-location" hidden>
+            <h2 style="font-size: 20px;">Share your location for this check?</h2>
+            <p class="small">The brand uses the exact location of each scan to spot copied labels being sold in the wrong place.</p>
+            <dl class="kv small">
+              <dt>Shared with</dt><dd>The brand on this label only</dd>
+              <dt>What</dt><dd>GPS position of this scan</dd>
+              <dt>Kept for</dt><dd>12 months <span class="tag">to confirm</span></dd>
+            </dl>
+            <button class="btn primary block" data-go="s-offer">Allow and scan</button>
+            <button class="btn block" data-go="s-declined">Scan without location</button>
+            <p class="small muted">Your phone will also ask for permission. You can change this in your browser settings anytime.</p>
+          </section>
+
+          <section class="body" data-screen="s-declined" hidden>
+            <h3>Scan the SecureCode</h3>
+            <div class="banner small" style="margin: 0;">Location not shared. You can still check your product.</div>
+            <div class="ph" style="height: 300px; background: var(--ink); color: var(--ground); border-style: solid;">Camera · both codes outlined when found</div>
+            <p class="small muted" style="text-align: center;">Move closer to the SecureCode</p>
+          </section>
+
+          <section class="body" data-screen="s-offer" hidden>
+            <div style="text-align: center; display: grid; gap: 6px;">
+              <div style="width: 70px; height: 70px; border-radius: 50%; background: var(--ok-bg); color: var(--ok); display: grid; place-items: center; margin: 0 auto; font-size: 32px;" aria-hidden="true">✓</div>
+              <h2 style="color: var(--ok); font-size: 21px;">Genuine product</h2>
+              <p class="small muted">Verified against the manufacturer's registry</p>
+            </div>
+            <div class="panel small" style="display: flex; gap: 10px; align-items: center;"><div class="ph" style="width: 52px; height: 52px; padding: 0;">IMG</div><div><b>Sample product</b><br><span class="muted">NINEHAWK · SN-2026-00003</span></div></div>
+            <div class="panel" style="border-color: var(--line-strong); display: grid; gap: 6px;">
+              <span class="small muted">Offer from NINEHAWK · Ad</span>
+              <b>10% off your next order</b>
+              <span class="small">Thanks for buying genuine. Use this code on our store.</span>
+              <span class="mono" style="border: 1px dashed var(--line-strong); padding: 4px 8px; border-radius: 5px; justify-self: start;">GENUINE10</span>
+              <button class="btn primary">Shop now</button>
+            </div>
+            <button class="btn block">View full product details</button>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <aside class="notes" aria-live="polite">
+      <h3><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.5"></circle><line x1="7" y1="0" x2="7" y2="14" stroke="currentColor" stroke-width="1.5"></line><line x1="0" y1="7" x2="14" y2="7" stroke="currentColor" stroke-width="1.5"></line></svg>Review notes</h3>
+      <span class="screen-name" id="note-screen"></span>
+      <div id="notes" class="grid" style="gap: 10px;"></div>
+    </aside>
+  </div>
+</div>
+
+<script>
+  const ROLES = {
+    godmode: {
+      label: 'Godmode', who: 'Godmode · full access', brandline: ['TrueScan', 'Platform'],
+      screens: [['signin', 'Sign in'], ['g-brands', 'All brands'], ['g-access', 'People & access'], ['g-tools', 'Admin tools']],
+      nav: [['g-brands', 'All brands'], ['g-access', 'People & access'], ['g-tools', 'Admin tools'], ['sep'], ['b-overview', 'View NINEHAWK as brand']],
+    },
+    brand: {
+      label: 'Brand admin', who: 'You · NINEHAWK brand admin', brandline: ['NINEHAWK', 'Brand admin'],
+      screens: [['b-overview', 'Overview'], ['b-scans', 'Scans'], ['b-alerts', 'Alerts & reports'], ['b-products', 'Products & labels'], ['b-bulk', 'Bulk labels & artwork'], ['b-warranties', 'Warranties'], ['b-offers', 'Offers & ads'], ['b-team', 'Team & access']],
+      nav: [['b-overview', 'Overview'], ['b-scans', 'Scans'], ['b-alerts', 'Alerts & reports'], ['sep'], ['b-products', 'Products & labels'], ['b-bulk', 'Bulk labels & artwork'], ['sep'], ['b-warranties', 'Warranties'], ['b-offers', 'Offers & ads'], ['b-team', 'Team & access']],
+    },
+    partner: {
+      label: 'Printing partner', who: 'PrintWorks, Indore · printing partner', brandline: ['PrintWorks', 'Printing partner'],
+      screens: [['p-jobs', 'Print jobs'], ['p-artwork', 'Artwork & placement']],
+      nav: [['p-jobs', 'Print jobs'], ['p-artwork', 'Artwork & placement']],
+    },
+    shopper: {
+      label: 'Shopper (webapp)', who: '', brandline: null,
+      screens: [['s-location', 'Location permission'], ['s-declined', 'Location declined'], ['s-offer', 'Genuine + offer']],
+      nav: [],
+    },
+  };
+
+  const NOTES = {
+    'signin': ['<b>One sign-in for everyone.</b> The role decides the screens; there is no separate admin site to find.', '<b>Godmode password</b> is stored only as a hash in Render’s environment settings, never in git or code.', 'Brand admins reset their team’s passwords; Godmode resets brand admins’.'],
+    'g-brands': ['<b>View as brand</b> opens that brand’s dashboard read-only, so support never edits a client’s data by accident.', 'Creating a brand sends an invite to its first brand admin.', 'NINEHAWK holds today’s labels as your sample data, as you asked.'],
+    'g-access': ['<b>Brand member</b> permissions are ticked per person by the brand admin.', 'Printing partners never see scans, locations, warranties or offers.'],
+    'g-tools': ['The engine’s generator, lab scanner and results pages move behind the Godmode sign-in. Today anyone with the link can open them.'],
+    'b-overview': ['<b>Real numbers:</b> 39 scans, 26 genuine, 13 could not verify all come from your engine on 14 Sep 2026.', '<b>Open question:</b> these verdicts include copies passing at mid distance or with flash. Fix capture distance before trusting this chart.', 'Map pins are examples until GPS capture ships.'],
+    'b-scans': ['Results, confidence and test scores are real; GPS values are examples.', 'Accuracy of ±m comes from the phone and is shown so a brand can judge how precise a pin is.', 'Shopper photos are shown to brands. <b>Confirm:</b> is that acceptable, or only Godmode?'],
+    'b-alerts': ['<b>Copied-label rules</b> to agree: how many failed scans, how far apart and how fast before a label is flagged.', 'Report status is set by the brand and shown to Godmode.'],
+    'b-products': ['Products are grouped from Product Details; editing a product updates labels not yet printed only.'],
+    'b-bulk': ['<b>Needs a print PDF.</b> Only PDFs can pass through with colours, size and fonts untouched. PNG/JPG artwork can’t promise print colours.', 'Every unit gets its own SecureCode and serial; the code is drawn as vector modules plus the pattern image at exact mm.', 'Placement is saved as a configuration so the next run only needs a quantity.'],
+    'b-warranties': ['Warranty emails are personal data: visible to brand admins, and members only if ticked.'],
+    'b-offers': ['<b>Only on the Genuine screen.</b> An ad next to “Could not verify” would read like the brand is selling to a shopper holding a possible fake.', 'Views and clicks are counted without identifying the shopper.'],
+    'b-team': ['A printing partner is a company account, so a print shop’s staff can change without the brand re-inviting each person.'],
+    'p-jobs': ['Partners see only jobs a brand shared, with the configuration already chosen.'],
+    'p-artwork': ['<b>Downloads are logged</b> with serial ranges, so a brand can trace which print run a copied label came from.'],
+    's-location': ['<b>Consent first.</b> India’s DPDP Act 2023 needs a clear purpose before collecting location; this screen is that notice.', '<b>To confirm:</b> how long locations are kept. 12 months is a placeholder.'],
+    's-declined': ['Declining never blocks the check. The scan is stored with “Not shared”.'],
+    's-offer': ['The offer arrives with the verify result, so it adds no extra loading.', 'Marked “Ad” so shoppers can tell the verdict apart from promotion.'],
+  };
+
+  const ADDR = {
+    'signin': '/sign-in', 'g-brands': '/godmode/brands', 'g-access': '/godmode/access', 'g-tools': '/godmode/tools',
+    'b-overview': '/brand/overview', 'b-scans': '/brand/scans', 'b-alerts': '/brand/alerts', 'b-products': '/brand/products',
+    'b-bulk': '/brand/bulk', 'b-warranties': '/brand/warranties', 'b-offers': '/brand/offers', 'b-team': '/brand/team',
+    'p-jobs': '/partner/jobs', 'p-artwork': '/partner/jobs/face-serum-sep',
+  };
+
+  const state = { role: 'brand', screen: 'b-overview' };
+
+  function roleOf(screen) {
+    return Object.keys(ROLES).find((key) => ROLES[key].screens.some(([id]) => id === screen)) || state.role;
+  }
+
+  function render() {
+    const role = ROLES[state.role];
+    const rolesEl = document.getElementById('roles');
+    rolesEl.innerHTML = '';
+    Object.entries(ROLES).forEach(([key, value]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = value.label;
+      button.setAttribute('aria-current', String(key === state.role));
+      button.addEventListener('click', () => go(value.screens[0][0], key));
+      rolesEl.appendChild(button);
+    });
+
+    const screensEl = document.getElementById('screens');
+    screensEl.innerHTML = '';
+    role.screens.forEach(([id, label]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-current', String(id === state.screen));
+      button.addEventListener('click', () => go(id));
+      screensEl.appendChild(button);
+    });
+
+    const shopper = state.role === 'shopper';
+    document.getElementById('desktop').hidden = shopper;
+    document.getElementById('phone').hidden = !shopper;
+    document.querySelectorAll('[data-screen]').forEach((section) => { section.hidden = section.dataset.screen !== state.screen; });
+
+    if (!shopper) {
+      const signin = state.screen === 'signin';
+      document.getElementById('app').classList.toggle('no-side', signin);
+      const side = document.getElementById('side');
+      side.hidden = signin;
+      side.innerHTML = '';
+      if (role.brandline) {
+        const line = document.createElement('div');
+        line.className = 'brandline';
+        line.innerHTML = `<b>${role.brandline[0]}</b><span class="small muted">${role.brandline[1]}</span>`;
+        side.appendChild(line);
+      }
+      role.nav.forEach(([id, label]) => {
+        if (id === 'sep') { const sep = document.createElement('div'); sep.className = 'sep'; side.appendChild(sep); return; }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.setAttribute('aria-current', String(id === state.screen));
+        button.addEventListener('click', () => go(id));
+        side.appendChild(button);
+      });
+      document.getElementById('addr').textContent = `UserDashboard ${ADDR[state.screen] || ''}`;
+      document.getElementById('who').textContent = signin ? 'Not signed in' : role.who;
+    }
+
+    const label = (role.screens.find(([id]) => id === state.screen) || [])[1] || '';
+    document.getElementById('note-screen').textContent = `${role.label} · ${label}`;
+    document.getElementById('notes').innerHTML = (NOTES[state.screen] || []).map((note) => `<div class="note">${note}</div>`).join('');
+  }
+
+  function go(screen, role) {
+    state.role = role || roleOf(screen);
+    state.screen = screen;
+    render();
+  }
+
+  document.addEventListener('click', (event) => {
+    const target = event.target.closest('[data-go]');
+    if (!target) return;
+    event.stopPropagation();
+    go(target.dataset.go);
+  });
+
+  function drawChart() {
+    const svg = document.getElementById('chart');
+    const genuine = [4, 6, 5, 8, 7, 9, 6, 10, 12, 9, 11, 14, 15, 26];
+    const failed = [1, 0, 2, 1, 1, 2, 1, 1, 2, 3, 1, 2, 2, 13];
+    const W = 640, H = 220, left = 34, right = 10, top = 12, bottom = 28, max = 40;
+    const plotW = W - left - right, plotH = H - top - bottom;
+    const y = (value) => top + plotH - (value / max) * plotH;
+    const step = plotW / genuine.length, barW = step * 0.62;
+    let out = '';
+    [0, 10, 20, 30, 40].forEach((tick) => {
+      out += `<line class="grid-line" x1="${left}" x2="${W - right}" y1="${y(tick)}" y2="${y(tick)}"></line>`;
+      out += `<text x="${left - 8}" y="${y(tick) + 3.5}" text-anchor="end">${tick}</text>`;
+    });
+    genuine.forEach((g, i) => {
+      const x = left + i * step + (step - barW) / 2;
+      out += `<rect class="bar-ok" x="${x}" y="${y(g)}" width="${barW}" height="${y(0) - y(g)}"></rect>`;
+      out += `<rect class="bar-bad" x="${x}" y="${y(g + failed[i])}" width="${barW}" height="${y(g) - y(g + failed[i])}"></rect>`;
+      if (i % 2 === 1 || i === genuine.length - 1) {
+        out += `<text x="${x + barW / 2}" y="${H - 10}" text-anchor="middle">${i === genuine.length - 1 ? '14 Sep' : i + 1}</text>`;
+      }
+    });
+    svg.innerHTML = out;
+  }
+
+  drawChart();
+  render();
+</script>

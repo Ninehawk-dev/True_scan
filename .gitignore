@@ -1,0 +1,46 @@
+# ── Python artefacts ──────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# ── Environment / secrets ──────────────────────────────────────
+.env
+
+# ── Runtime data ──────────────────────────────────────────────
+data/*.db
+data/localdb/
+data/localcdn/
+data/aligned_*.png
+data/reference_*.png
+data/roi_*.png
+data/tmp*
+uploads/*
+patterns/*
+!uploads/.gitkeep
+!patterns/.gitkeep
+!data/.gitkeep
+
+# ── Generated reports ───────────────────────────────────────────
+*.pdf
+
+# ── Session-generated scratch and debug ─────────────────────────
+scratch/
+debug_images/
+debugging/
+archive/
+
+# ── Tests: keep the scripts, drop the generated output ─────────
+tests/*
+!tests/*.py
+!tests/*.md
+branch_structure.json
+graphify-out/
+temp_auto_push.bat
+temp_interactive_push.bat
+
+# ── Local env ──────────────────────────────────────────────────
+.env
+.env.local
+*.pem
