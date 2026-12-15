@@ -1,18 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { request } from '../../lib/api';
 import { formatDate, formatNumber, temporaryPassword } from '../../lib/format';
 import { useAction, useLoad } from '../../lib/hooks';
-import { useSession } from '../../lib/session';
 import type { Account, BrandSummary } from '../../lib/types';
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+import { OrgStatusChip, plural, useOpenBrand } from './parts';
 
 export default function Brands() {
-  const { setViewBrand } = useSession();
   const navigate = useNavigate();
+  const openBrand = useOpenBrand();
   const toast = useToast();
   const brands = useLoad((signal) => request<BrandSummary[]>('GET', '/api/godmode/brands', { signal }), []);
   const [params] = useSearchParams();
@@ -21,11 +19,6 @@ export default function Brands() {
   const [form, setForm] = useState(() => ({ name: '', admin_username: '', admin_name: '', admin_password: params.get('new') === '1' ? temporaryPassword() : '' }));
   const [created, setCreated] = useState<{ brand: string; username: string; password: string } | null>(null);
   const action = useAction();
-
-  function view(brand: BrandSummary) {
-    setViewBrand({ id: brand.id, name: brand.name });
-    navigate('/brand/overview');
-  }
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -49,7 +42,7 @@ export default function Brands() {
     <>
       <PageHead
         title="All brands"
-        description="Every brand on TrueScan. Click a brand to open its dashboard exactly as its team sees it."
+        description="Every brand on TrueScan. Click a brand for its record: team, printing vendors, print jobs and activity. “Open dashboard” shows it exactly as its team sees it."
         actions={
           <button
             type="button"
@@ -157,10 +150,14 @@ export default function Brands() {
               </thead>
               <tbody>
                 {shown.map((b) => (
-                  <tr key={b.id} className="link" onClick={() => view(b)}>
+                  <tr key={b.id} className="link" onClick={() => navigate(`/godmode/brands/${b.id}`)}>
                     <td>
-                      <b>{b.name}</b> {b.sample ? <Chip tone="neutral">sample data</Chip> : null}
-                      {b.admins === 0 ? <Chip tone="warn">no admin</Chip> : null}
+                      <Link to={`/godmode/brands/${b.id}`} onClick={(e) => e.stopPropagation()}>
+                        <b>{b.name}</b>
+                      </Link>{' '}
+                      {b.sample ? <Chip tone="neutral">sample data</Chip> : null}
+                      {b.status === 'suspended' ? <OrgStatusChip status="suspended" /> : null}
+                      {b.admins === 0 ? <Chip tone="warn">no active admin</Chip> : null}
                     </td>
                     <td className="num">{formatNumber(b.labels)}</td>
                     <td className="num">{formatNumber(b.scans_30d)}</td>
@@ -174,7 +171,7 @@ export default function Brands() {
                         className="btn small"
                         onClick={(e) => {
                           e.stopPropagation();
-                          view(b);
+                          void openBrand(b);
                         }}
                       >
                         Open dashboard

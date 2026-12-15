@@ -1,10 +1,12 @@
 import { Fragment, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  BadgeCheck,
   Building2,
   ChevronRight,
   ClipboardList,
   Factory,
+  FileText,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -12,7 +14,10 @@ import {
   Megaphone,
   Package,
   Printer,
+  Radar,
   ScanLine,
+  ScrollText,
+  ServerCog,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
@@ -61,8 +66,11 @@ const ICONS: Record<string, ReactNode> = {
   '/brand/team': <Users size={17} />,
   '/godmode': <LayoutDashboard size={17} />,
   '/godmode/brands': <Building2 size={17} />,
-  '/godmode/presses': <Printer size={17} />,
-  '/godmode/activity': <ClipboardList size={17} />,
+  '/godmode/print-jobs': <FileText size={17} />,
+  '/godmode/signals': <Radar size={17} />,
+  '/godmode/presses': <BadgeCheck size={17} />,
+  '/godmode/activity': <ScrollText size={17} />,
+  '/godmode/system': <ServerCog size={17} />,
   '/godmode/vendors': <Factory size={17} />,
   '/godmode/people': <Users size={17} />,
   '/godmode/tools': <Wrench size={17} />,
@@ -77,6 +85,28 @@ function initials(name: string) {
   const first = parts[0]?.charAt(0) ?? '';
   const last = parts.length > 1 ? (parts[parts.length - 1]?.charAt(0) ?? '') : '';
   return (first + last).toUpperCase() || '?';
+}
+
+const GODMODE_PAGES: [string, string[]][] = [
+  ['/godmode/brands/', ['Organisations', 'Brands', 'Record']],
+  ['/godmode/brands', ['Organisations', 'Brands']],
+  ['/godmode/vendors/', ['Organisations', 'Printing vendors', 'Record']],
+  ['/godmode/vendors', ['Organisations', 'Printing vendors']],
+  ['/godmode/print-jobs', ['Operations', 'Print jobs']],
+  ['/godmode/signals', ['Operations', 'Signals']],
+  ['/godmode/presses', ['Operations', 'Press approvals']],
+  ['/godmode/people', ['Security', 'People & access']],
+  ['/godmode/activity', ['Security', 'Activity log']],
+  ['/godmode/system', ['Security', 'System & security']],
+  ['/godmode/tools', ['Tools', 'Admin tools']],
+];
+
+/** Where you are on the Godmode side, as a trail: Platform › section › page. */
+export function godmodeCrumbs(pathname: string): string[] {
+  const hit = GODMODE_PAGES.find(([prefix]) => pathname.startsWith(prefix));
+  if (hit) return ['Platform', ...hit[1]];
+  if (pathname === '/change-password') return ['Platform', 'Change password'];
+  return ['Platform', 'Home'];
 }
 
 function Item({ to, children, end }: { to: string; children: ReactNode; end?: boolean }) {
@@ -110,6 +140,10 @@ export default function Shell() {
       : `${ROLE_LABELS[role]} · ${account.name || account.username}`;
 
   const who = account.name || account.username;
+  const crumbs =
+    role === 'godmode' && !viewBrand
+      ? godmodeCrumbs(location.pathname)
+      : [isVendor ? 'Printing vendor' : 'Brand workspace', title];
 
   return (
     <div className="app">
@@ -131,15 +165,22 @@ export default function Shell() {
         </div>
         {role === 'godmode' ? (
           <>
-            <div className="group">Godmode</div>
+            <div className="group">Overview</div>
             <Item to="/godmode" end>
               Home
             </Item>
-            <Item to="/godmode/brands">All brands</Item>
+            <div className="group">Organisations</div>
+            <Item to="/godmode/brands">Brands</Item>
             <Item to="/godmode/vendors">Printing vendors</Item>
+            <div className="group">Operations</div>
+            <Item to="/godmode/print-jobs">Print jobs</Item>
+            <Item to="/godmode/signals">Signals</Item>
             <Item to="/godmode/presses">Press approvals</Item>
+            <div className="group">Security</div>
             <Item to="/godmode/people">People &amp; access</Item>
             <Item to="/godmode/activity">Activity log</Item>
+            <Item to="/godmode/system">System &amp; security</Item>
+            <div className="group">Tools</div>
             <Item to="/godmode/tools">Admin tools</Item>
           </>
         ) : null}
@@ -177,11 +218,14 @@ export default function Shell() {
       </nav>
       <div className="desk">
         <header className="topbar">
-          <div className="crumbs" aria-hidden="true" data-path={location.pathname}>
-            <span>{role === 'godmode' && !viewBrand ? 'Platform' : isVendor ? 'Printing vendor' : 'Brand workspace'}</span>
-            <ChevronRight size={14} />
-            <strong>{title}</strong>
-          </div>
+          <nav className="crumbs" aria-label="Breadcrumb" data-path={location.pathname}>
+            {crumbs.map((c, i) => (
+              <Fragment key={`${i}-${c}`}>
+                {i > 0 ? <ChevronRight size={14} aria-hidden="true" /> : null}
+                {i === crumbs.length - 1 ? <strong aria-current="page">{c}</strong> : <span>{c}</span>}
+              </Fragment>
+            ))}
+          </nav>
           <div className="who">
             <span>{who}</span>
             <span className="avatar" style={{ background: '#e4e9f7' }}>

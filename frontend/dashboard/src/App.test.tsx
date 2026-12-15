@@ -93,6 +93,7 @@ describe('UserDashboard access', () => {
         { id: 1, name: 'NINEHAWK', sample: true, created_at: '2026-09-02T10:00:00', labels: 3, scans_30d: 39, admins: 0, members: 0, vendors: 0 },
       ],
       'GET /api/brand/overview': emptyOverview,
+      'POST /api/godmode/view-as': { ok: true, brand: { id: 1, name: 'NINEHAWK' } },
     });
     renderAt('/godmode/brands');
     const user = userEvent.setup();
@@ -110,20 +111,25 @@ describe('UserDashboard access', () => {
       'GET /api/godmode/brands': [
         { id: 1, name: 'Aurelia', sample: false, created_at: '2026-09-02T10:00:00', labels: 120, scans_30d: 40, admins: 0, members: 1, vendors: 1 },
       ],
-      'GET /api/godmode/vendors': [{ id: 4, name: 'PrintWorks', status: 'active', created_at: '2026-09-03T10:00:00', admins: 1, operators: 0, brands: 1, presses: 1, jobs: 0 }],
-      'GET /api/godmode/presses': [
-        { id: 9, vendor_id: 4, vendor_name: 'PrintWorks', name: 'HP Indigo', technology: 'digital', dpi: 1200, substrate: null, notes: null, status: 'pending', created_at: '2026-09-03T10:00:00' },
-      ],
-      'GET /api/godmode/accounts': [],
-      'GET /api/godmode/audit': { events: [], chain: { ok: true, checked: 1 } },
+      'GET /api/godmode/overview': {
+        totals: { brands: 1, vendors: 1, labels: 120, scans_30d: 40, people: 2, brands_suspended: 0, vendors_suspended: 0 },
+        series: [],
+        pending_presses: 1,
+        attention: [
+          { key: 'presses', tone: 'warn', title: '1 press waiting for your approval', detail: 'A vendor cannot accept print jobs until its press is approved.', to: '/godmode/presses' },
+          { key: 'orphans', tone: 'warn', title: '1 organisation with no active admin', detail: 'Nobody can sign in to manage them: Aurelia.', to: '/godmode/brands' },
+        ],
+      },
     });
     renderAt('/');
     expect(await screen.findByText('1 press waiting for your approval')).toBeInTheDocument();
-    expect(screen.getByText('1 brand with no admin')).toBeInTheDocument();
+    expect(screen.getByText('1 organisation with no active admin')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Dashboard sections' });
     expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('link', { name: 'Press approvals' })).toBeInTheDocument();
-    expect(within(nav).getByRole('link', { name: 'Activity log' })).toBeInTheDocument();
+    for (const name of ['Brands', 'Printing vendors', 'Print jobs', 'Signals', 'Press approvals', 'People & access', 'Activity log', 'System & security']) {
+      expect(within(nav).getByRole('link', { name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('PlatformHome');
   });
 
   it('keeps vendor admins on their print jobs, with presses and team', async () => {

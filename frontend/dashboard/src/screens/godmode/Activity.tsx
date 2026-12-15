@@ -1,14 +1,14 @@
 import { PageHead } from '../../components/ui';
-import { AuditPanel } from './Vendors';
+import ActivityLog from './ActivityLog';
 
 export default function Activity() {
   return (
     <>
       <PageHead
         title="Activity log"
-        description="A permanent record of sign-ins, account changes, vendor and press decisions, and print-job steps. Nobody can edit it without it showing."
+        description="Everything that changed on the platform: who did it, what, and when. Filter it, page back through it, or download it for an audit."
       />
-      <AuditPanel />
+      <ActivityLog />
     </>
   );
 }

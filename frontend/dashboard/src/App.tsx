@@ -20,11 +20,16 @@ import Team from './screens/brand/Team';
 import Warranties from './screens/brand/Warranties';
 import ChangePassword from './screens/ChangePassword';
 import Activity from './screens/godmode/Activity';
+import BrandDetail from './screens/godmode/BrandDetail';
 import Brands from './screens/godmode/Brands';
 import GodmodeHome from './screens/godmode/Home';
 import PressApprovals from './screens/godmode/PressApprovals';
 import People from './screens/godmode/People';
+import PrintJobs from './screens/godmode/PrintJobs';
+import Signals from './screens/godmode/Signals';
+import System from './screens/godmode/System';
 import Tools from './screens/godmode/Tools';
+import VendorDetail from './screens/godmode/VendorDetail';
 import Vendors from './screens/brand/Vendors';
 import GodmodeVendors from './screens/godmode/Vendors';
 import MfaSetup from './screens/MfaSetup';
@@ -132,10 +137,15 @@ export default function App() {
           <Route path="godmode" element={<RequireRole roles={['godmode']} />}>
             <Route index element={<GodmodeHome />} />
             <Route path="brands" element={<Brands />} />
+            <Route path="brands/:id" element={<BrandDetail />} />
             <Route path="vendors" element={<GodmodeVendors />} />
+            <Route path="vendors/:id" element={<VendorDetail />} />
+            <Route path="print-jobs" element={<PrintJobs />} />
+            <Route path="signals" element={<Signals />} />
             <Route path="presses" element={<PressApprovals />} />
             <Route path="activity" element={<Activity />} />
             <Route path="people" element={<People />} />
+            <Route path="system" element={<System />} />
             <Route path="tools" element={<Tools />} />
           </Route>
           <Route path="brand" element={<RequireBrand />}>

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, ScanLine } from 'lucide-react';
+import { ArrowLeft, Check, ScanLine } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { verdictLabel } from '../lib/format';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'neutral';
@@ -20,6 +21,40 @@ export function PageHead({ title, description, actions }: { title: string; descr
         {description ? <p>{description}</p> : null}
       </div>
       {actions ? <div className="actions">{actions}</div> : null}
+    </div>
+  );
+}
+
+/** The top of a record page: where you came from, what this is, its state, and what you can do to it. */
+export function DetailHeader({
+  back,
+  backTo,
+  title,
+  status,
+  meta,
+  actions,
+}: {
+  back: string;
+  backTo: string;
+  title: string;
+  status?: ReactNode;
+  meta?: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="detail-head">
+      <Link className="text-link back" to={backTo}>
+        <ArrowLeft size={14} /> {back}
+      </Link>
+      <div className="page-head">
+        <div>
+          <h2>
+            {title} {status}
+          </h2>
+          {meta ? <p>{meta}</p> : null}
+        </div>
+        {actions ? <div className="actions">{actions}</div> : null}
+      </div>
     </div>
   );
 }

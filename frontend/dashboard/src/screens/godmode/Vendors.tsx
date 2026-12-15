@@ -1,35 +1,43 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { errorText, request } from '../../lib/api';
-import { formatDate, formatDateTime, formatNumber, temporaryPassword } from '../../lib/format';
+import { formatDate, temporaryPassword } from '../../lib/format';
 import { useAction, useLoad } from '../../lib/hooks';
-import type { AuditLog, Press, Vendor } from '../../lib/types';
+import type { Press, Vendor } from '../../lib/types';
 import { PRESS_STATUS, TECHNOLOGY_LABELS } from '../vendor/Presses';
+import { OrgStatusChip } from './parts';
 
-export function PressQueue() {
+/** Every press (or one vendor's), waiting ones first, with approve / don't approve. `onDecided` lets a parent page reload. */
+export function PressQueue({ vendorId, onDecided }: { vendorId?: number; onDecided?: () => void }) {
   const toast = useToast();
   const presses = useLoad((signal) => request<Press[]>('GET', '/api/godmode/presses', { signal }), []);
   const [working, setWorking] = useState<number | null>(null);
+  const [rejecting, setRejecting] = useState<Press | null>(null);
+  const action = useAction();
 
-  async function decide(p: Press, decision: 'approved' | 'rejected') {
-    const note = decision === 'rejected' ? window.prompt(`Why isn't ${p.name} approved? The vendor will see this.`, '') : null;
-    if (decision === 'rejected' && note === null) return;
+  async function decide(p: Press, decision: 'approved' | 'rejected', note: string | null = null) {
     setWorking(p.id);
     try {
       await request('POST', `/api/godmode/presses/${p.id}/decision`, { body: { decision, note: note?.trim() || null } });
       toast(`${p.name} ${decision === 'approved' ? 'approved' : 'not approved'}`);
       presses.reload();
+      onDecided?.();
+      return true;
     } catch (err) {
       toast(errorText(err));
+      return false;
     } finally {
       setWorking(null);
     }
   }
 
   // Waiting ones first: those are the ones that need a decision.
-  const rows = [...(presses.data ?? [])].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'));
+  const rows = [...(presses.data ?? [])]
+    .filter((p) => vendorId === undefined || p.vendor_id === vendorId)
+    .sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'));
   return (
     <section className="panel scroll" aria-labelledby="press-queue-title">
       <header>
@@ -73,7 +81,7 @@ export function PressQueue() {
                       </button>
                     ) : null}
                     {p.status !== 'rejected' ? (
-                      <button type="button" className="btn small" disabled={working !== null} onClick={() => void decide(p, 'rejected')}>
+                      <button type="button" className="btn small" disabled={working !== null} onClick={() => setRejecting(p)}>
                         Don't approve
                       </button>
                     ) : null}
@@ -84,59 +92,30 @@ export function PressQueue() {
           </tbody>
         </table>
       ) : null}
-    </section>
-  );
-}
-
-export function AuditPanel() {
-  const log = useLoad((signal) => request<AuditLog>('GET', '/api/godmode/audit', { signal, query: { limit: 50 } }), []);
-  const events = log.data?.events ?? [];
-  return (
-    <section className="panel scroll" aria-labelledby="audit-title">
-      <header>
-        <h3 id="audit-title">Activity log</h3>
-        {log.data ? (
-          <Chip tone={log.data.chain.ok ? 'ok' : 'bad'}>
-            {log.data.chain.ok ? `Log intact · ${formatNumber(log.data.chain.checked)} events checked` : `Log altered at event ${log.data.chain.broken_at}`}
-          </Chip>
-        ) : null}
-      </header>
-      {log.error ? <ErrorNote message={log.error} onRetry={log.reload} /> : null}
-      {log.loading && !log.data ? <Loading /> : null}
-      {log.data && events.length === 0 ? <Empty>Nothing recorded yet.</Empty> : null}
-      {events.length > 0 ? (
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>When</th>
-              <th>Who</th>
-              <th>What</th>
-              <th>Target</th>
-            </tr>
-          </thead>
-          <tbody>
-            {events.map((e) => (
-              <tr key={e.seq}>
-                <td className="num">{e.seq}</td>
-                <td>{formatDateTime(e.at)}</td>
-                <td className="mono">{e.actor?.username ?? '—'}</td>
-                <td className="mono">{e.action}</td>
-                <td className="mono">{e.target ?? '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {rejecting ? (
+        <ConfirmDialog
+          title={`Don't approve ${rejecting.name}?`}
+          confirmLabel="Don't approve"
+          danger
+          busy={action.busy}
+          reason={{ label: 'Why? The vendor will see this.', required: true, hint: 'For example: "Send the press model and a recent print sample."' }}
+          onCancel={() => setRejecting(null)}
+          onConfirm={(note) => {
+            void action.run(async () => {
+              if (await decide(rejecting, 'rejected', note)) setRejecting(null);
+            });
+          }}
+        >
+          <p>{rejecting.vendor_name ?? 'The vendor'} can't accept print jobs on this press until it is approved.</p>
+        </ConfirmDialog>
       ) : null}
-      <p className="small muted" style={{ marginTop: 10 }}>
-        Every entry is locked to the one before it, so any edit or deletion shows up here as an altered log.
-      </p>
     </section>
   );
 }
 
 export default function Vendors() {
   const vendors = useLoad((signal) => request<Vendor[]>('GET', '/api/godmode/vendors', { signal }), []);
+  const navigate = useNavigate();
   const [form, setForm] = useState({ name: '', admin_username: '', admin_name: '', admin_password: temporaryPassword() });
   const [secret, setSecret] = useState<{ title: string; username: string; password: string } | null>(null);
   const action = useAction();
@@ -187,9 +166,13 @@ export default function Vendors() {
                 </thead>
                 <tbody>
                   {rows.map((v) => (
-                    <tr key={v.id}>
+                    <tr key={v.id} className="link" onClick={() => navigate(`/godmode/vendors/${v.id}`)}>
                       <td>
-                        <b>{v.name}</b>
+                        <Link to={`/godmode/vendors/${v.id}`} onClick={(e) => e.stopPropagation()}>
+                          <b>{v.name}</b>
+                        </Link>{' '}
+                        {v.status === 'suspended' ? <OrgStatusChip status="suspended" /> : null}
+                        {v.admins === 0 ? <Chip tone="warn">no admin</Chip> : null}
                       </td>
                       <td className="small">
                         {v.admins} admin{v.admins === 1 ? '' : 's'} · {v.operators} operator{v.operators === 1 ? '' : 's'}

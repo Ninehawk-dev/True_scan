@@ -47,31 +47,137 @@ export interface MfaEnrolment {
   otpauth_uri: string;
 }
 
+export type OrgStatus = 'active' | 'suspended';
+
 export interface BrandSummary {
   id: number;
   name: string;
   sample: boolean;
   created_at: string;
+  status?: OrgStatus;
   labels: number;
   scans_30d: number;
+  /** Active admins only: a suspended admin does not count. */
   admins: number;
   members: number;
   vendors: number;
 }
 
-export interface PlatformAccount {
+/** An account as Godmode's tools see it. */
+export interface ToolAccount {
   id: number;
   username: string;
   name: string | null;
-  company: string | null;
   role: Exclude<Role, 'godmode'>;
+  permissions: Permission[];
+  status?: OrgStatus;
+  mfa_enrolled: boolean;
+  must_change_password?: boolean;
+  created_at: string;
+}
+
+export interface PlatformAccount extends ToolAccount {
+  company: string | null;
   brand_id: number | null;
   brand: string | null;
   vendor_id: number | null;
   vendor: string | null;
-  mfa_enrolled: boolean;
-  permissions: Permission[];
+}
+
+/** One row of a print job, as Godmode sees it across brands. */
+export interface GodmodeJob {
+  id: number;
+  name: string;
+  brand_id: number;
+  brand_name: string | null;
+  vendor_id: number | null;
+  vendor_name: string | null;
+  status: JobStatus;
+  legacy: boolean;
+  quantity: number;
+  counts: JobCounts | null;
+  needs_attention: boolean;
+  overdue: boolean;
+  due_on: string | null;
   created_at: string;
+}
+
+export interface ScanDay {
+  date: string;
+  genuine: number;
+  not_verified: number;
+}
+
+export interface BrandRecord {
+  brand: { id: number; name: string; status: OrgStatus; sample: boolean; created_at: string };
+  stats: { labels: number; scans_30d: number; genuine_30d: number; open_reports: number; jobs_open: number };
+  series: ScanDay[];
+  team: ToolAccount[];
+  vendors: { vendor_id: number; vendor_name: string | null; status: string; since: string; jobs: number }[];
+  jobs: GodmodeJob[];
+}
+
+export interface VendorRecord {
+  vendor: { id: number; name: string; status: OrgStatus; created_at: string };
+  stats: { presses: number; presses_pending: number; brands: number; jobs: number; jobs_open: number };
+  team: ToolAccount[];
+  presses: Press[];
+  brands: { brand_id: number; brand_name: string | null; status: string; since: string }[];
+  jobs: GodmodeJob[];
+}
+
+export interface AttentionItem {
+  key: string;
+  tone: 'warn' | 'bad';
+  title: string;
+  detail: string;
+  to: string;
+}
+
+export interface GodmodeOverview {
+  totals: { brands: number; vendors: number; labels: number; scans_30d: number; people: number; brands_suspended: number; vendors_suspended: number };
+  series: ScanDay[];
+  attention: AttentionItem[];
+  pending_presses: number;
+}
+
+export interface VerdictTally {
+  total: number;
+  counterfeit: number;
+  suspicious: number;
+}
+
+export interface Signals {
+  flagged: (Alert & { brand_id: number; brand_name: string })[];
+  by_brand: { brand_id: number; brand_name: string | null; d7: VerdictTally; d30: VerdictTally }[];
+  unaccounted: GodmodeJob[];
+}
+
+export interface SecurityGroup {
+  count: number;
+  recent: { seq: number; at: string; who: string | null; ip: string | null }[];
+}
+
+export interface SecuritySummary {
+  failed: SecurityGroup;
+  blocked: SecurityGroup;
+  suspended: SecurityGroup;
+}
+
+export interface SystemCheck {
+  key: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+  fix: string | null;
+}
+
+export interface SystemInfo {
+  db: { ok: boolean; kind: string; error: string | null };
+  queue: Record<string, number>;
+  engine_version: string;
+  audit: { last_seq: number; last_at: string | null; anchor_age_minutes: number | null };
+  checks: SystemCheck[];
 }
 
 export type Verdict = 'AUTHENTIC' | 'SUSPICIOUS' | 'COUNTERFEIT' | string;
@@ -447,11 +553,15 @@ export interface AuditEvent {
   actor: { id: number | string | null; username: string | null; role: string | null; brand_id: number | null; vendor_id: number | null };
   ip: string | null;
   hash: string;
+  before?: unknown;
+  after?: unknown;
 }
 
 export interface AuditLog {
   events: AuditEvent[];
   chain: { ok: boolean; checked: number; broken_at?: number; why?: string };
+  /** Pass as before_seq to read the next, older page; null on the last page. */
+  next_before?: number | null;
 }
 
 export type RecallSeverity = 'safety' | 'quality' | 'withdrawal';

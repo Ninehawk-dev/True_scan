@@ -1,4 +1,4 @@
-/* TrueScan dashboard. Warm canvas, blue action, dark charcoal sidebar. Tokens defined here for this workspace. */
+﻿/* TrueScan dashboard. Warm canvas, blue action, dark charcoal sidebar. Tokens defined here for this workspace. */
 :root {
   --ground: #f7f6f2;
   --surface: #fffefa;
@@ -254,3 +254,35 @@ tbody tr.link:hover td, tbody tr[aria-selected='true'] td { background: #fbfbf7;
 .phone .body { padding: 16px; display: grid; gap: 10px; }
 .tick { width: 54px; height: 54px; border-radius: 50%; background: var(--ok-bg); color: var(--ok); display: grid; place-items: center; margin: 0 auto; font-size: 24px; }
 .coupon { font-family: var(--mono); border: 1px dashed var(--line-strong); padding: 4px 8px; border-radius: 6px; justify-self: start; }
+
+/* record pages, tabs, row menus (Godmode console) */
+.detail-head { margin-bottom: 4px; }
+.detail-head .back { margin-bottom: 10px; }
+.detail-head h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 1.35rem; }
+.tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 18px; overflow-x: auto; }
+.tab { border: 0; background: none; padding: 10px 14px; font-size: 0.86rem; font-weight: 620; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected='true'] { color: var(--accent); border-bottom-color: var(--accent); }
+.tab-badge { background: var(--fill); color: var(--ink-2); border-radius: 999px; padding: 0 7px; font-size: 0.72rem; font-weight: 680; line-height: 1.6; }
+.tab[aria-selected='true'] .tab-badge { background: var(--accent-soft); color: var(--accent); }
+.row-menu { position: relative; display: inline-block; }
+.btn.icon { padding: 4px 8px; min-width: 34px; }
+.menu { position: fixed; z-index: 950; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(27, 32, 38, 0.18); padding: 5px; display: grid; }
+.menu button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 7px; font-size: 0.83rem; font-weight: 560; cursor: pointer; color: var(--ink); }
+.menu button:hover:not(:disabled) { background: var(--surface-2); }
+.menu button.danger { color: var(--bad); }
+.menu button:disabled { color: var(--muted); cursor: not-allowed; }
+tr.dim td { color: var(--muted); }
+.filters .grow { flex: 1 1 220px; }
+.pager { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; font-size: 0.8rem; color: var(--muted); }
+.event-detail { font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin: 4px 0 0; color: var(--ink-2); }
+.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.checks li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); }
+.checks li.ok .mark { color: var(--ok); }
+.checks li.bad { background: var(--warn-bg); }
+.checks li.bad .mark { color: var(--warn); }
+.checks .mark { margin-top: 2px; }
+.checks b { display: block; }
+.checks .fix { margin-top: 4px; color: var(--ink-2); }
+.kpis.three .kpi, .kpis.four .kpi { min-width: 0; }
+@media (max-width: 900px) { .kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: minmax(0, 1fr); } }

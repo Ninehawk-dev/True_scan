@@ -1,10 +1,14 @@
 import { useState } from 'react';
-import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
-import { errorText, request } from '../../lib/api';
-import { formatDate, PERMISSION_SHORT, ROLE_LABELS } from '../../lib/format';
+import { Link } from 'react-router-dom';
+import RowMenu from '../../components/RowMenu';
+import { Chip, Empty, ErrorNote, Loading, PageHead } from '../../components/ui';
+import { request } from '../../lib/api';
+import { PERMISSION_SHORT, ROLE_LABELS } from '../../lib/format';
 import { useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import type { PlatformAccount } from '../../lib/types';
+import { useAccountTools } from './accountTools';
+import { OrgStatusChip } from './parts';
 
 // Columns: Godmode, Brand admin, Brand member, Vendor admin, Vendor operator.
 const MATRIX: [string, string, string, string, string, string][] = [
@@ -29,46 +33,35 @@ function access(a: PlatformAccount): string {
   return a.permissions.length ? a.permissions.map((p) => PERMISSION_SHORT[p]).join(' · ') : 'Nothing yet';
 }
 
+const needsMfa = (a: PlatformAccount) => a.role === 'brand_admin' || a.role === 'vendor_admin';
+
 export default function People() {
   const { account } = useSession();
-  const toast = useToast();
   const accounts = useLoad((signal) => request<PlatformAccount[]>('GET', '/api/godmode/accounts', { signal }), []);
-  const [busy, setBusy] = useState<number | null>(null);
+  const tools = useAccountTools(accounts.reload);
+  const [search, setSearch] = useState('');
+  const [role, setRole] = useState('');
+  const [state, setState] = useState('');
 
-  async function remove(target: PlatformAccount) {
-    if (!window.confirm(`Remove ${target.username}? They'll be signed out everywhere and can't sign in again.`)) return;
-    setBusy(target.id);
-    try {
-      await request('DELETE', `/api/godmode/accounts/${target.id}`);
-      accounts.setData((list) => (list ?? []).filter((a) => a.id !== target.id));
-      toast(`Removed ${target.username}`);
-    } catch (err) {
-      toast(errorText(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function resetMfa(target: PlatformAccount) {
-    if (!window.confirm(`Remove ${target.username}'s authenticator? They'll be signed out and set up a new one at their next sign-in. Only do this once you're sure it's really them asking.`)) return;
-    setBusy(target.id);
-    try {
-      await request('POST', `/api/godmode/accounts/${target.id}/reset-mfa`);
-      accounts.setData((list) => (list ?? []).map((a) => (a.id === target.id ? { ...a, mfa_enrolled: false } : a)));
-      toast(`Authenticator reset for ${target.username}`);
-    } catch (err) {
-      toast(errorText(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const needsMfa = (a: PlatformAccount) => a.role === 'brand_admin' || a.role === 'vendor_admin';
+  const term = search.trim().toLowerCase();
+  const rows = (accounts.data ?? []).filter((a) => {
+    if (role && a.role !== role) return false;
+    if (state === 'suspended' && a.status !== 'suspended') return false;
+    if (state === 'active' && a.status === 'suspended') return false;
+    if (state === 'no-mfa' && !(needsMfa(a) && !a.mfa_enrolled)) return false;
+    if (state === 'temp' && !a.must_change_password) return false;
+    return !term || [a.username, a.name, a.brand, a.vendor].some((v) => v?.toLowerCase().includes(term));
+  });
+  const filtered = Boolean(term || role || state);
 
   return (
     <>
-      <PageHead title="People & access" description="Every account on the platform and what its role can do. Brand and vendor admins manage their own teams." />
-      <div className="grid split">
+      <PageHead
+        title="People & access"
+        description="Every account on the platform. Reset a password for someone who is locked out, suspend an account without losing anything, or remove it for good."
+      />
+      {tools.panel}
+      <div className="stack">
         <div className="panel scroll">
           <header>
             <h3>Accounts</h3>
@@ -76,6 +69,26 @@ export default function People() {
           </header>
           {accounts.error ? <ErrorNote message={accounts.error} onRetry={accounts.reload} /> : null}
           {accounts.loading && !accounts.data ? <Loading /> : null}
+          {accounts.data ? (
+            <div className="filters">
+              <input className="grow" type="search" aria-label="Search people" placeholder="Search by name, username, brand or vendor" value={search} onChange={(e) => setSearch(e.target.value)} />
+              <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="">All roles</option>
+                {(['brand_admin', 'brand_member', 'vendor_admin', 'vendor_operator'] as const).map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABELS[r]}
+                  </option>
+                ))}
+              </select>
+              <select aria-label="State" value={state} onChange={(e) => setState(e.target.value)}>
+                <option value="">Any state</option>
+                <option value="active">Active</option>
+                <option value="suspended">Suspended</option>
+                <option value="no-mfa">Admin without authenticator</option>
+                <option value="temp">On a temporary password</option>
+              </select>
+            </div>
+          ) : null}
           {accounts.data ? (
             <table>
               <thead>
@@ -85,24 +98,28 @@ export default function People() {
                   <th>Organisation</th>
                   <th>Access</th>
                   <th>Authenticator</th>
-                  <th>Added</th>
+                  <th>Status</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td className="mono">{account?.username}</td>
-                  <td>
-                    <Chip tone="neutral">Godmode</Chip>
-                  </td>
-                  <td>All brands</td>
-                  <td>Everything</td>
-                  <td className="muted">—</td>
-                  <td className="muted">Set on the server</td>
-                  <td />
-                </tr>
-                {accounts.data.map((a) => (
-                  <tr key={a.id}>
+                {!filtered ? (
+                  <tr>
+                    <td className="mono">{account?.username}</td>
+                    <td>
+                      <Chip tone="neutral">Godmode</Chip>
+                    </td>
+                    <td>All brands</td>
+                    <td>Everything</td>
+                    <td className="muted">—</td>
+                    <td>
+                      <OrgStatusChip status="active" />
+                    </td>
+                    <td />
+                  </tr>
+                ) : null}
+                {rows.map((a) => (
+                  <tr key={a.id} className={a.status === 'suspended' ? 'dim' : undefined}>
                     <td>
                       <span className="mono">{a.username}</span>
                       {a.name || a.company ? <div className="small muted">{[a.name, a.company].filter(Boolean).join(' · ')}</div> : null}
@@ -110,23 +127,21 @@ export default function People() {
                     <td>
                       <Chip tone="neutral">{ROLE_LABELS[a.role]}</Chip>
                     </td>
-                    <td>{a.brand ?? a.vendor ?? '—'}</td>
-                    <td className="small">{access(a)}</td>
+                    <td>
+                      {a.brand_id ? <Link to={`/godmode/brands/${a.brand_id}`}>{a.brand}</Link> : a.vendor_id ? <Link to={`/godmode/vendors/${a.vendor_id}`}>{a.vendor}</Link> : '—'}
+                    </td>
+                    <td className="small" style={{ whiteSpace: 'normal', maxWidth: 190 }}>
+                      {access(a)}
+                    </td>
                     <td>
                       {needsMfa(a) ? a.mfa_enrolled ? <Chip tone="ok">On</Chip> : <Chip tone="warn">Not set up</Chip> : <span className="muted">Not needed</span>}
                     </td>
-                    <td>{formatDate(a.created_at)}</td>
                     <td>
-                      <div className="actions">
-                        {needsMfa(a) && a.mfa_enrolled ? (
-                          <button type="button" className="btn small" disabled={busy !== null} onClick={() => void resetMfa(a)}>
-                            Reset authenticator
-                          </button>
-                        ) : null}
-                        <button type="button" className="btn small danger" disabled={busy !== null} onClick={() => void remove(a)}>
-                          {busy === a.id ? 'Working…' : 'Remove'}
-                        </button>
-                      </div>
+                      <OrgStatusChip status={a.status} />
+                      {a.must_change_password ? <div className="small muted">temporary password</div> : null}
+                    </td>
+                    <td>
+                      <RowMenu label={`Actions for ${a.username}`} items={tools.itemsFor(a)} />
                     </td>
                   </tr>
                 ))}
@@ -134,6 +149,7 @@ export default function People() {
             </table>
           ) : null}
           {accounts.data && accounts.data.length === 0 ? <Empty>No brand or vendor accounts yet.</Empty> : null}
+          {accounts.data && accounts.data.length > 0 && rows.length === 0 ? <Empty>Nobody matches those filters.</Empty> : null}
         </div>
         <div className="panel scroll">
           <header>
