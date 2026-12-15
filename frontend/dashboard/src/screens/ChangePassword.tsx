@@ -45,8 +45,8 @@ export default function ChangePassword() {
         <div className="signin panel" style={{ padding: 24 }}>
           <h2>Godmode password</h2>
           <p className="small muted">
-            The Godmode password is set in the engine's environment on Render, not here. Generate a new hash with
-            scripts/hash_password.py and update GODMODE_PASSWORD_HASH.
+            The Godmode password is not changed here. It is set on the server (the GODMODE_PASSWORD_HASH setting). Make a new hash with
+            scripts/hash_password.py, update that setting, and restart the engine.
           </p>
           <Link className="btn" to="/">
             Back to the dashboard
