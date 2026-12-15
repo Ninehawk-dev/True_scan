@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+import audit
 import config
 from auth import PERMISSIONS, create_account, current_account, hash_password
 from database import get_db, get_next_id
@@ -40,7 +41,7 @@ def brand_scope(request: Request, permission: Optional[str] = None, brand_id: Op
         if role == "brand_member" and permission and permission not in account.get("permissions", []):
             raise HTTPException(403, "Your brand admin hasn't given you access to this")
         return account["brand_id"]
-    raise HTTPException(403, "Printing partners can't open this")
+    raise HTTPException(403, "Printing vendors can't open this")
 
 
 def require_brand_admin(request: Request, brand_id: Optional[int] = None) -> int:
@@ -394,7 +395,7 @@ class TeamMemberBody(BaseModel):
     username: str = Field(min_length=3, max_length=254, pattern=r"^[^\s]+$")
     name: Optional[str] = Field(None, max_length=120)
     company: Optional[str] = Field(None, max_length=120)
-    role: Literal["brand_admin", "brand_member", "partner"]
+    role: Literal["brand_admin", "brand_member"]
     permissions: list[Literal["labels", "scans", "warranties", "offers"]] = Field(default_factory=list)
     password: str = Field(min_length=10, max_length=200)
 
@@ -403,9 +404,15 @@ class TeamMemberPatch(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     name: Optional[str] = Field(None, max_length=120)
-    role: Optional[Literal["brand_admin", "brand_member", "partner"]] = None
+    role: Optional[Literal["brand_admin", "brand_member"]] = None
     permissions: Optional[list[Literal["labels", "scans", "warranties", "offers"]]] = None
     new_password: Optional[str] = Field(None, min_length=10, max_length=200)
+
+
+def _keep_one_admin(scope: int, leaving_id: int) -> None:
+    """A brand must always have an admin: refuse to remove or demote the last one."""
+    if get_db().accounts.count_documents({"brand_id": scope, "role": "brand_admin", "id": {"$ne": leaving_id}}) == 0:
+        raise HTTPException(409, "A brand needs at least one admin. Make someone else an admin first.")
 
 
 def team_row(account: dict) -> dict:
@@ -430,6 +437,7 @@ def add_team_member(body: TeamMemberBody, request: Request, brand_id: Optional[i
         (list(PERMISSIONS) if body.role == "brand_admin" else []),
         created_by=creator["id"],
     )
+    audit.record(request, "team.add", f"account:{account['id']}", after={"username": account["username"], "role": account["role"]})
     return team_row(account)
 
 
@@ -443,6 +451,8 @@ def update_team_member(aid: int, body: TeamMemberPatch, request: Request, brand_
     me = current_account(request)
     if me["id"] == aid and body.role is not None and body.role != account["role"]:
         raise HTTPException(400, "You can't change your own role")
+    if account["role"] == "brand_admin" and body.role == "brand_member":
+        _keep_one_admin(scope, aid)
     changes: dict[str, Any] = {}
     if body.name is not None:
         changes["name"] = body.name
@@ -456,6 +466,8 @@ def update_team_member(aid: int, body: TeamMemberPatch, request: Request, brand_
         changes.update({"password_hash": hash_password(body.new_password), "must_change_password": True})
     if changes:
         db.accounts.update_one({"id": aid}, {"$set": changes})
+        audit.record(request, "team.update", f"account:{aid}", before={"role": account["role"], "permissions": account.get("permissions", [])},
+                     after={k: v for k, v in changes.items() if k != "password_hash"} | ({"password_reset": True} if body.new_password else {}))
         if body.new_password or body.role is not None:
             db.sessions.delete_many({"account_id": aid}) if hasattr(db.sessions, "delete_many") else \
                 [db.sessions.delete_one({"token_hash": s["token_hash"]}) for s in db.sessions.find({"account_id": aid})]
@@ -468,11 +480,15 @@ def remove_team_member(aid: int, request: Request, brand_id: Optional[int] = Que
     if current_account(request)["id"] == aid:
         raise HTTPException(400, "You can't remove yourself")
     db = get_db()
-    if not db.accounts.find_one({"id": aid, "brand_id": scope}):
+    target = db.accounts.find_one({"id": aid, "brand_id": scope})
+    if not target:
         raise HTTPException(404, "Team member not found")
+    if target["role"] == "brand_admin":
+        _keep_one_admin(scope, aid)
     db.accounts.delete_one({"id": aid})
     for session in db.sessions.find({"account_id": aid}):
         db.sessions.delete_one({"token_hash": session["token_hash"]})
+    audit.record(request, "team.remove", f"account:{aid}", before={"username": target["username"], "role": target["role"]})
     return {"ok": True}
 
 

@@ -20,6 +20,7 @@ import calibration
 import config
 from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
+import codes
 from database import get_db, get_next_id, upload_to_cloudinary
 from texture import texture_of
 
@@ -96,7 +97,7 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
             raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
         scores = {key: result["scores"].get(key) for key in calibration.SCORE_KEYS}
         seed = result.get("seed_recovered")
-        pattern = get_db().patterns.find_one({"seed": seed}, {"_id": 0, "serial_number": 1}) if seed is not None else None
+        pattern = codes.find_by_seed(seed, {"_id": 0, "serial_number": 1}) if seed is not None else None
         photo_url = None
         try:
             photo_url = upload_to_cloudinary(tmp.name, folder="phonecdp/calibration")["secure_url"]
@@ -152,7 +153,7 @@ async def check_scan(request: Request, captured: UploadFile = File(...)):
             raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
         scores = {key: result["scores"].get(key) for key in calibration.SCORE_KEYS}
         seed = result.get("seed_recovered")
-        pattern = get_db().patterns.find_one({"seed": seed}, {"_id": 0, "serial_number": 1}) if seed is not None else None
+        pattern = codes.find_by_seed(seed, {"_id": 0, "serial_number": 1}) if seed is not None else None
         model = _model()
         texture = _texture_of(result)
         judged = calibration.apply(model, scores, result.get("confidence"), texture)
@@ -228,7 +229,7 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
         scores = {key: result["scores"].get(key) for key in calibration.SCORE_KEYS}
         seed = result.get("seed_recovered")
         db = get_db()
-        pattern = db.patterns.find_one({"seed": seed}, {"_id": 0}) if seed is not None else None
+        pattern = codes.find_by_seed(seed, {"_id": 0}) if seed is not None else None
         judged = calibration.apply(_model(), scores, result.get("confidence"), _texture_of(result))
         verdict = judged["verdict"] or result.get("verdict")
         return {

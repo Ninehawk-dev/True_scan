@@ -18,6 +18,15 @@ log = logging.getLogger("truescan.request")
 _SANE_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 
 
+class ApiError(StarletteHTTPException):
+    """An HTTP error with a machine-readable `code`, for conditions a client must react to
+    (for example `step_up_required`). `detail` stays a plain sentence a person can read."""
+
+    def __init__(self, status_code: int, detail: str, code: str, headers: dict | None = None):
+        super().__init__(status_code, detail, headers=headers)
+        self.code = code
+
+
 def request_id_of(request: Request) -> str:
     return getattr(request.state, "request_id", "") or ""
 
@@ -51,7 +60,7 @@ def install(app: FastAPI) -> None:
     async def http_error(request: Request, exc: StarletteHTTPException):
         body = {
             "detail": exc.detail,
-            "code": _code_for(exc.status_code, exc.detail),
+            "code": getattr(exc, "code", None) or _code_for(exc.status_code, exc.detail),
             "request_id": request_id_of(request),
         }
         return JSONResponse(body, status_code=exc.status_code, headers=getattr(exc, "headers", None))

@@ -18,6 +18,9 @@ from datetime import date, datetime
 
 import config
 import dm_color_config
+import cdp_engine
+import codes
+import migration
 import observability
 import published_model
 from database import (
@@ -28,6 +31,7 @@ from cdp_engine import generate_pattern, verify_pattern
 from auth import ensure_sample_brand, install_auth, sample_brand_id
 from api.brand_api import active_offer_for, brand_name_for, clean_location, register_label_tools, router as brand_router
 from api.godmode_api import router as godmode_router
+from api.vendor_api import router as vendor_router
 from api.calibration_api import router as calibration_router
 from api.print_api import router as print_router
 from api.publish_api import router as publish_router
@@ -37,11 +41,15 @@ from api.storefront_api import router as storefront_router
 
 app = FastAPI(title="PhoneCDP", version="1.0.0")
 
+# Seeds are stored encrypted, so the engine finds a label's saved settings through codes.py.
+cdp_engine.PATTERN_LOOKUP = codes.find_by_seed
+
 # Sign-in: everything except the shopper webapp's endpoints needs an account.
 # Installed before CORS so CORS wraps it and a 401 still carries CORS headers.
 install_auth(app)
 app.include_router(brand_router)
 app.include_router(godmode_router)
+app.include_router(vendor_router)
 app.include_router(print_router)
 app.include_router(calibration_router)
 app.include_router(publish_router)
@@ -165,7 +173,7 @@ class PatternCreate(BaseModel):
 @app.get("/api/patterns")
 def list_patterns():
     db = get_db()
-    patterns = list(db.patterns.find({}, {"_id": 0}).sort("created_at", -1))
+    patterns = [codes.public(p) for p in db.patterns.find({}, {"_id": 0}).sort("created_at", -1)]
     for p in patterns:
         p["verification_count"] = db.verifications.count_documents({"pattern_id": p["id"]})
         p["created_at"] = p["created_at"].isoformat() if hasattr(p["created_at"], "isoformat") else str(p["created_at"])
@@ -184,9 +192,13 @@ def create_pattern(data: PatternCreate):
     cloud = upload_to_cloudinary(result["filepath"], folder="phonecdp/patterns")
 
     pid = get_next_id("patterns")
+    brand_id = data.brand_id if data.brand_id is not None else sample_brand_id()
+    if codes.find_by_seed(result["seed"], {"_id": 1}):
+        raise HTTPException(409, "That seed is already used by another label")
     doc = {
         "id": pid,
-        "seed": result["seed"],
+        # The seed is stored encrypted, with a token, like every other new code.
+        **codes.protect(brand_id, result["seed"], codes.new_token()),
         "serial_number": data.serial_number,
         "label": data.label,
         "filename": result["filename"],
@@ -194,9 +206,11 @@ def create_pattern(data: PatternCreate):
         "cloudinary_public_id": cloud["public_id"],
         "pattern_size": data.pattern_size,
         "block_size": data.block_size,
+        "engine_version": codes.engine_version(),
         "notes": data.notes,
         "product": data.product.model_dump(mode="json") if data.product else None,
-        "brand_id": data.brand_id if data.brand_id is not None else sample_brand_id(),
+        "brand_id": brand_id,
+        "status": codes.LEGACY_ACTIVE,
         "created_at": datetime.utcnow(),
     }
     db.patterns.insert_one(doc)
@@ -223,7 +237,7 @@ def pattern_image_url(p: dict) -> str:
     if p.get("image_url"):
         return p["image_url"]
     result = generate_pattern(
-        output_dir=config.PATTERNS_DIR, seed=p["seed"],
+        output_dir=config.PATTERNS_DIR, seed=codes.seed_of(p),
         serial_number=p.get("serial_number", ""), pattern_size=p.get("pattern_size", 512),
         block_size=p.get("block_size", 16))
     try:
@@ -246,6 +260,7 @@ def get_pattern(pid: int):
     p = db.patterns.find_one({"id": pid}, {"_id": 0})
     if not p:
         raise HTTPException(404, "Pattern not found")
+    p = codes.public(p)
     p["verification_count"] = db.verifications.count_documents({"pattern_id": pid})
     p["created_at"] = p["created_at"].isoformat() if hasattr(p["created_at"], "isoformat") else str(p["created_at"])
     return p
@@ -307,7 +322,7 @@ def download_pattern_pdf(
     c.setFillColorRGB(0.4, 0.4, 0.4)
     c.drawString(15 * mm, page_h - 12 * mm,
                  f"PhoneCDP | {p['serial_number']} | "
-                 f"{size_mm}mm x {size_mm}mm | Seed: {p['seed']}")
+                 f"{size_mm}mm x {size_mm}mm")
 
     c.save()
 
@@ -374,7 +389,7 @@ def download_pattern_label_pdf(
     hole_y_pts = oy + (label_h_px - qr_y2) * scale
     
     from cdp_engine import generate_cropped_dm, split_seed_for_dm, calculate_auth_block_layout
-    share_a, share_b = split_seed_for_dm(p['seed'])
+    share_a, share_b = split_seed_for_dm(codes.seed_of(p))
     top_dm_img, top_dm_mods = generate_cropped_dm(share_a)
     right_dm_img, right_dm_mods = generate_cropped_dm(share_b)
 
@@ -496,7 +511,7 @@ def _render_label_png_file(p: dict, size_px: int = 512, pdf_mode: bool = False):
     # Calculate layout
     pat = size_px
     quiet_px = int(0.5 * pat / 7.5)
-    share_a, share_b = split_seed_for_dm(p['seed'])
+    share_a, share_b = split_seed_for_dm(codes.seed_of(p))
     top_dm_img, top_dm_mods = generate_cropped_dm(share_a)
     right_dm_img, right_dm_mods = generate_cropped_dm(share_b)
 
@@ -795,7 +810,7 @@ def download_pattern_auth_block_png(
     pat_bgr = cv2.resize(pat_bgr, (size_px, size_px), interpolation=cv2.INTER_AREA)
 
     quiet_px = int(0.5 * size_px / 7.5)
-    share_a, share_b = split_seed_for_dm(p['seed'])
+    share_a, share_b = split_seed_for_dm(codes.seed_of(p))
     top_dm_img, top_dm_mods = generate_cropped_dm(share_a)
     right_dm_img, right_dm_mods = generate_cropped_dm(share_b)
     layout = calculate_auth_block_layout(
@@ -845,7 +860,7 @@ def download_pattern_auth_block_pdf(
     tmp_img.close()
     download_from_cloudinary(pattern_image_url(p), tmp_img.name)
 
-    share_a, share_b = split_seed_for_dm(p['seed'])
+    share_a, share_b = split_seed_for_dm(codes.seed_of(p))
     top_dm_img, top_dm_mods = generate_cropped_dm(share_a)
     right_dm_img, right_dm_mods = generate_cropped_dm(share_b)
 
@@ -1030,7 +1045,7 @@ async def run_verify(
 
     # Look up which registered pattern matches this seed
     seed = result.get("seed_recovered")
-    p = db.patterns.find_one({"seed": seed}) if seed is not None else None
+    p = codes.find_by_seed(seed) if seed is not None else None
 
     # Upload captured + aligned to Cloudinary / local store
     captured_cloud = upload_to_cloudinary(cap_path, folder="phonecdp/captures")
@@ -1040,6 +1055,15 @@ async def run_verify(
         aligned_cloud = upload_to_cloudinary(aligned_path, folder="phonecdp/aligned")
     except Exception:
         pass
+
+    verdict = judged.get("verdict") or result["verdict"]
+    decided_by = judged.get("using", "engine thresholds")
+    if p and p.get("status") in codes.DEACTIVATED:
+        # A label whose code was rejected, voided, returned or never accounted for must not pass,
+        # however good its pattern looks: it should never have reached a shopper. The shopper app
+        # shows SUSPICIOUS as "could not verify"; the real reason is kept for the brand.
+        verdict = "SUSPICIOUS"
+        decided_by = f"code status {p['status']}"
 
     vid = get_next_id("verifications")
     doc = {
@@ -1060,12 +1084,12 @@ async def run_verify(
             "captured": captured_cloud["public_id"],
             "aligned":  aligned_cloud["public_id"] if aligned_cloud else None,
         },
-        "verdict":           judged.get("verdict") or result["verdict"],
+        "verdict":           verdict,
         "confidence":        judged.get("score") if judged.get("verdict") else result["confidence"],
         # Both answers are kept on every scan, so the two can be compared on real traffic.
         "engine_verdict":    result["verdict"],
         "engine_confidence": result["confidence"],
-        "decided_by":        judged.get("using", "engine thresholds"),
+        "decided_by":        decided_by,
         "model_version":     judged.get("version"),
         "score_moire":       result["scores"]["moire"],
         "score_color":       result["scores"]["color"],
@@ -1079,6 +1103,10 @@ async def run_verify(
         "created_at":        datetime.utcnow(),
     }
     db.verifications.insert_one(doc)
+    if p and p.get("status") == codes.PRINTED_OK:
+        # The first scan proves this label reached a shopper.
+        db.patterns.update_one({"id": p["id"], "status": codes.PRINTED_OK},
+                               {"$set": {"status": codes.IN_MARKET, "first_scanned_at": doc["created_at"]}})
 
     try:
         os.remove(cap_path)
@@ -1135,7 +1163,7 @@ async def batch_verify(
     # the seed from the label's own DataMatrix codes. This path used to call verify_pattern_legacy,
     # which crashed on every call. Here the recovered seed must also be the chosen pattern's:
     # a capture of a different label is reported as an error, not scored against the wrong one.
-    expected_seed = p.get("seed")
+    expected_seed = codes.seed_of(p)
     results = []
     for i, cap in enumerate(captured_files):
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1780,6 +1808,13 @@ def startup():
     except Exception as exc:
         import warnings
         warnings.warn(f"[startup] Sample brand setup failed: {exc}", RuntimeWarning)
+    # After the sample brand, so every old code has a brand (and so its own encryption key).
+    try:
+        migration.run()
+    except Exception as exc:
+        if config.IS_PRODUCTION:
+            raise
+        warnings.warn(f"[startup] Data upgrade failed: {exc}", RuntimeWarning)
 
 
 # ── Health ────────────────────────────────────────────────────────────────

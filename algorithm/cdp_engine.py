@@ -2382,8 +2382,29 @@ def verify_pattern_legacy(original_path, captured_path, uploads_dir="uploads", b
 #   • Check char detects 100% of single-character substitution errors
 # ==========================================================================
 
-# Fixed 8-byte Feistel key  (4 × 16-bit round keys, concatenated)
+# Fixed 8-byte Feistel key  (4 × 16-bit round keys, concatenated).
+# CDP_FEISTEL_KEY (16 hex characters) replaces it. Changing it makes every label already printed
+# unreadable, so it is only for a deployment that has not printed anything yet.
 _FEISTEL_KEY: bytes = bytes([0xA7, 0x3E, 0x2F, 0x91, 0xD8, 0x5C, 0x4B, 0xE6])
+_env_key = os.environ.get("CDP_FEISTEL_KEY", "").strip()
+if _env_key:
+    try:
+        _FEISTEL_KEY = bytes.fromhex(_env_key)
+    except ValueError:
+        raise RuntimeError("CDP_FEISTEL_KEY must be 16 hex characters")
+    if len(_FEISTEL_KEY) != 8:
+        raise RuntimeError("CDP_FEISTEL_KEY must be 16 hex characters (8 bytes)")
+
+
+def _default_pattern_lookup(seed):
+    """How the engine finds a registered pattern by seed. The server replaces this at startup
+    (see backend/codes.py) so seeds can be stored encrypted; this is the plain-field fallback."""
+    from database import get_db
+    return get_db().patterns.find_one({"seed": seed})
+
+
+# The server sets this to a function (seed -> pattern record or None).
+PATTERN_LOOKUP = _default_pattern_lookup
 
 # Standard RFC 4648 Base32 alphabet  (uppercase A-Z  +  digits 2-7)
 _B32_ALPHA: str = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
@@ -3337,8 +3358,7 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
     block_size = BLOCK_SIZE
     pattern_size = None
     try:
-        from database import get_db
-        _p = get_db().patterns.find_one({"seed": seed})
+        _p = PATTERN_LOOKUP(seed)
         if _p:
             block_size   = int(_p.get("block_size", BLOCK_SIZE))
             pattern_size = int(_p["pattern_size"]) if _p.get("pattern_size") else None

@@ -81,12 +81,6 @@ def test_texture_of_returns_none_without_a_crop():
 
 # ── batch verify ──────────────────────────────────────────────────────────
 
-def _signed_in(client, db):
-    import auth
-    db.accounts.insert_one({"id": 1, "username": "root", "role": "godmode"})
-    return {}
-
-
 def _fake_result(seed):
     return {"verdict": "AUTHENTIC", "confidence": 0.8, "scores": {"moire": 0.8, "color": 0.7, "correlation": 0.7, "gradient": 0.7},
             "seed_recovered": seed, "aligned_filename": "x_aligned.png", "roi_filename": "x_roi.png", "align_method": "dm"}
@@ -94,7 +88,6 @@ def _fake_result(seed):
 
 def test_batch_verify_scores_each_capture_and_checks_the_label(client, db, monkeypatch, tmp_path):
     import app as app_module
-    import config
     db.patterns.insert_one({"id": 1, "seed": 777, "brand_id": 1, "serial_number": "S1", "label": "L", "block_size": 16})
     outcomes = iter([_fake_result(777), _fake_result(999), {"verdict": "UNABLE_TO_VERIFY", "error": "no code found"}])
     monkeypatch.setattr(app_module, "verify_pattern", lambda path, uploads_dir=None: next(outcomes))

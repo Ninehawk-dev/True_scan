@@ -61,6 +61,7 @@ class LocalKeyWrapper:
 
 _wrapper: Optional[KeyWrapper] = None
 _key_cache: dict[tuple[int, int], bytes] = {}
+_newest: dict[int, int] = {}          # brand -> its newest key version, so encrypting doesn't query each time
 _lookup_keys: Optional[list[tuple[str, bytes]]] = None
 
 
@@ -69,6 +70,7 @@ def reset() -> None:
     global _wrapper, _lookup_keys
     _wrapper, _lookup_keys = None, None
     _key_cache.clear()
+    _newest.clear()
 
 
 def set_wrapper(wrapper: KeyWrapper) -> None:
@@ -76,6 +78,7 @@ def set_wrapper(wrapper: KeyWrapper) -> None:
     global _wrapper
     _wrapper = wrapper
     _key_cache.clear()
+    _newest.clear()
 
 
 def _get_wrapper() -> KeyWrapper:
@@ -93,11 +96,13 @@ def _data_key(scope: int, version: Optional[int] = None) -> tuple[int, bytes]:
     """(version, key) for a brand: the newest by default, or a specific older version."""
     db = get_db()
     if version is None:
-        row = db.data_keys.find({"brand_id": scope}).sort("version", -1).limit(1)
-        row = next(iter(row), None)
-        if row is None:
-            return _create_data_key(scope)
-        version = row["version"]
+        version = _newest.get(scope)
+        if version is None:
+            row = db.data_keys.find({"brand_id": scope}).sort("version", -1).limit(1)
+            row = next(iter(row), None)
+            if row is None:
+                return _create_data_key(scope)
+            version = _newest[scope] = row["version"]
     cached = _key_cache.get((scope, version))
     if cached is not None:
         return version, cached
@@ -119,17 +124,22 @@ def _create_data_key(scope: int) -> tuple[int, bytes]:
         # Another request made this brand's key first (the unique index refused ours): use theirs.
         return _data_key(scope)
     _key_cache[(scope, 1)] = key
+    _newest[scope] = 1
     return 1, key
 
 
 def rotate_data_key(scope: int) -> int:
-    """Start a new key version for a brand. New values use it; old values still decrypt."""
+    """Start a new key version for a brand. New values use it; old values still decrypt.
+
+    Other server instances learn of the new version when they next start (or call reset())."""
+    _newest.pop(scope, None)
     version, _ = _data_key(scope)
     key = secrets.token_bytes(32)
     get_db().data_keys.insert_one({"brand_id": scope, "version": version + 1,
                                    "wrapped": base64.b64encode(_get_wrapper().wrap(key)).decode(),
                                    "created_at": datetime.utcnow()})
     _key_cache[(scope, version + 1)] = key
+    _newest[scope] = version + 1
     return version + 1
 
 

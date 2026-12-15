@@ -32,6 +32,14 @@ MAX_ARTWORK_BYTES = 25 * 1024 * 1024
 # zones read on any artwork colour. It is part of the placed footprint.
 QUIET_MM = 1.0
 
+# The QR that carries the code's token. Its size includes the 4-module quiet zone every QR needs,
+# and below 12 mm common phones stop reading it once it is printed on a pack.
+MIN_QR_MM = 12.0
+# Stands in for the verification address on proofs, so placement can be checked before the real
+# address exists. It is never used on a real print file.
+PROOF_VERIFY_BASE = "https://verify.invalid"
+PROOF_TOKEN = "PROOFPROOFPROOFPROOF"
+
 # Sheet printing: many labels per sheet, each with its own code. Sizes in mm.
 PAPERS = {"A4": (210.0, 297.0), "A3": (297.0, 420.0), "Letter": (215.9, 279.4)}
 MIN_GUTTER_MM = 10.0   # at least 1 cm between labels, for cutting
@@ -162,6 +170,10 @@ def validate_placement(placement: dict, pages: list[dict]) -> Optional[str]:
         return (f"The SecureCode ({block:.1f} mm square, including its white margin) would run off the page: keep it within "
                 f"{pages[page]['width_mm']} × {pages[page]['height_mm']} mm")
 
+    qr_problem = _check_qr(placement, pages[page], block)
+    if qr_problem:
+        return qr_problem
+
     # The seal band is optional, and sized to the artwork rather than fixed.
     band = placement.get("seam")
     if band:
@@ -179,6 +191,69 @@ def validate_placement(placement: dict, pages: list[dict]) -> Optional[str]:
             return too_small
         return band_clash(placement)
     return None
+
+
+def _overlap(ax, ay, aw, ah, bx, by, bw, bh) -> bool:
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def _check_qr(placement: dict, page: dict, block: float) -> Optional[str]:
+    """Why the QR can't be printed where it is placed, or None when it is fine (or absent)."""
+    qr = placement.get("qr")
+    if not qr:
+        return None
+    x, y, size = qr.get("x_mm"), qr.get("y_mm"), qr.get("size_mm")
+    if not all(isinstance(v, (int, float)) for v in (x, y, size)):
+        return "The QR code needs a position and a size in mm"
+    if size < MIN_QR_MM:
+        return f"The QR code must be at least {MIN_QR_MM:g} mm: smaller ones don't scan reliably once printed"
+    if x < 0 or y < 0 or x + size > page["width_mm"] + 1e-6 or y + size > page["height_mm"] + 1e-6:
+        return f"The QR code would run off the page: keep it within {page['width_mm']} × {page['height_mm']} mm"
+    if _overlap(x, y, size, size, placement["x_mm"], placement["y_mm"], block, block):
+        return "The QR code would print on top of the SecureCode: move one of them apart"
+    band = placement.get("seam")
+    if band and _overlap(x, y, size, size, band["x_mm"], band["y_mm"], band["width_mm"], band["height_mm"]):
+        return "The QR code would print on top of the seal band: move one of them apart"
+    return None
+
+
+def qr_text(token: str, base: Optional[str] = None) -> str:
+    """What the QR encodes. Upper-case, so it fits the compact alphanumeric QR mode: smaller
+    modules at the same size, which reads better. The verification server must treat the host and
+    the /Q/ path case-insensitively (tokens themselves are already upper-case)."""
+    return f"{(base or config.VERIFY_BASE_URL).rstrip('/')}/Q/{token}".upper()
+
+
+def draw_qr(c: rl_canvas.Canvas, token: str, left_pt: float, bottom_pt: float, size_mm: float,
+            base: Optional[str] = None) -> None:
+    """A QR for `token` in a white square, `size_mm` across including its quiet zone."""
+    from reportlab.graphics import renderPDF
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.lib.colors import CMYKColor
+
+    size_pt = size_mm * mm
+    c.saveState()
+    c.setFillColorCMYK(0, 0, 0, 0)   # paper white under the code, so it reads on any artwork
+    c.rect(left_pt, bottom_pt, size_pt, size_pt, stroke=0, fill=1)
+    widget = QrCodeWidget(qr_text(token, base), barLevel="M", barBorder=4, barFillColor=CMYKColor(0, 0, 0, 1))
+    x0, y0, x1, y1 = widget.getBounds()
+    drawing = Drawing(size_pt, size_pt, transform=[size_pt / (x1 - x0), 0, 0, size_pt / (y1 - y0), 0, 0])
+    drawing.add(widget)
+    renderPDF.draw(drawing, c, left_pt, bottom_pt)
+    c.restoreState()
+
+
+def _draw_label_qr(c: rl_canvas.Canvas, pattern: dict, qr: dict, left_pt: float, top_pt: float) -> None:
+    """The QR for one label at a placement whose top-left is (left_pt, top_pt) on the canvas."""
+    token = pattern.get("token")
+    if not token:
+        raise ValueError("This label has no QR token (it was made before QR codes existed), so a placement "
+                         "with a QR can't be printed for it")
+    base = PROOF_VERIFY_BASE if pattern.get("proof") else None
+    if base is None and not config.VERIFY_BASE_URL:
+        raise ValueError("The verification address isn't set up yet (VERIFY_BASE_URL)")
+    draw_qr(c, token, left_pt, top_pt - qr["size_mm"] * mm, qr["size_mm"], base)
 
 
 def band_clash(placement: dict) -> Optional[str]:
@@ -254,7 +329,7 @@ def draw_secure_code(c: rl_canvas.Canvas, seed: int, pattern_png: str, left_pt: 
     draw_dm(rot, rx, ry, rw, rh, (right_dm_mods[1], right_dm_mods[0]), "right")
 
 
-def _overlay_page(page: PageObject, placement: dict, seed: int, pattern_png: str) -> PageObject:
+def _overlay_page(page: PageObject, placement: dict, pattern: dict, pattern_png: str) -> PageObject:
     """A transparent page, the same size as `page`, carrying one SecureCode at the placement."""
     media_w, media_h = float(page.mediabox.width), float(page.mediabox.height)
     box_left, box_bottom, _, box_h = _box(page)
@@ -272,8 +347,13 @@ def _overlay_page(page: PageObject, placement: dict, seed: int, pattern_png: str
     if backing:
         c.setFillColorCMYK(0, 0, 0, 0)  # paper white: knocks out the artwork under the code
         c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
-    draw_secure_code(c, seed, pattern_png, -code_pt / 2, -code_pt / 2, size_mm)
+    draw_secure_code(c, pattern["seed"], pattern_png, -code_pt / 2, -code_pt / 2, size_mm)
     c.restoreState()
+
+    qr = placement.get("qr")
+    if qr:
+        _draw_label_qr(c, pattern, qr, box_left - float(page.mediabox.left) + qr["x_mm"] * mm,
+                       box_bottom - float(page.mediabox.bottom) + box_h - qr["y_mm"] * mm)
 
     # The seal band, when the artwork carries one. Same on every label — it asks whether the
     # pack has been opened, which has nothing to do with which label this is.
@@ -366,6 +446,10 @@ def build_sheet_pdf(artwork_path: str, placement: dict, sheet: dict, patterns: I
                     c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
                 draw_secure_code(c, pattern["seed"], png, -code_pt / 2, -code_pt / 2, size_mm)
                 c.restoreState()
+                if placement.get("qr"):
+                    qr = placement["qr"]
+                    _draw_label_qr(c, pattern, qr, (left_mm + qr["x_mm"] * scale) * mm,
+                                   (layout["paper_height_mm"] - top_mm - qr["y_mm"] * scale) * mm)
                 # The seal band is artwork, not a fixed-size security element, so it scales
                 # with the label. The measurement is scale-free — slip is read against the
                 # bar pitch — so a scaled band still reads; `fits` guards it getting too small.
@@ -409,7 +493,7 @@ def build_print_pdf(artwork_path: str, placement: dict, patterns: Iterable[dict]
                 page.mediabox = RectangleObject(source.mediabox)
                 page.merge_page(source)
                 if index == placement["page"]:
-                    page.merge_translated_page(_overlay_page(source, placement, pattern["seed"], png),
+                    page.merge_translated_page(_overlay_page(source, placement, pattern, png),
                                                float(source.mediabox.left), float(source.mediabox.bottom))
                 for name in ("/TrimBox", "/BleedBox", "/ArtBox", "/CropBox"):
                     if name in source:

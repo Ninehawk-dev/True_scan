@@ -5,7 +5,13 @@ Roles
                 the environment (GODMODE_USERNAME / GODMODE_PASSWORD_HASH), never code.
   brand_admin   one brand's dashboard, including its team.
   brand_member  one brand's dashboard, limited to the permissions granted.
-  partner       a printing partner company: artwork and print files only.
+  vendor_admin  a printing vendor's lead: accepts jobs, downloads print files, declares what was
+                printed, closes jobs, manages presses and its own operators.
+  vendor_operator  a vendor's floor staff: can see their vendor's jobs and declare rejected or
+                voided labels. Cannot download print files.
+
+Brand admins and vendor admins (and Godmode, when it has a code secret) sign in with a password and
+then an authenticator code; see mfa.py.
 
 The admin UI and lab are same-origin and use an HttpOnly session cookie. The
 brand dashboard is a separate site and sends the same token as a Bearer header.
@@ -21,7 +27,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 import audit
+import authz
 import config
+import mfa
 import ratelimit
 from database import get_db, get_next_id
 from netutil import client_ip
@@ -29,6 +37,10 @@ from observability import error_response
 
 SESSION_COOKIE = "ts_session"
 PERMISSIONS = ("labels", "scans", "warranties", "offers")
+BRAND_ROLES = ("brand_admin", "brand_member")
+VENDOR_ROLES = ("vendor_admin", "vendor_operator")
+MFA_CHALLENGE_MINUTES = 5
+_PRIVATE_FIELDS = ("_id", "password_hash", "totp_secret_enc", "totp_pending_enc", "totp_last_step")
 
 GODMODE_ID = "godmode"
 
@@ -74,7 +86,7 @@ def _godmode_account() -> dict:
 def public_account(account: dict) -> dict:
     """An account as it may leave the server: no password hash, datetimes as ISO strings (JSON-safe)."""
     return {k: (v.isoformat() if isinstance(v, datetime) else v)
-            for k, v in account.items() if k not in ("_id", "password_hash")}
+            for k, v in account.items() if k not in _PRIVATE_FIELDS}
 
 
 def with_brand_name(account: dict) -> dict:
@@ -86,10 +98,15 @@ def with_brand_name(account: dict) -> dict:
 
 
 def create_account(*, username: str, password: str, role: str, brand_id: Optional[int], name: Optional[str] = None,
-                   company: Optional[str] = None, permissions: Optional[list] = None, created_by=None) -> dict:
+                   company: Optional[str] = None, permissions: Optional[list] = None, created_by=None,
+                   vendor_id: Optional[int] = None) -> dict:
     """A new database account. It must change its starting password at first sign-in."""
-    if role not in ("brand_admin", "brand_member", "partner"):
+    if role not in BRAND_ROLES + VENDOR_ROLES:
         raise HTTPException(422, "Unknown role")
+    if role in VENDOR_ROLES and vendor_id is None:
+        raise HTTPException(422, "A vendor account needs a vendor")
+    if role in BRAND_ROLES and brand_id is None:
+        raise HTTPException(422, "A brand account needs a brand")
     if len(password) < 10:
         raise HTTPException(422, "Passwords need at least 10 characters")
     key = username.strip().lower()
@@ -100,7 +117,8 @@ def create_account(*, username: str, password: str, role: str, brand_id: Optiona
         raise HTTPException(409, "That username is already taken")
     account = {
         "id": get_next_id("accounts"), "username": key, "name": name, "company": company, "role": role,
-        "brand_id": brand_id, "permissions": [p for p in (permissions or []) if p in PERMISSIONS],
+        "brand_id": brand_id, "vendor_id": vendor_id,
+        "permissions": [p for p in (permissions or []) if p in PERMISSIONS],
         "password_hash": hash_password(password), "must_change_password": True,
         "created_at": datetime.utcnow(), "created_by": created_by,
     }
@@ -125,7 +143,8 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_session(account: dict) -> str:
+def create_session(account: dict, mfa: bool = False) -> str:
+    """A signed-in session. `mfa` records that an authenticator code was just entered (see mfa.py)."""
     token = secrets.token_urlsafe(32)
     now = datetime.utcnow()
     get_db().sessions.insert_one({
@@ -133,8 +152,28 @@ def create_session(account: dict) -> str:
         "account_id": account["id"],
         "created_at": now,
         "expires_at": now + timedelta(hours=config.SESSION_TTL_HOURS),
+        "mfa_at": now if mfa else None,
     })
     return token
+
+
+def create_mfa_challenge(account: dict) -> str:
+    """A short-lived ticket for "password was right, now send the code". It is not a session:
+    account_for_token refuses it, so it opens nothing."""
+    token = secrets.token_urlsafe(32)
+    now = datetime.utcnow()
+    get_db().sessions.insert_one({
+        "token_hash": _token_hash(token), "account_id": account["id"], "stage": "mfa",
+        "created_at": now, "expires_at": now + timedelta(minutes=MFA_CHALLENGE_MINUTES),
+    })
+    return token
+
+
+def account_by_id(account_id) -> Optional[dict]:
+    if account_id == GODMODE_ID:
+        return _godmode_account() if godmode_configured() else None
+    account = get_db().accounts.find_one({"id": account_id}, {"_id": 0})
+    return public_account(account) if account else None
 
 
 def end_session(token: Optional[str]) -> None:
@@ -152,10 +191,13 @@ def account_for_token(token: Optional[str]) -> Optional[dict]:
     if session["expires_at"] < datetime.utcnow():
         db.sessions.delete_one({"token_hash": session["token_hash"]})
         return None
-    if session["account_id"] == GODMODE_ID:
-        return _godmode_account() if godmode_configured() else None
-    account = db.accounts.find_one({"id": session["account_id"]}, {"_id": 0})
-    return public_account(account) if account else None
+    if session.get("stage") == "mfa":
+        return None   # a half-finished sign-in is not a session
+    account = account_by_id(session["account_id"])
+    if account is None:
+        return None
+    # When the last authenticator code was entered in this session (a datetime), for step-up.
+    return {**account, "mfa_at": session.get("mfa_at")}
 
 
 def request_token(request: Request) -> Optional[str]:
@@ -193,13 +235,17 @@ def _record_login_failure(username: str, ip: Optional[str]) -> None:
 
 # What the public shopper webapp needs, and nothing more.
 _PUBLIC_PATHS = {"/api/health", "/health", "/favicon.ico", "/login", "/logout",
-                 "/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/auth/password"}
+                 "/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/auth/password",
+                 "/api/auth/mfa/verify"}
+# All an admin can reach until their authenticator is set up.
+_ENROL_PATHS = {"/api/auth/mfa/enrol", "/api/auth/mfa/confirm"}
 _PUBLIC_POSTS = {"/api/verify", "/api/reports", "/api/warranties"}
 _PUBLIC_GET_PREFIXES = ("/api/products/", "/api/recalls/")
 # Admin UI code and styles, not data. Calibration and publishing carry their own passcode.
 _PUBLIC_PREFIXES = ("/static/", "/api/calibration/", "/api/publish/", "/api/seam/")
-# Brand dashboard and partner APIs check roles per endpoint.
-_SIGNED_IN_PREFIXES = ("/api/brand/", "/api/partner/")
+# Brand dashboard and vendor APIs check roles per endpoint. /api/partner/ is the old name of
+# /api/vendor/ and is kept for dashboards that haven't been updated yet.
+_SIGNED_IN_PREFIXES = ("/api/brand/", "/api/vendor/", "/api/partner/", "/api/auth/mfa/")
 
 
 def is_public(method: str, path: str) -> bool:
@@ -258,6 +304,8 @@ def install_auth(app: FastAPI) -> None:
         # routes (public above) work until it's changed.
         if account.get("must_change_password"):
             return error_response(request, 403, "Change your temporary password first", "password_change_required")
+        if mfa.required_for(account) and not mfa.is_enrolled(account) and path not in _ENROL_PATHS:
+            return error_response(request, 403, "Set up your authenticator app to continue", "mfa_enrolment_required")
         if not path.startswith(_SIGNED_IN_PREFIXES) and account["role"] != "godmode":
             return error_response(request, 403, "This needs Godmode access")
         return await call_next(request)
@@ -289,13 +337,87 @@ def login(body: LoginBody, request: Request):
         audit.record(request, "auth.login.failed", key, actor={"username": key})
         raise HTTPException(401, "Wrong username or password.")
     ratelimit.clear(f"login-user:{key}", _WINDOW_S)
+    if mfa.required_for(account) and mfa.is_enrolled(account):
+        # Right password; no session yet. The code comes next, with this ticket.
+        return {"mfa_required": True, "mfa_token": create_mfa_challenge(account)}
     audit.record(request, "auth.login", key, actor=account)
-    token = create_session(account)
+    return _signed_in(request, account, create_session(account))
+
+
+def _signed_in(request: Request, account: dict, token: str) -> JSONResponse:
     response = JSONResponse({"token": token, "account": with_brand_name(account)})
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(SESSION_COOKIE, token, max_age=config.SESSION_TTL_HOURS * 3600,
                         httponly=True, secure=secure, samesite="lax", path="/")
     return response
+
+
+class MfaVerifyBody(BaseModel):
+    mfa_token: str
+    code: str
+
+
+@router.post("/api/auth/mfa/verify")
+def mfa_verify(body: MfaVerifyBody, request: Request):
+    """Second step of sign-in: the ticket from the password step, plus a code from the app."""
+    ratelimit.enforce(request, "mfa-verify", 30, 5 * 60)
+    db = get_db()
+    ticket = db.sessions.find_one({"token_hash": _token_hash(body.mfa_token), "stage": "mfa"})
+    if not ticket or ticket["expires_at"] < datetime.utcnow():
+        raise HTTPException(401, "That sign-in expired. Start again.")
+    account = account_by_id(ticket["account_id"])
+    if account is None:
+        raise HTTPException(401, "That sign-in expired. Start again.")
+    if not mfa.check_code(account, body.code):
+        audit.record(request, "auth.mfa.failed", account["username"], actor=account)
+        raise HTTPException(401, "That code didn't work. Check the code and your phone's clock, then try again.")
+    db.sessions.delete_one({"token_hash": ticket["token_hash"]})
+    audit.record(request, "auth.login", account["username"], actor=account, after={"mfa": True})
+    return _signed_in(request, account, create_session(account, mfa=True))
+
+
+@router.post("/api/auth/mfa/enrol")
+def mfa_enrol(request: Request):
+    account = current_account(request)
+    if account is None:
+        raise HTTPException(401, "Sign in required")
+    return mfa.begin_enrolment(account)
+
+
+class MfaCodeBody(BaseModel):
+    code: str
+
+
+def _mark_session_mfa(request: Request) -> None:
+    token = request_token(request)
+    if token:
+        get_db().sessions.update_one({"token_hash": _token_hash(token)}, {"$set": {"mfa_at": datetime.utcnow()}})
+
+
+@router.post("/api/auth/mfa/confirm")
+def mfa_confirm(body: MfaCodeBody, request: Request):
+    account = current_account(request)
+    if account is None:
+        raise HTTPException(401, "Sign in required")
+    if not mfa.confirm_enrolment(account, body.code):
+        raise HTTPException(401, "That code didn't match. Check the code and your phone's clock, then try again.")
+    _mark_session_mfa(request)
+    audit.record(request, "auth.mfa.enrolled", account["username"])
+    return {"ok": True}
+
+
+@router.post("/api/auth/mfa/stepup")
+def mfa_stepup(body: MfaCodeBody, request: Request):
+    """Enter a fresh code to unlock the actions that ask for one (see mfa.require_step_up)."""
+    account = current_account(request)
+    if account is None:
+        raise HTTPException(401, "Sign in required")
+    if not mfa.required_for(account) or not mfa.is_enrolled(account):
+        return {"ok": True}
+    if not mfa.check_code(account, body.code):
+        raise HTTPException(401, "That code didn't work. Check the code and your phone's clock, then try again.")
+    _mark_session_mfa(request)
+    return {"ok": True}
 
 
 @router.post("/api/auth/logout")
@@ -343,7 +465,12 @@ def me(request: Request):
     account = current_account(request)
     if account is None:
         raise HTTPException(401, "Sign in required")
-    return with_brand_name(account)
+    shown = with_brand_name(account)
+    if shown.get("vendor_id") is not None:
+        vendor = get_db().vendors.find_one({"id": shown["vendor_id"]}, {"_id": 0, "name": 1})
+        shown = {**shown, "vendor_name": vendor.get("name") if vendor else None}
+    return {**shown, "mfa_required": mfa.required_for(account), "mfa_enrolled": mfa.is_enrolled(account),
+            "permissions_granted": authz.permissions_of(account)}
 
 
 @router.get("/login", response_class=HTMLResponse)
