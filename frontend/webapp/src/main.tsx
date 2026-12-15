@@ -8,7 +8,11 @@ import { defaultService } from './services/defaultService';
 import { isCalibratedDemo } from './services/demoMode';
 import { VerificationServiceProvider } from './services/VerificationServiceProvider';
 
-const router = createBrowserRouter(routes, { future: routerFuture });
+// BASE_URL is '/' normally; when the app is built to live under a sub-path (e.g. --base=/shop/) the router follows it.
+const router = createBrowserRouter(routes, {
+  future: routerFuture,
+  basename: import.meta.env.BASE_URL.replace(/\/+$/, '') || '/',
+});
 
 // Normally the shopper's own service. In calibrated demo mode the same screens run against the
 // calibration instead — nothing about the screens themselves changes.
