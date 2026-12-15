@@ -35,9 +35,10 @@ export interface Offer {
   ctaUrl?: string;
 }
 
-export type LocationStatus = 'shared' | 'declined' | 'unavailable';
+/** `declined`: the shopper said no. `timeout`: the phone gave no position in time. `unavailable`: no GPS at all. */
+export type LocationStatus = 'shared' | 'declined' | 'unavailable' | 'timeout';
 
-/** Where a scan happened, or why that isn't known. Asked once per device. */
+/** Where a scan happened, or why that isn't known. Asked on every scan. */
 export interface LocationReading {
   status: LocationStatus;
   position?: { lat: number; lng: number; accuracyM: number };

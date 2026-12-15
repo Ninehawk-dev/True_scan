@@ -1,32 +1,84 @@
-import { useCallback, useEffect, useState } from 'react';
-import { locationConsentSettled, needsLocationConsent, requestLocationPermission, setLocationChoice } from '../lib/location';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { locationPermission, locationSupported, skipLocation, startLocationFix } from '../lib/location';
 
-export type ConsentState = 'checking' | 'ask' | 'done';
+/**
+ * checking: asking the browser what it already knows. ask: explain, then let the shopper allow.
+ * waiting: the browser's own question is open. help: it did not work, with the way to fix it. ready: go on.
+ */
+export type ConsentState = 'checking' | 'ask' | 'waiting' | 'help' | 'ready';
+export type ConsentFailure = 'denied' | 'timeout' | 'unavailable';
 
-/** The once-per-device location question, as a small state machine. */
+/**
+ * The location question, asked again on every scan until the browser has it allowed. It is never
+ * remembered as "no": the shopper can go on without location, but is asked again next time.
+ */
 export function useLocationConsent() {
-  const [state, setState] = useState<ConsentState>(() => (locationConsentSettled() ? 'done' : 'checking'));
+  // With no location on the device there is nothing to ask, so scanning starts at once.
+  const [state, setState] = useState<ConsentState>(() => (locationSupported() ? 'checking' : 'ready'));
+  const [failure, setFailure] = useState<ConsentFailure | null>(null);
+  const [skipped, setSkipped] = useState(false);
+  const alive = useRef(true);
 
   useEffect(() => {
-    if (state !== 'checking') return;
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const attempt = useCallback(async () => {
+    setState('waiting');
+    const reading = await startLocationFix();
+    if (!alive.current) return;
+    if (reading.status === 'shared') {
+      setFailure(null);
+      setSkipped(false);
+      setState('ready');
+      return;
+    }
+    setFailure(reading.status === 'declined' ? 'denied' : reading.status === 'timeout' ? 'timeout' : 'unavailable');
+    setState('help');
+  }, []);
+
+  useEffect(() => {
+    if (!locationSupported()) return;
     let active = true;
-    void needsLocationConsent().then((ask) => {
-      if (active) setState(ask ? 'ask' : 'done');
+    void locationPermission().then((permission) => {
+      if (!active) return;
+      if (permission === 'granted') {
+        void startLocationFix();
+        setState('ready');
+      } else if (permission === 'denied') {
+        // Allow can't open a question the browser has already closed: show how to reopen it.
+        setFailure('denied');
+        setState('help');
+      } else {
+        setState('ask');
+      }
     });
     return () => {
       active = false;
     };
-  }, [state]);
-
-  const allow = useCallback(() => {
-    requestLocationPermission();
-    setState('done');
   }, []);
 
-  const decline = useCallback(() => {
-    setLocationChoice('declined');
-    setState('done');
+  // Back from the phone's settings with location now allowed: carry on without another tap.
+  useEffect(() => {
+    if (state !== 'help') return;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      void locationPermission().then((permission) => {
+        if (permission === 'granted' && alive.current) void attempt();
+      });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [state, attempt]);
+
+  const skip = useCallback(() => {
+    skipLocation();
+    setSkipped(true);
+    setState('ready');
   }, []);
 
-  return { state, allow, decline };
+  return { state, failure, skipped, allow: attempt, retry: attempt, skip };
 }

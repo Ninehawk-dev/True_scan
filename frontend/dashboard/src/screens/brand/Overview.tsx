@@ -136,6 +136,12 @@ export default function Overview() {
               <span className="v">{formatNumber(d.kpis.scans)}</span>
               <span className="d">
                 {formatNumber(d.kpis.labels_scanned)} label{d.kpis.labels_scanned === 1 ? '' : 's'} scanned
+                {d.kpis.scans_without_location ? (
+                  <>
+                    {' · '}
+                    <Link to="/brand/scans">{formatNumber(d.kpis.scans_without_location)} without location</Link>
+                  </>
+                ) : null}
               </span>
             </div>
             <div className="kpi">

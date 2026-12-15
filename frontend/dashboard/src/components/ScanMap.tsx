@@ -61,7 +61,7 @@ export default function ScanMap({ points, short = false, showAccuracy = false }:
   if (points.length === 0) {
     return (
       <div className={`map${short ? ' short' : ''}`}>
-        <div className="map-empty">No scans with a shared location yet. Shoppers are asked once per device whether to share it.</div>
+        <div className="map-empty">No scans with a shared location yet. Shoppers are asked to share their location on every scan.</div>
       </div>
     );
   }

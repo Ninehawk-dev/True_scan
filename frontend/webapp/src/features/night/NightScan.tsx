@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LocationConsent } from '../LocationConsent';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -6,7 +6,7 @@ import { useLocationConsent } from '../../hooks/useLocationConsent';
 import { useVerificationService } from '../../hooks/useVerificationService';
 import { PHOTO_CODE, setPendingCapture } from '../../lib/captureStore';
 import { normalizeCode } from '../../lib/code';
-import { locationChoice, requestLocationPermission, startLocationFix } from '../../lib/location';
+import { startLocationFix } from '../../lib/location';
 import { NightTopBar } from './NightTopBar';
 import { useNightShell } from './useNightShell';
 
@@ -23,7 +23,7 @@ export function NightScan() {
   const service = useVerificationService();
   const photoMode = service.mode === 'photo';
   const consent = useLocationConsent();
-  const [locationOff, setLocationOff] = useState(false);
+  const { skipped } = consent;
   useNightShell();
 
   const goToManual = useCallback(() => navigate('/scan/manual'), [navigate]);
@@ -34,27 +34,28 @@ export function NightScan() {
   const handlePhoto = useCallback(
     (photo: Blob) => {
       setPendingCapture(photo);
+      // A fresh position for this very scan (the browser hands back a recent one at once).
+      if (!skipped) void startLocationFix();
       navigate(`/verify/${PHOTO_CODE}`);
     },
-    [navigate],
+    [navigate, skipped],
   );
-
-  // Once the device's answer is known, start the GPS fix so it's ready by upload.
-  useEffect(() => {
-    if (!photoMode || consent.state !== 'done') return;
-    setLocationOff(locationChoice() === 'declined');
-    startLocationFix();
-  }, [photoMode, consent.state]);
 
   const title = photoMode ? 'Scan the SecureCode' : 'Scan product code';
 
-  if (photoMode && consent.state !== 'done') {
+  if (photoMode && consent.state !== 'ready') {
     return (
       <div className="night">
         <NightTopBar title={title} />
         <div className="night-body night-camera">
-          {consent.state === 'ask' ? (
-            <LocationConsent onAllow={consent.allow} onDecline={consent.decline} />
+          {consent.state === 'ask' || consent.state === 'waiting' || consent.state === 'help' ? (
+            <LocationConsent
+              state={consent.state}
+              failure={consent.failure}
+              onAllow={() => void consent.allow()}
+              onRetry={() => void consent.retry()}
+              onSkip={consent.skip}
+            />
           ) : (
             <p role="status" className="night-empty">
               Getting ready…
@@ -69,17 +70,10 @@ export function NightScan() {
     <div className="night">
       <NightTopBar title={title} />
       <div className="night-body night-camera">
-        {photoMode && locationOff && (
+        {photoMode && skipped && (
           <div className="night-card night-row">
-            <span className="night-note">Location is off on this phone. You can still check your product.</span>
-            <button
-              type="button"
-              className="night-link"
-              onClick={() => {
-                requestLocationPermission();
-                setLocationOff(false);
-              }}
-            >
+            <span className="night-note">This scan will go without a location. You can still check your product.</span>
+            <button type="button" className="night-link" onClick={() => void consent.retry()}>
               Turn on
             </button>
           </div>

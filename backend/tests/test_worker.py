@@ -23,6 +23,31 @@ def test_anchor_job_writes_the_newest_audit_hash(db):
     assert db.jobs.find_one({"type": "audit.anchor"})["result"]["seq"] == 1
 
 
+def test_old_scan_locations_are_cleared_after_twelve_months_but_the_scan_stays(db):
+    now = datetime(2026, 12, 16, 9, 0)
+    here = {"lat": 22.7, "lng": 75.8, "accuracy_m": 8}
+    db.verifications.insert_many([
+        {"id": 1, "created_at": now - timedelta(days=400), "location": dict(here), "location_status": "shared", "verdict": "AUTHENTIC"},
+        {"id": 2, "created_at": now - timedelta(days=30), "location": dict(here), "location_status": "shared", "verdict": "AUTHENTIC"},
+        {"id": 3, "created_at": now - timedelta(days=500), "location": None, "location_status": "declined", "verdict": "AUTHENTIC"},
+    ])
+    assert worker.clear_old_locations(now) == 1
+    old, recent, refused = (db.verifications.find_one({"id": i}) for i in (1, 2, 3))
+    assert old["location"] is None and old["location_status"] == "expired" and old["verdict"] == "AUTHENTIC"
+    assert recent["location"] == here and recent["location_status"] == "shared"
+    assert refused["location_status"] == "declined"      # nothing to clear, and its reason is kept
+    assert worker.clear_old_locations(now) == 0
+
+
+def test_the_cleanup_is_queued_once_a_day(db):
+    now = datetime(2026, 1, 1, 10, 15)
+    worker.schedule_recurring(now)
+    worker.schedule_recurring(now + timedelta(hours=3))
+    assert db.jobs.count_documents({"type": "scans.clear_old_locations"}) == 1
+    worker.schedule_recurring(now + timedelta(days=1))
+    assert db.jobs.count_documents({"type": "scans.clear_old_locations"}) == 2
+
+
 def test_idle_worker_reports_nothing_to_do(db):
     assert worker.run_once("test-worker") is False
 

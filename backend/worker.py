@@ -11,7 +11,7 @@ import logging
 import os
 import socket
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable, Optional
 
 import config
@@ -43,11 +43,32 @@ def _close_job(payload: dict) -> dict:
     return print_api.close_job_now(payload["job_id"], payload.get("by"))
 
 
+LOCATION_KEEP_DAYS = 365   # the shopper app tells people a scan's location is kept for 12 months
+
+
+def clear_old_locations(now: Optional[datetime] = None) -> int:
+    """Remove the GPS position from scans older than the promised 12 months. The scan itself (verdict,
+    label, time) stays; only where it happened is dropped. Returns how many scans were cleared."""
+    from database import get_db
+    cutoff = (now or datetime.utcnow()) - timedelta(days=LOCATION_KEEP_DAYS)
+    result = get_db().verifications.update_many(
+        {"created_at": {"$lt": cutoff}, "location": {"$ne": None}},
+        {"$set": {"location": None, "location_status": "expired"}},
+    )
+    return result.modified_count
+
+
+@handler("scans.clear_old_locations")
+def _clear_old_locations(payload: dict) -> dict:
+    return {"cleared": clear_old_locations()}
+
+
 def schedule_recurring(now: Optional[datetime] = None) -> None:
-    """Queue the jobs that repeat. The idempotency key names the hour, so asking again within the
-    same hour (from this worker or another) queues nothing new."""
+    """Queue the jobs that repeat. The idempotency key names the hour (or the day), so asking again
+    within it (from this worker or another) queues nothing new."""
     now = now or datetime.utcnow()
     jobqueue.enqueue("audit.anchor", idempotency_key=f"audit.anchor:{now:%Y%m%d%H}")
+    jobqueue.enqueue("scans.clear_old_locations", idempotency_key=f"scans.clear_old_locations:{now:%Y%m%d}")
 
 
 def run_once(worker_id: str) -> bool:

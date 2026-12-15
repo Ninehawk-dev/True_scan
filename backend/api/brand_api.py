@@ -85,11 +85,13 @@ def _km(a: dict, b: dict) -> float:
 
 def clean_location(lat: Optional[float], lng: Optional[float], accuracy_m: Optional[float],
                    status: str) -> tuple[Optional[dict], str]:
-    """A scan's GPS position as stored, and its status: shared, declined, unavailable or unknown."""
+    """A scan's GPS position as stored, and its status: shared, declined, unavailable, timeout or unknown.
+    `timeout` means the shopper's phone did not give a position in time; it is kept apart from `declined`
+    (the shopper said no) so a brand can tell a refusal from a phone with a weak signal."""
     if lat is not None and lng is not None and -90 <= lat <= 90 and -180 <= lng <= 180 and not (lat == 0 and lng == 0):
         accuracy = round(accuracy_m) if accuracy_m is not None and 0 <= accuracy_m <= 100_000 else None
         return {"lat": round(lat, 6), "lng": round(lng, 6), "accuracy_m": accuracy}, "shared"
-    return None, status if status in ("declined", "unavailable") else "unknown"
+    return None, status if status in ("declined", "unavailable", "timeout") else "unknown"
 
 
 # ── Copied-label alerts ───────────────────────────────────────────────────
@@ -206,6 +208,7 @@ def overview(request: Request, brand_id: Optional[int] = Query(None), days: int 
             "suspicious": sum(s.get("verdict") == "SUSPICIOUS" for s in scans),
             "counterfeit": sum(s.get("verdict") == "COUNTERFEIT" for s in scans),
             "labels_scanned": len({s.get("pattern_id") for s in scans if s.get("pattern_id") is not None}),
+            "scans_without_location": sum(not s.get("location") for s in scans),
             "open_reports": sum(r.get("status", "new") != "closed" for r in reports),
             "new_warranties": sum(w["created_at"] >= since for w in warranties),
         },

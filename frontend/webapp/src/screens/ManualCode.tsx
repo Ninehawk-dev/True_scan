@@ -12,6 +12,7 @@ import { useVerificationService } from '../hooks/useVerificationService';
 import { PHOTO_CODE, setPendingCapture } from '../lib/captureStore';
 import { normalizeCode } from '../lib/code';
 import { cx } from '../lib/cx';
+import { startLocationFix } from '../lib/location';
 import { demoCodes } from '../services/verificationService';
 
 export function ManualCode() {
@@ -40,13 +41,19 @@ export function ManualCode() {
 
   // Engine-backed: SecureCode labels have no printed code to type, so the
   // fallback for a camera that won't cooperate is uploading a photo.
-  if (photoMode && consent.state !== 'done') {
+  if (photoMode && consent.state !== 'ready') {
     return (
       <>
         <TopBar title="Upload a photo" />
         <div className="flex-1 px-[18px] pb-3 pt-[18px]">
-          {consent.state === 'ask' ? (
-            <LocationConsent onAllow={consent.allow} onDecline={consent.decline} />
+          {consent.state === 'ask' || consent.state === 'waiting' || consent.state === 'help' ? (
+            <LocationConsent
+              state={consent.state}
+              failure={consent.failure}
+              onAllow={() => void consent.allow()}
+              onRetry={() => void consent.retry()}
+              onSkip={consent.skip}
+            />
           ) : (
             <p role="status" className="text-[0.8rem] text-muted">
               Getting ready…
@@ -79,6 +86,7 @@ export function ManualCode() {
                 event.target.value = '';
                 if (!file) return;
                 setPendingCapture(file);
+                if (!consent.skipped) void startLocationFix();
                 navigate(`/verify/${PHOTO_CODE}`);
               }}
             />

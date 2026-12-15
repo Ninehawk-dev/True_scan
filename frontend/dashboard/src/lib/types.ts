@@ -208,6 +208,8 @@ export interface Overview {
     suspicious: number;
     counterfeit: number;
     labels_scanned: number;
+    /** Scans in the period that carry no position (the shopper said no, or the phone gave none). */
+    scans_without_location?: number;
     open_reports: number;
     new_warranties: number;
   };

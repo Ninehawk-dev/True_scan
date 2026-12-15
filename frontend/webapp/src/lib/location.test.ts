@@ -1,17 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  locationChoice,
-  locationConsentSettled,
-  locationForScan,
-  needsLocationConsent,
-  requestLocationPermission,
-  setLocationChoice,
-} from './location';
+import { locationForScan, locationPermission, skipLocation, startLocationFix } from './location';
 
 const originalGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
 const originalPermissions = Object.getOwnPropertyDescriptor(navigator, 'permissions');
 
-function stubGps(outcome: 'success' | 'denied', permission: PermissionState = 'prompt') {
+type Outcome = 'success' | 'denied' | 'timeout' | 'unavailable' | 'never';
+
+function stubGps(outcome: Outcome, permission: PermissionState | 'throws' = 'prompt') {
   let prompts = 0;
   Object.defineProperty(navigator, 'geolocation', {
     configurable: true,
@@ -20,15 +15,21 @@ function stubGps(outcome: 'success' | 'denied', permission: PermissionState = 'p
         prompts++;
         if (outcome === 'success') {
           ok({ coords: { latitude: 22.719568, longitude: 75.857727, accuracy: 8.4 } } as GeolocationPosition);
-        } else {
-          fail({ code: 1, PERMISSION_DENIED: 1 } as GeolocationPositionError);
+        } else if (outcome === 'denied') {
+          fail({ code: 1 } as GeolocationPositionError);
+        } else if (outcome === 'timeout') {
+          fail({ code: 3 } as GeolocationPositionError);
+        } else if (outcome === 'unavailable') {
+          fail({ code: 2 } as GeolocationPositionError);
         }
       },
     },
   });
   Object.defineProperty(navigator, 'permissions', {
     configurable: true,
-    value: { query: () => Promise.resolve({ state: permission }) },
+    value: {
+      query: () => (permission === 'throws' ? Promise.reject(new Error('unsupported')) : Promise.resolve({ state: permission })),
+    },
   });
   return () => prompts;
 }
@@ -40,42 +41,53 @@ afterEach(() => {
   }
 });
 
-describe('location, asked once per device', () => {
-  it('never asks on a device without GPS', async () => {
-    expect(locationConsentSettled()).toBe(true);
-    expect(await needsLocationConsent()).toBe(false);
+describe('location, asked on every scan', () => {
+  it('has nothing to ask on a phone without location', async () => {
+    expect(await locationPermission()).toBe('unsupported');
     expect(await locationForScan(50)).toEqual({ status: 'unavailable' });
   });
 
-  it('asks the first time, then shares every scan without asking again', async () => {
+  it("reports the browser's answer, and treats a browser that can't say as not yet asked", async () => {
+    stubGps('success', 'granted');
+    expect(await locationPermission()).toBe('granted');
+    stubGps('success', 'denied');
+    expect(await locationPermission()).toBe('denied');
+    stubGps('success', 'throws');
+    expect(await locationPermission()).toBe('prompt');
+  });
+
+  it('shares the position for the scan that started the fix', async () => {
     stubGps('success');
-    expect(await needsLocationConsent()).toBe(true);
-    requestLocationPermission();
-    expect(await locationForScan(200)).toEqual({ status: 'shared', position: { lat: 22.719568, lng: 75.857727, accuracyM: 8 } });
-    expect(locationChoice()).toBe('allowed');
-    expect(locationConsentSettled()).toBe(true);
-    expect(await needsLocationConsent()).toBe(false);
+    expect(await startLocationFix()).toEqual({ status: 'shared', position: { lat: 22.719568, lng: 75.857727, accuracyM: 8 } });
     expect((await locationForScan(200)).status).toBe('shared');
   });
 
-  it('remembers "scan without location" and never reads GPS', async () => {
+  it('keeps no memory of a refusal: the next scan asks again', async () => {
+    const prompts = stubGps('denied');
+    expect(await startLocationFix()).toEqual({ status: 'declined' });
+    expect(await startLocationFix()).toEqual({ status: 'declined' });
+    expect(prompts()).toBe(2);
+  });
+
+  it('tells a phone that gave no position apart from a shopper who said no', async () => {
+    stubGps('timeout');
+    expect(await startLocationFix()).toEqual({ status: 'timeout' });
+    stubGps('unavailable');
+    expect(await startLocationFix()).toEqual({ status: 'unavailable' });
+  });
+
+  it('records "continue without location" as declined for that scan only, without reading GPS', async () => {
     const prompts = stubGps('success');
-    setLocationChoice('declined');
-    expect(await needsLocationConsent()).toBe(false);
+    skipLocation();
     expect(await locationForScan(200)).toEqual({ status: 'declined' });
     expect(prompts()).toBe(0);
+    // The skip was used up by that scan: the next one reads the position again.
+    expect((await locationForScan(200)).status).toBe('shared');
+    expect(prompts()).toBe(1);
   });
 
-  it('records a browser-level refusal as declined', async () => {
-    stubGps('denied');
-    requestLocationPermission();
-    expect(await locationForScan(200)).toEqual({ status: 'declined' });
-    expect(locationChoice()).toBe('declined');
-  });
-
-  it("follows the browser's existing answer instead of asking", async () => {
-    stubGps('success', 'granted');
-    expect(await needsLocationConsent()).toBe(false);
-    expect(locationChoice()).toBe('allowed');
+  it('stops waiting for a position that is slow to come and reports a timeout', async () => {
+    stubGps('never');
+    expect(await locationForScan(30)).toEqual({ status: 'timeout' });
   });
 });

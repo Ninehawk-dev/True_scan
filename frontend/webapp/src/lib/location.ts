@@ -1,66 +1,54 @@
 import type { LocationReading } from './types';
 
-export type LocationChoice = 'allowed' | 'declined';
+/** What the browser says about location for this site. `unsupported`: this phone has no location at all. */
+export type PermissionState = 'granted' | 'prompt' | 'denied' | 'unsupported';
 
-const CHOICE_KEY = 'truescan.locationChoice';
-
-/** How long an upload waits for a GPS fix before going ahead without one. */
-export const LOCATION_WAIT_MS = 4000;
-
-export function locationChoice(): LocationChoice | null {
-  try {
-    const value = localStorage.getItem(CHOICE_KEY);
-    return value === 'allowed' || value === 'declined' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-export function setLocationChoice(choice: LocationChoice): void {
-  try {
-    localStorage.setItem(CHOICE_KEY, choice);
-  } catch {
-    // Storage blocked: the notice may show again on this device.
-  }
-}
+/**
+ * How long to wait for the phone's position once it is allowed to give one. The clock starts after the
+ * shopper answers the browser's question, so reading the box does not use it up.
+ */
+export const LOCATION_FIX_MS = 8000;
+/** The longest a scan screen waits for a position that is still being fetched. */
+export const LOCATION_WAIT_MS = 10000;
+/** A backstop in case the browser never answers its own prompt. */
+const LOCATION_GIVE_UP_MS = 45000;
 
 const hasGeolocation = () => typeof navigator !== 'undefined' && 'geolocation' in navigator;
 
-/** True when nothing is left to ask: this device answered before, or it has no GPS at all. */
-export function locationConsentSettled(): boolean {
-  return locationChoice() !== null || !hasGeolocation();
-}
+/** False on a phone or browser with no location at all: there is nothing to ask. */
+export const locationSupported = hasGeolocation;
 
-/**
- * Whether to show the consent notice. It's shown once per device; if the
- * browser has already allowed or blocked location for this site, that answer
- * is remembered instead of asking.
- */
-export async function needsLocationConsent(): Promise<boolean> {
-  if (locationConsentSettled()) return false;
+/** The browser's answer for this site, without asking the shopper anything. */
+export async function locationPermission(): Promise<PermissionState> {
+  if (!hasGeolocation()) return 'unsupported';
   try {
     const status = await navigator.permissions.query({ name: 'geolocation' });
-    if (status.state === 'granted') {
-      setLocationChoice('allowed');
-      return false;
-    }
-    if (status.state === 'denied') {
-      setLocationChoice('declined');
-      return false;
-    }
+    return status.state;
   } catch {
-    // Permissions API unavailable: ask.
+    // Permissions API unavailable (older Safari): the only way to find out is to ask.
+    return 'prompt';
   }
-  return true;
 }
 
+// The browser's error codes. Spelled out because they are fixed by the standard and some test doubles omit the names.
+const DENIED = 1;
+const TIMED_OUT = 3;
+
+/** Read the phone's position. The browser asks the shopper first if it hasn't been told yet. */
 function readPosition(): Promise<LocationReading> {
   if (!hasGeolocation()) return Promise.resolve({ status: 'unavailable' });
-  if (locationChoice() !== 'allowed') return Promise.resolve({ status: 'declined' });
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (reading: LocationReading) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(backstop);
+      resolve(reading);
+    };
+    const backstop = setTimeout(() => finish({ status: 'timeout' }), LOCATION_GIVE_UP_MS);
     navigator.geolocation.getCurrentPosition(
       (position) =>
-        resolve({
+        finish({
           status: 'shared',
           position: {
             lat: position.coords.latitude,
@@ -68,37 +56,32 @@ function readPosition(): Promise<LocationReading> {
             accuracyM: Math.round(position.coords.accuracy),
           },
         }),
-      (error) => {
-        if (error.code === error.PERMISSION_DENIED) {
-          setLocationChoice('declined');
-          resolve({ status: 'declined' });
-        } else {
-          resolve({ status: 'unavailable' });
-        }
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+      (error) => finish({ status: error.code === DENIED ? 'declined' : error.code === TIMED_OUT ? 'timeout' : 'unavailable' }),
+      { enableHighAccuracy: true, timeout: LOCATION_FIX_MS, maximumAge: 60000 },
     );
   });
 }
 
 let pendingFix: Promise<LocationReading> | null = null;
 
-/** Start getting a position now, so it's ready by the time the photo uploads. */
-export function startLocationFix(): void {
+/** Start getting a position now (this is what makes the browser ask), so it is ready when the photo uploads. */
+export function startLocationFix(): Promise<LocationReading> {
   pendingFix = readPosition();
+  return pendingFix;
 }
 
-/** Remember "allowed" for this device and trigger the browser's own permission prompt. */
-export function requestLocationPermission(): void {
-  setLocationChoice('allowed');
-  startLocationFix();
+/** The shopper chose to go on without location for this scan. It is still recorded, as "declined". */
+export function skipLocation(): void {
+  pendingFix = Promise.resolve({ status: 'declined' });
 }
 
 /** The position for this scan, or why there isn't one, within `waitMs`. */
 export function locationForScan(waitMs = LOCATION_WAIT_MS): Promise<LocationReading> {
   const pending = pendingFix ?? readPosition();
   pendingFix = null;
-  const choice = locationChoice();
-  const fallback: LocationReading = { status: choice === 'declined' ? 'declined' : 'unavailable' };
-  return Promise.race([pending, new Promise<LocationReading>((resolve) => setTimeout(() => resolve(fallback), waitMs))]);
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<LocationReading>((resolve) => {
+    timer = setTimeout(() => resolve({ status: 'timeout' }), waitMs);
+  });
+  return Promise.race([pending, late]).finally(() => clearTimeout(timer));
 }

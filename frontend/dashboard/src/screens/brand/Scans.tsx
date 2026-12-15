@@ -13,8 +13,10 @@ type ScanPage = { total: number; scans: ScanRow[] };
 
 function locationText(row: ScanRow): string {
   if (row.location) return formatCoords(row.location.lat, row.location.lng, row.location.accuracy_m);
-  if (row.location_status === 'denied') return 'Shopper declined';
+  if (row.location_status === 'declined' || row.location_status === 'denied') return 'Shopper said no';
+  if (row.location_status === 'timeout') return 'Phone gave no position';
   if (row.location_status === 'unavailable') return 'Unavailable on device';
+  if (row.location_status === 'expired') return 'Removed after 12 months';
   return 'Not shared';
 }
 
@@ -234,7 +236,7 @@ export default function Scans() {
                     </td>
                     <td className="num">{formatConfidence(r.confidence)}</td>
                     <td className={r.location ? 'mono' : 'muted'}>
-                      {r.location ? locationText(r) : <Chip tone="neutral">{locationText(r)}</Chip>}
+                      {r.location ? locationText(r) : <Chip tone={['declined', 'denied', 'timeout'].includes(r.location_status) ? 'warn' : 'neutral'}>{locationText(r)}</Chip>}
                     </td>
                   </tr>
                 ))}
