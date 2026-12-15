@@ -13,7 +13,6 @@ brand dashboard is a separate site and sends the same token as a Bearer header.
 import hashlib
 import hmac
 import secrets
-import time
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -21,8 +20,12 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
+import audit
 import config
+import ratelimit
 from database import get_db, get_next_id
+from netutil import client_ip
+from observability import error_response
 
 SESSION_COOKIE = "ts_session"
 PERMISSIONS = ("labels", "scans", "warranties", "offers")
@@ -170,19 +173,20 @@ def current_account(request: Request) -> Optional[dict]:
 
 # ── Brute-force protection ────────────────────────────────────────────────
 
-_FAILED: dict[str, list[float]] = {}
-_MAX_FAILURES, _WINDOW_S = 10, 15 * 60
+# Failed sign-ins are counted in the database, not in this process's memory, so the limit holds
+# across several server instances and survives a restart. A username is locked out after 10
+# failures in 15 minutes; one address after 30 failures across any usernames.
+_USER_FAILURES, _IP_FAILURES, _WINDOW_S = 10, 30, 15 * 60
 
 
-def _too_many_failures(key: str) -> bool:
-    now = time.monotonic()
-    recent = [t for t in _FAILED.get(key, []) if now - t < _WINDOW_S]
-    _FAILED[key] = recent
-    return len(recent) >= _MAX_FAILURES
+def _login_blocked(username: str, ip: Optional[str]) -> bool:
+    return (ratelimit.peek(f"login-user:{username}", _USER_FAILURES, _WINDOW_S)
+            or ratelimit.peek(f"login-ip:{ip or 'unknown'}", _IP_FAILURES, _WINDOW_S))
 
 
-def _record_failure(key: str) -> None:
-    _FAILED.setdefault(key, []).append(time.monotonic())
+def _record_login_failure(username: str, ip: Optional[str]) -> None:
+    ratelimit.hit(f"login-user:{username}", _USER_FAILURES, _WINDOW_S)
+    ratelimit.hit(f"login-ip:{ip or 'unknown'}", _IP_FAILURES, _WINDOW_S)
 
 
 # ── Access rules ──────────────────────────────────────────────────────────
@@ -206,6 +210,29 @@ def is_public(method: str, path: str) -> bool:
     return method == "GET" and path.startswith(_PUBLIC_GET_PREFIXES)
 
 
+# Per address, per minute. A scan runs the whole image pipeline, so it is the tightest.
+_PUBLIC_POST_LIMITS = {"/api/verify": 20, "/api/reports": 10, "/api/warranties": 10}
+_OFFER_EVENT_LIMIT = 60
+
+
+def _limit_public_post(request: Request, path: str):
+    """429 response when this address has used up its allowance on an open endpoint, else None."""
+    if request.method != "POST":
+        return None
+    if path in _PUBLIC_POST_LIMITS:
+        bucket, limit = path, _PUBLIC_POST_LIMITS[path]
+    elif path.startswith("/api/offers/") and path.endswith("/events"):
+        bucket, limit = "/api/offers/events", _OFFER_EVENT_LIMIT
+    else:
+        return None
+    allowed, reset_in = ratelimit.hit(f"public:{bucket}:{client_ip(request) or 'unknown'}", limit, 60)
+    if allowed:
+        return None
+    response = error_response(request, 429, "Too many requests. Please wait a moment and try again.")
+    response.headers["Retry-After"] = str(reset_in)
+    return response
+
+
 def _wants_html(request: Request) -> bool:
     return request.method == "GET" and not request.url.path.startswith("/api/") \
         and "text/html" in request.headers.get("accept", "")
@@ -218,18 +245,21 @@ def install_auth(app: FastAPI) -> None:
     async def require_sign_in(request: Request, call_next):
         path = request.url.path
         if is_public(request.method, path):
+            limited = _limit_public_post(request, path)
+            if limited is not None:
+                return limited
             return await call_next(request)
         account = current_account(request)
         if account is None:
             if _wants_html(request):
                 return RedirectResponse(url=f"/login?next={path}", status_code=303)
-            return JSONResponse({"detail": "Sign in required"}, status_code=401)
+            return error_response(request, 401, "Sign in required")
         # Accounts made by someone else start on a temporary password; only the auth
         # routes (public above) work until it's changed.
         if account.get("must_change_password"):
-            return JSONResponse({"detail": "Change your temporary password first"}, status_code=403)
+            return error_response(request, 403, "Change your temporary password first", "password_change_required")
         if not path.startswith(_SIGNED_IN_PREFIXES) and account["role"] != "godmode":
-            return JSONResponse({"detail": "This needs Godmode access"}, status_code=403)
+            return error_response(request, 403, "This needs Godmode access")
         return await call_next(request)
 
     app.include_router(router)
@@ -248,13 +278,18 @@ class LoginBody(BaseModel):
 @router.post("/api/auth/login")
 def login(body: LoginBody, request: Request):
     key = body.username.strip().lower()
-    if _too_many_failures(key):
-        raise HTTPException(429, "Too many failed sign-ins. Wait 15 minutes and try again.")
+    ip = client_ip(request)
+    if _login_blocked(key, ip):
+        audit.record(request, "auth.login.blocked", key, actor={"username": key})
+        raise HTTPException(429, "Too many failed sign-ins. Wait 15 minutes and try again.",
+                            headers={"Retry-After": str(_WINDOW_S)})
     account = authenticate(body.username, body.password)
     if account is None:
-        _record_failure(key)
+        _record_login_failure(key, ip)
+        audit.record(request, "auth.login.failed", key, actor={"username": key})
         raise HTTPException(401, "Wrong username or password.")
-    _FAILED.pop(key, None)
+    ratelimit.clear(f"login-user:{key}", _WINDOW_S)
+    audit.record(request, "auth.login", key, actor=account)
     token = create_session(account)
     response = JSONResponse({"token": token, "account": with_brand_name(account)})
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"

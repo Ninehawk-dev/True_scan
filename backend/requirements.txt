@@ -16,3 +16,5 @@ zxing-cpp
 python-dotenv
 pypdf>=5,<7
 tzdata
+cryptography>=43
+pyotp>=2.9

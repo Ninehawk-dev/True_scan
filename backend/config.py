@@ -66,3 +66,75 @@ CLOUDINARY_API_SECRET = os.environ.get("CLOUDINARY_API_SECRET", "")
 
 for d in [PATTERNS_DIR, UPLOADS_DIR, DATA_DIR]:
     os.makedirs(d, exist_ok=True)
+
+
+# ── Environment, keys and the verify link ─────────────────────────────────
+# APP_ENV=production makes the server refuse to start with a missing secret or an
+# unreachable database, instead of quietly running on throwaway local storage.
+APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
+IS_PRODUCTION = APP_ENV == "production"
+
+# 32 random bytes, base64. Wraps each brand's data key. Losing it makes stored codes unreadable.
+TRUESCAN_MASTER_KEY = os.environ.get("TRUESCAN_MASTER_KEY", "").strip()
+# Keys for the lookup hashes, newest last: "v1:<base64>,v2:<base64>". Hashes carry the version
+# they were made with, so a key can be rotated without rehashing everything at once.
+LOOKUP_HMAC_KEYS = os.environ.get("LOOKUP_HMAC_KEYS", "").strip()
+# Optional TOTP secret (base32) for the Godmode account; Godmode then signs in with a code too.
+GODMODE_TOTP_SECRET = os.environ.get("GODMODE_TOTP_SECRET", "").strip()
+
+# Where the QR on a label points: https://<verify domain>. Unset until the domain is decided;
+# a label placement that asks for a QR is refused while it is.
+VERIFY_BASE_URL = os.environ.get("VERIFY_BASE_URL", "").strip().rstrip("/")
+
+# Hex of the 8-byte key that scrambles a code's seed on the label. Changing it makes every
+# label already printed unreadable, so leave it unset to keep the built-in key.
+CDP_FEISTEL_KEY = os.environ.get("CDP_FEISTEL_KEY", "").strip()
+
+# Where audit anchors are appended (see audit.py). A WORM bucket replaces this later.
+AUDIT_ANCHOR_FILE = os.environ.get("AUDIT_ANCHOR_FILE", os.path.join(DATA_DIR, "audit_anchors.log"))
+
+# How many of our own proxies sit in front of the server (Render adds one). Used to pick the real
+# client address out of X-Forwarded-For. 0 ignores the header.
+TRUSTED_PROXY_HOPS = int(os.environ.get("TRUSTED_PROXY_HOPS", "1"))
+
+MFA_STEP_UP_MINUTES = int(os.environ.get("MFA_STEP_UP_MINUTES", "15"))
+MFA_ISSUER = os.environ.get("MFA_ISSUER", "TrueScan")
+
+
+def _dev_keys() -> dict:
+    """Development only: make keys once and keep them, so local data stays readable between runs."""
+    import base64
+    import json
+    import secrets
+    path = os.path.join(DATA_DIR, "dev_keys.json")
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    keys = {"master": base64.b64encode(secrets.token_bytes(32)).decode(),
+            "lookup": "v1:" + base64.b64encode(secrets.token_bytes(32)).decode()}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(keys, f)
+    return keys
+
+
+def validate() -> list[str]:
+    """Check the environment at startup. Returns warnings; raises RuntimeError in production
+    when something the server cannot run safely without is missing."""
+    global TRUESCAN_MASTER_KEY, LOOKUP_HMAC_KEYS
+    problems, warnings_ = [], []
+    if IS_PRODUCTION:
+        if not MONGODB_URI:
+            problems.append("MONGODB_URI is not set")
+        if not TRUESCAN_MASTER_KEY:
+            problems.append("TRUESCAN_MASTER_KEY is not set")
+        if not LOOKUP_HMAC_KEYS:
+            problems.append("LOOKUP_HMAC_KEYS is not set")
+        if problems:
+            raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
+    else:
+        if not TRUESCAN_MASTER_KEY or not LOOKUP_HMAC_KEYS:
+            keys = _dev_keys()
+            TRUESCAN_MASTER_KEY = TRUESCAN_MASTER_KEY or keys["master"]
+            LOOKUP_HMAC_KEYS = LOOKUP_HMAC_KEYS or keys["lookup"]
+            warnings_.append("Development keys in use (backend/data/dev_keys.json). Never use them in production.")
+    return warnings_

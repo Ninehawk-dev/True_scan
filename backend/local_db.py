@@ -195,6 +195,24 @@ class LocalCollection:
                 docs.append(new_doc)
                 self._write(docs)
 
+    def update_many(self, filt: dict, update: dict):
+        with self._lock:
+            docs = self._read()
+            changed = 0
+            for d in docs:
+                if _match(d, filt):
+                    _apply_update(d, update)
+                    changed += 1
+            if changed:
+                self._write(docs)
+
+    def delete_many(self, filt: dict):
+        with self._lock:
+            docs = self._read()
+            kept = [d for d in docs if not _match(d, filt)]
+            if len(kept) != len(docs):
+                self._write(kept)
+
     def count_documents(self, filt: dict | None = None) -> int:
         filt = filt or {}
         with self._lock:

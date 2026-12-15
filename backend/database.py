@@ -36,11 +36,19 @@ _offline:   bool = False         # True  = LocalDatabase is active
 # ─────────────────────────────────────────────────────────────────────────────
 
 def init_db():
-    """Connect to MongoDB Atlas; fall back to LocalDatabase if unavailable."""
+    """Connect to MongoDB.
+
+    Production fails closed: with no database it raises, so the service doesn't start and the
+    platform reports the deploy as unhealthy, rather than quietly running on a local file that
+    is wiped on every deploy. Development falls back to an in-memory MongoDB (mongomock) — or
+    to the old JSON store with DEV_DB=json — so the app still runs with no setup.
+    """
     global _client, _db, _db_error, _offline
 
     # ── MongoDB ───────────────────────────────────────────────────────────────
     try:
+        if not config.MONGODB_URI:
+            raise RuntimeError("MONGODB_URI is not set")
         _client = MongoClient(
             config.MONGODB_URI,
             serverSelectionTimeoutMS=5_000,
@@ -50,12 +58,6 @@ def init_db():
         _db = _client[config.MONGODB_DB]
         _client.admin.command("ping")
 
-        _db.patterns.create_index([("id", ASCENDING)], unique=True)
-        _db.patterns.create_index([("created_at", DESCENDING)])
-        _db.verifications.create_index([("id", ASCENDING)], unique=True)
-        _db.verifications.create_index([("pattern_id", ASCENDING)])
-        _db.verifications.create_index([("created_at", DESCENDING)])
-
         _db_error = None
         _offline  = False
         logger.info("MongoDB connected: %s / %s",
@@ -64,19 +66,19 @@ def init_db():
     except Exception as exc:
         _client   = None
         _db_error = str(exc)
-        _offline  = True
-
-        from local_db import LocalDatabase
-        _db = LocalDatabase()
-
+        if config.IS_PRODUCTION:
+            _db = None
+            raise RuntimeError(f"MongoDB is unavailable and the server will not start without it: {exc}") from exc
+        _offline = True
+        _db = _development_db()
         warnings.warn(
-            f"[database] MongoDB unavailable — running in OFFLINE mode "
-            f"(local JSON store). Reason: {exc}",
+            f"[database] MongoDB unavailable — development database in use "
+            f"(data is not kept between runs unless DEV_DB=json). Reason: {exc}",
             RuntimeWarning,
             stacklevel=2,
         )
-        logger.warning("Offline mode active. Data stored in %s/localdb/",
-                       config.DATA_DIR)
+
+    ensure_indexes(_db)
 
     # ── Cloudinary ────────────────────────────────────────────────────────────
     try:
@@ -88,6 +90,58 @@ def init_db():
     except Exception as exc:
         warnings.warn(f"[database] Cloudinary config failed: {exc}",
                       RuntimeWarning, stacklevel=2)
+
+
+def _development_db():
+    """The database used when no MongoDB is reachable and we are not in production."""
+    if os.environ.get("DEV_DB", "").strip().lower() == "json":
+        from local_db import LocalDatabase
+        return LocalDatabase()
+    import mongomock  # development/test dependency; the production image does not install it
+    return mongomock.MongoClient()[config.MONGODB_DB]
+
+
+def ensure_indexes(db) -> None:
+    """Create every index the app relies on. Safe to run on every start.
+
+    Besides speed, several of these are guarantees: a code's token and seed hashes are unique,
+    so a duplicate cannot be inserted even by two requests racing each other.
+    """
+    asc, desc = ASCENDING, DESCENDING
+    spec = {
+        "patterns": [([("id", asc)], {"unique": True}), ([("created_at", desc)], {}),
+                     ([("serial_number", asc)], {}), ([("brand_id", asc), ("status", asc)], {}),
+                     ([("print_job_id", asc)], {}),
+                     ([("token_hash", asc)], {"unique": True, "sparse": True}),
+                     ([("seed_hash", asc)], {"unique": True, "sparse": True}),
+                     ([("seed", asc)], {"sparse": True})],
+        "verifications": [([("id", asc)], {"unique": True}), ([("pattern_id", asc), ("created_at", desc)], {}),
+                          ([("created_at", desc)], {})],
+        "accounts": [([("username", asc)], {"unique": True}), ([("id", asc)], {"unique": True})],
+        "sessions": [([("token_hash", asc)], {"unique": True}), ([("expires_at", asc)], {"expireAfterSeconds": 0})],
+        "rate_limits": [([("key", asc)], {"unique": True}), ([("expires_at", asc)], {"expireAfterSeconds": 0})],
+        "jobs": [([("status", asc), ("run_at", asc)], {}), ([("idempotency_key", asc)], {"unique": True, "sparse": True})],
+        "audit_events": [([("seq", asc)], {"unique": True})],
+        "engagements": [([("brand_id", asc), ("vendor_id", asc)], {"unique": True})],
+        "vendors": [([("id", asc)], {"unique": True})],
+        "presses": [([("vendor_id", asc)], {})],
+        "print_jobs": [([("id", asc)], {"unique": True}), ([("brand_id", asc)], {}), ([("vendor_id", asc)], {})],
+        "data_keys": [([("brand_id", asc), ("version", asc)], {"unique": True})],
+    }
+    for name, indexes in spec.items():
+        collection = getattr(db, name)
+        for keys, options in indexes:
+            try:
+                collection.create_index(keys, **options)
+            except Exception as exc:  # an existing index with different options must not stop the server
+                logger.warning("Index on %s %s not created: %s", name, keys, exc)
+
+
+def use_database(db, offline: bool = True) -> None:
+    """Point the app at a given database object. Used by tests, which pass a fresh mongomock one."""
+    global _client, _db, _db_error, _offline
+    _client, _db, _db_error, _offline = None, db, None, offline
+    ensure_indexes(db)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

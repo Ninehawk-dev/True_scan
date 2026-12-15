@@ -10,12 +10,52 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11"
+      # Production refuses to start without its database and keys (see backend/config.py).
+      - key: APP_ENV
+        value: "production"
       # Secrets are set in the Render dashboard, not committed here.
       # `sync: false` tells Render to prompt for the value on first deploy.
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DB
         value: "phonecdp"
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      # 32 random bytes, base64. Losing it makes stored codes unreadable: keep a copy somewhere safe.
+      - key: TRUESCAN_MASTER_KEY
+        sync: false
+      # "v1:<base64 of 32 random bytes>"; add ",v2:..." to rotate. Same value on the web and worker.
+      - key: LOOKUP_HMAC_KEYS
+        sync: false
+      # The public address the QR on a label points to. Left unset until the domain is decided.
+      - key: VERIFY_BASE_URL
+        sync: false
+
+  # Background worker: closes print jobs, writes audit anchors. It shares the web service's
+  # image, database and keys. Render does not offer workers on the free plan, so this needs a
+  # paid plan [BUDGET: not decided]. Until it exists, jobs that need it stay queued.
+  - type: worker
+    name: truescan-worker
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    dockerCommand: python worker.py
+    plan: starter
+    envVars:
+      - key: APP_ENV
+        value: "production"
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: "phonecdp"
+      - key: TRUESCAN_MASTER_KEY
+        sync: false
+      - key: LOOKUP_HMAC_KEYS
+        sync: false
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY

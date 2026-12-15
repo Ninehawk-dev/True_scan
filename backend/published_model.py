@@ -14,6 +14,7 @@ from typing import Optional
 
 import calibration
 from database import get_db, get_next_id
+from texture import texture_of
 
 # Fields that belong to the lab's bookkeeping, not to the snapshot.
 _DROP = ("_id", "id", "updated_at")
@@ -31,7 +32,11 @@ def judge(result: dict) -> dict:
     model = published()
     if not model:
         return {"verdict": None, "score": None, "using": "engine thresholds", "version": None}
-    judged = calibration.apply(model, result.get("scores") or {}, result.get("confidence"))
+    # An "image" model judges by the pattern's fine texture as well as the four scores. It was
+    # never given the texture here, so a published image model always fell back to the engine's
+    # thresholds on real scans. Measure it only when the published model actually uses it.
+    texture = texture_of(result) if model.get("kind") == "image" else None
+    judged = calibration.apply(model, result.get("scores") or {}, result.get("confidence"), texture)
     judged["version"] = model.get("version")
     if not judged.get("verdict"):
         # A model that cannot judge this scan (e.g. it needs image measurements) leaves the

@@ -2518,7 +2518,12 @@ def recombine_seed_from_dm(share_a: str, share_b: str) -> int | None:
     payload7, check_got = full8[:7], full8[7]
     if _check_char(payload7) != check_got:
         return None                       # integrity check failed
-    ct   = _b32_decode(payload7) & 0xFFFFFFFF
+    ct = _b32_decode(payload7)
+    # 7 Base32 characters carry 35 bits but the cipher block is 32. Masking the surplus made
+    # eight different strings decode to the same seed, so a code could be altered and still read
+    # as genuine. A real code never exceeds 32 bits; anything above is a bad read.
+    if ct > 0xFFFFFFFF:
+        return None
     return feistel_decrypt(ct)
 
 

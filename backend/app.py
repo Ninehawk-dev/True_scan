@@ -18,12 +18,13 @@ from datetime import date, datetime
 
 import config
 import dm_color_config
+import observability
 import published_model
 from database import (
     init_db, get_db, get_next_id, is_db_available,
     upload_to_cloudinary, destroy_cloudinary, download_from_cloudinary,
 )
-from cdp_engine import generate_pattern, verify_pattern, verify_pattern_legacy
+from cdp_engine import generate_pattern, verify_pattern
 from auth import ensure_sample_brand, install_auth, sample_brand_id
 from api.brand_api import active_offer_for, brand_name_for, clean_location, register_label_tools, router as brand_router
 from api.godmode_api import router as godmode_router
@@ -60,6 +61,9 @@ if config.CORS_ORIGINS:
         # The dashboard names downloaded print files from the engine's filename.
         expose_headers=["Content-Disposition"],
     )
+
+# Outermost, so every response (including a sign-in 401 or a CORS preflight) carries a request id.
+observability.install(app)
 
 app.mount("/static", StaticFiles(directory=os.path.join(config.BASE_DIR, "static")), name="static")
 
@@ -1127,11 +1131,11 @@ async def batch_verify(
 
     cleanup_old_uploads()
 
-    # Download original pattern from Cloudinary to temp
-    original_tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False, dir=config.PATTERNS_DIR)
-    original_tmp.close()
-    download_from_cloudinary(pattern_image_url(p), original_tmp.name)
-
+    # Each capture goes through the same pipeline as a single scan (verify_pattern), which reads
+    # the seed from the label's own DataMatrix codes. This path used to call verify_pattern_legacy,
+    # which crashed on every call. Here the recovered seed must also be the chosen pattern's:
+    # a capture of a different label is reported as an error, not scored against the wrong one.
+    expected_seed = p.get("seed")
     results = []
     for i, cap in enumerate(captured_files):
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1141,12 +1145,14 @@ async def batch_verify(
         with open(cap_path, "wb") as f:
             shutil.copyfileobj(cap.file, f)
 
-        r = verify_pattern_legacy(original_tmp.name, cap_path,
-                                   uploads_dir=config.UPLOADS_DIR,
-                                   block_size=p["block_size"])
-        if r.get("verdict") == "ERROR":
-            results.append({"filename": cap.filename, "verdict": "ERROR",
-                            "error": r.get("error")})
+        r = verify_pattern(cap_path, uploads_dir=config.UPLOADS_DIR)
+        problem = None
+        if r.get("verdict") in ("ERROR", "UNABLE_TO_VERIFY"):
+            problem = r.get("error") or "Could not verify this capture"
+        elif expected_seed is not None and r.get("seed_recovered") != expected_seed:
+            problem = "This capture is of a different label than the selected pattern"
+        if problem:
+            results.append({"filename": cap.filename, "verdict": "ERROR", "error": problem})
             try:
                 os.remove(cap_path)
             except OSError:
@@ -1168,7 +1174,9 @@ async def batch_verify(
             "pattern_id": p["id"],
             "captured_url": captured_cloud["secure_url"],
             "aligned_url": aligned_cloud["secure_url"] if aligned_cloud else None,
-            "markers_filename": r["markers_filename"],
+            "brand_id": p.get("brand_id"),
+            "seed_recovered": r.get("seed_recovered"),
+            "roi_filename": r.get("roi_filename"),
             "aligned_filename": r["aligned_filename"],
             "cloudinary_ids": {
                 "captured": captured_cloud["public_id"],
@@ -1180,9 +1188,7 @@ async def batch_verify(
             "score_color": r["scores"]["color"],
             "score_correlation": r["scores"]["correlation"],
             "score_gradient": r["scores"]["gradient"],
-            "per_block_scores": r.get("per_block_scores"),
-            "markers_found": r["markers_found"],
-            "alignment_method": r["alignment_method"],
+            "align_method": r.get("align_method"),
             "print_size_mm": print_size_mm,
             "notes": notes,
             "created_at": datetime.utcnow(),
@@ -1198,14 +1204,7 @@ async def batch_verify(
         results.append({
             "id": vid, "filename": cap.filename, "verdict": doc["verdict"],
             "confidence": doc["confidence"], "scores": r["scores"],
-            "markers_found": doc["markers_found"],
         })
-
-    # Clean up original temp
-    try:
-        os.remove(original_tmp.name)
-    except OSError:
-        pass
 
     return {"results": results, "total": len(results)}
 
@@ -1765,11 +1764,16 @@ register_label_tools(
 
 @app.on_event("startup")
 def startup():
+    import warnings
+    # Production refuses to boot without its keys or database rather than running half-configured
+    # (this used to fall back to a local JSON file on a disk that is wiped on every deploy).
+    for message in config.validate():
+        warnings.warn(f"[startup] {message}", RuntimeWarning)
     try:
         init_db()
     except Exception as exc:
-        # init_db() is already non-fatal internally, but guard here too.
-        import warnings
+        if config.IS_PRODUCTION:
+            raise
         warnings.warn(f"[startup] DB init raised unexpectedly: {exc}", RuntimeWarning)
     try:
         ensure_sample_brand()

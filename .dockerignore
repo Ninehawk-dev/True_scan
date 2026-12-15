@@ -21,3 +21,8 @@ debugging
 backend/data
 backend/uploads
 backend/patterns/*
+
+# Local test environment and tests
+backend/.venv
+backend/tests
+backend/.pytest_cache
