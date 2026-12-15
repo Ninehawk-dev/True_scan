@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { errorText, request } from '../../lib/api';
@@ -7,7 +8,7 @@ import { useAction, useLoad } from '../../lib/hooks';
 import type { AuditLog, Press, Vendor } from '../../lib/types';
 import { PRESS_STATUS, TECHNOLOGY_LABELS } from '../vendor/Presses';
 
-function PressQueue() {
+export function PressQueue() {
   const toast = useToast();
   const presses = useLoad((signal) => request<Press[]>('GET', '/api/godmode/presses', { signal }), []);
   const [working, setWorking] = useState<number | null>(null);
@@ -27,7 +28,8 @@ function PressQueue() {
     }
   }
 
-  const rows = presses.data ?? [];
+  // Waiting ones first: those are the ones that need a decision.
+  const rows = [...(presses.data ?? [])].sort((a, b) => Number(b.status === 'pending') - Number(a.status === 'pending'));
   return (
     <section className="panel scroll" aria-labelledby="press-queue-title">
       <header>
@@ -86,16 +88,16 @@ function PressQueue() {
   );
 }
 
-function AuditPanel() {
+export function AuditPanel() {
   const log = useLoad((signal) => request<AuditLog>('GET', '/api/godmode/audit', { signal, query: { limit: 50 } }), []);
   const events = log.data?.events ?? [];
   return (
     <section className="panel scroll" aria-labelledby="audit-title">
       <header>
-        <h3 id="audit-title">Audit trail</h3>
+        <h3 id="audit-title">Activity log</h3>
         {log.data ? (
           <Chip tone={log.data.chain.ok ? 'ok' : 'bad'}>
-            {log.data.chain.ok ? `Chain intact · ${formatNumber(log.data.chain.checked)} events` : `Chain broken at event ${log.data.chain.broken_at}`}
+            {log.data.chain.ok ? `Log intact · ${formatNumber(log.data.chain.checked)} events checked` : `Log altered at event ${log.data.chain.broken_at}`}
           </Chip>
         ) : null}
       </header>
@@ -127,7 +129,7 @@ function AuditPanel() {
         </table>
       ) : null}
       <p className="small muted" style={{ marginTop: 10 }}>
-        Each event includes the one before it, so an edit or a deletion anywhere breaks the chain and shows here.
+        Every entry is locked to the one before it, so any edit or deletion shows up here as an altered log.
       </p>
     </section>
   );
@@ -240,8 +242,9 @@ export default function Vendors() {
             <p className="small muted">This asks for a fresh authenticator code when Godmode has one set.</p>
           </form>
         </div>
-        <PressQueue />
-        <AuditPanel />
+        <p className="small muted">
+          A vendor's presses are approved on the <Link to="/godmode/presses">Press approvals</Link> page.
+        </p>
       </div>
     </>
   );

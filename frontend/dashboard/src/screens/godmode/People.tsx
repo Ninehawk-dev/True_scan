@@ -98,7 +98,7 @@ export default function People() {
                   <td>All brands</td>
                   <td>Everything</td>
                   <td className="muted">—</td>
-                  <td className="muted">Set on Render</td>
+                  <td className="muted">Set on the server</td>
                   <td />
                 </tr>
                 {accounts.data.map((a) => (

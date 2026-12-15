@@ -19,7 +19,10 @@ import Scans from './screens/brand/Scans';
 import Team from './screens/brand/Team';
 import Warranties from './screens/brand/Warranties';
 import ChangePassword from './screens/ChangePassword';
+import Activity from './screens/godmode/Activity';
 import Brands from './screens/godmode/Brands';
+import GodmodeHome from './screens/godmode/Home';
+import PressApprovals from './screens/godmode/PressApprovals';
 import People from './screens/godmode/People';
 import Tools from './screens/godmode/Tools';
 import Vendors from './screens/brand/Vendors';
@@ -82,7 +85,7 @@ function RequireBrand() {
   const { account, viewBrand } = useSession();
   if (!account) return null;
   if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/jobs" replace />;
-  if (account.role === 'godmode' && !viewBrand) return <Navigate to="/godmode/brands" replace />;
+  if (account.role === 'godmode' && !viewBrand) return <Navigate to="/godmode" replace />;
   return <Outlet />;
 }
 
@@ -95,7 +98,7 @@ function Need({ permission, adminOnly, what, children }: { permission?: Permissi
 function Home() {
   const { account, viewBrand, can, isBrandAdmin } = useSession();
   if (!account) return null;
-  if (account.role === 'godmode') return <Navigate to={viewBrand ? '/brand/overview' : '/godmode/brands'} replace />;
+  if (account.role === 'godmode') return <Navigate to={viewBrand ? '/brand/overview' : '/godmode'} replace />;
   if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/jobs" replace />;
   const first = BRAND_LINKS.find((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
   return first ? <Navigate to={first.to} replace /> : <NoAccess what="any dashboard sections yet" />;
@@ -127,9 +130,11 @@ export default function App() {
         <Route element={<Shell />}>
           <Route index element={<Home />} />
           <Route path="godmode" element={<RequireRole roles={['godmode']} />}>
-            <Route index element={<Navigate to="/godmode/brands" replace />} />
+            <Route index element={<GodmodeHome />} />
             <Route path="brands" element={<Brands />} />
             <Route path="vendors" element={<GodmodeVendors />} />
+            <Route path="presses" element={<PressApprovals />} />
+            <Route path="activity" element={<Activity />} />
             <Route path="people" element={<People />} />
             <Route path="tools" element={<Tools />} />
           </Route>

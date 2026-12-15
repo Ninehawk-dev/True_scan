@@ -127,6 +127,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .panel > header .muted { font-size: 0.8rem; }
 .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
 .kpis.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kpis.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.attn { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.attn li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--warn-bg); }
+.attn li.bad { background: var(--bad-bg); }
+.attn li .ico { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: rgba(255, 255, 255, 0.65); color: var(--warn); }
+.attn li.bad .ico { color: var(--bad); }
+.attn li p { margin-top: 2px; }
+.allclear { display: flex; align-items: center; gap: 9px; color: var(--ok); font-weight: 620; font-size: 0.9rem; margin: 0; }
+.steps-list { margin: 0; padding-left: 20px; display: grid; gap: 10px; font-size: 0.9rem; color: var(--ink-2); }
+.text-link { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 0.83rem; font-weight: 650; text-decoration: none; }
+.text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 960px) { .kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .attn li { grid-template-columns: auto minmax(0, 1fr); } .attn li .btn { grid-column: 1 / -1; justify-self: start; } }
 .kpi { padding: 15px 17px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); display: grid; gap: 4px; align-content: start; }
 .kpi .k { font-size: 0.82rem; color: var(--ink-2); font-weight: 620; }
 .kpi .v { font-size: clamp(1.6rem, 2.4vw, 2.1rem); line-height: 1.08; font-weight: 735; letter-spacing: -0.055em; font-variant-numeric: tabular-nums; }

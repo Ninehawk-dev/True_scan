@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { request } from '../../lib/api';
@@ -15,8 +15,10 @@ export default function Brands() {
   const navigate = useNavigate();
   const toast = useToast();
   const brands = useLoad((signal) => request<BrandSummary[]>('GET', '/api/godmode/brands', { signal }), []);
-  const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ name: '', admin_username: '', admin_name: '', admin_password: '' });
+  const [params] = useSearchParams();
+  const [creating, setCreating] = useState(params.get('new') === '1');
+  const [search, setSearch] = useState('');
+  const [form, setForm] = useState(() => ({ name: '', admin_username: '', admin_name: '', admin_password: params.get('new') === '1' ? temporaryPassword() : '' }));
   const [created, setCreated] = useState<{ brand: string; username: string; password: string } | null>(null);
   const action = useAction();
 
@@ -40,11 +42,14 @@ export default function Brands() {
     toast(`Created ${result.brand.name}`);
   }
 
+  const term = search.trim().toLowerCase();
+  const shown = (brands.data ?? []).filter((b) => !term || b.name.toLowerCase().includes(term));
+
   return (
     <>
       <PageHead
         title="All brands"
-        description="Every brand on TrueScan. Open one to see its dashboard exactly as its team does."
+        description="Every brand on TrueScan. Click a brand to open its dashboard exactly as its team sees it."
         actions={
           <button
             type="button"
@@ -127,8 +132,18 @@ export default function Brands() {
         <div className="panel scroll">
           {brands.error ? <ErrorNote message={brands.error} onRetry={brands.reload} /> : null}
           {brands.loading && !brands.data ? <Loading /> : null}
-          {brands.data && brands.data.length === 0 ? <Empty>No brands yet.</Empty> : null}
-          {brands.data && brands.data.length > 0 ? (
+          {brands.data && brands.data.length === 0 ? (
+            <Empty>
+              No brands yet. Use <b>Create brand</b> above to add the first one and its admin.
+            </Empty>
+          ) : null}
+          {brands.data && brands.data.length > 3 ? (
+            <div className="filters">
+              <input type="search" aria-label="Search brands" placeholder="Search brands" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
+          ) : null}
+          {brands.data && brands.data.length > 0 && shown.length === 0 ? <Empty>No brand matches “{search}”.</Empty> : null}
+          {shown.length > 0 ? (
             <table>
               <thead>
                 <tr>
@@ -141,10 +156,11 @@ export default function Brands() {
                 </tr>
               </thead>
               <tbody>
-                {brands.data.map((b) => (
+                {shown.map((b) => (
                   <tr key={b.id} className="link" onClick={() => view(b)}>
                     <td>
                       <b>{b.name}</b> {b.sample ? <Chip tone="neutral">sample data</Chip> : null}
+                      {b.admins === 0 ? <Chip tone="warn">no admin</Chip> : null}
                     </td>
                     <td className="num">{formatNumber(b.labels)}</td>
                     <td className="num">{formatNumber(b.scans_30d)}</td>
@@ -161,7 +177,7 @@ export default function Brands() {
                           view(b);
                         }}
                       >
-                        View as brand
+                        Open dashboard
                       </button>
                     </td>
                   </tr>

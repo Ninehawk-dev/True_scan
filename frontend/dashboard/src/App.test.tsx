@@ -96,12 +96,34 @@ describe('UserDashboard access', () => {
     });
     renderAt('/godmode/brands');
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'View as brand' }));
+    await user.click(await screen.findByRole('button', { name: 'Open dashboard' }));
 
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
     const overviewCall = fetchMock.mock.calls.map((c) => String(c[0])).find((u) => u.includes('/api/brand/overview'));
     expect(overviewCall).toContain('brand_id=1');
     expect(screen.getByText(/Changes here act on this brand's real data/)).toBeInTheDocument();
+  });
+
+  it('lands Godmode on a home page that says what needs a decision', async () => {
+    mockEngine({
+      ...signedIn({ id: 'godmode', username: 'godmode', role: 'godmode', brand_id: null, permissions: [] }),
+      'GET /api/godmode/brands': [
+        { id: 1, name: 'Aurelia', sample: false, created_at: '2026-09-02T10:00:00', labels: 120, scans_30d: 40, admins: 0, members: 1, vendors: 1 },
+      ],
+      'GET /api/godmode/vendors': [{ id: 4, name: 'PrintWorks', status: 'active', created_at: '2026-09-03T10:00:00', admins: 1, operators: 0, brands: 1, presses: 1, jobs: 0 }],
+      'GET /api/godmode/presses': [
+        { id: 9, vendor_id: 4, vendor_name: 'PrintWorks', name: 'HP Indigo', technology: 'digital', dpi: 1200, substrate: null, notes: null, status: 'pending', created_at: '2026-09-03T10:00:00' },
+      ],
+      'GET /api/godmode/accounts': [],
+      'GET /api/godmode/audit': { events: [], chain: { ok: true, checked: 1 } },
+    });
+    renderAt('/');
+    expect(await screen.findByText('1 press waiting for your approval')).toBeInTheDocument();
+    expect(screen.getByText('1 brand with no admin')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Dashboard sections' });
+    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Press approvals' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Activity log' })).toBeInTheDocument();
   });
 
   it('keeps vendor admins on their print jobs, with presses and team', async () => {

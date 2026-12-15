@@ -58,7 +58,10 @@ const ICONS: Record<string, ReactNode> = {
   '/brand/shopper-screen': <Smartphone size={17} />,
   '/brand/vendors': <Factory size={17} />,
   '/brand/team': <Users size={17} />,
+  '/godmode': <LayoutDashboard size={17} />,
   '/godmode/brands': <Building2 size={17} />,
+  '/godmode/presses': <Printer size={17} />,
+  '/godmode/activity': <ClipboardList size={17} />,
   '/godmode/vendors': <Factory size={17} />,
   '/godmode/people': <Users size={17} />,
   '/godmode/tools': <Wrench size={17} />,
@@ -75,9 +78,9 @@ function initials(name: string) {
   return (first + last).toUpperCase() || '?';
 }
 
-function Item({ to, children }: { to: string; children: ReactNode }) {
+function Item({ to, children, end }: { to: string; children: ReactNode; end?: boolean }) {
   return (
-    <NavLink to={to}>
+    <NavLink to={to} end={end}>
       {ICONS[to] ?? null}
       <span>{children}</span>
     </NavLink>
@@ -128,9 +131,14 @@ export default function Shell() {
         {role === 'godmode' ? (
           <>
             <div className="group">Godmode</div>
+            <Item to="/godmode" end>
+              Home
+            </Item>
             <Item to="/godmode/brands">All brands</Item>
             <Item to="/godmode/vendors">Printing vendors</Item>
+            <Item to="/godmode/presses">Press approvals</Item>
             <Item to="/godmode/people">People &amp; access</Item>
+            <Item to="/godmode/activity">Activity log</Item>
             <Item to="/godmode/tools">Admin tools</Item>
           </>
         ) : null}
@@ -190,7 +198,7 @@ export default function Shell() {
                 className="btn small"
                 onClick={() => {
                   setViewBrand(null);
-                  navigate('/godmode/brands');
+                  navigate('/godmode');
                 }}
               >
                 Back to all brands
