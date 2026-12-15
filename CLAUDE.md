@@ -45,6 +45,10 @@ Truescan_EngineProd/
 └── render.yaml   Render deploy blueprint (builds backend/Dockerfile from the repo root)
 ```
 
+Phases 0 and 1A of `docs/ARCHITECTURE.md` are built (roles: godmode, brand_admin, brand_member,
+vendor_admin, vendor_operator). Backend tests: `cd backend && .venv/Scripts/python -m pytest`.
+Dashboard: `cd frontend/dashboard && npm test && npm run build`.
+
 `backend/config.py` adds `algorithm/` to the Python path, so the server imports
 the engine modules by plain name (`from cdp_engine import ...`).
 

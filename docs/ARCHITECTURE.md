@@ -1,6 +1,21 @@
 # TrueScan: final system architecture
 
-**Status:** final design (2026-12-15). Not yet implemented.
+**Status:** final design (2026-12-15). Phases 0 and 1A are built (2026-12-15); everything after them is not. See the build notes just below, and the roadmap in §12.
+
+**Build notes: what Phases 0 and 1A actually did**
+
+Built and covered by tests (100 backend, 51 dashboard): fail-closed production boot, per-brand encryption and blind-index lookups, hash-chained audit log, database-backed rate limits, Mongo job queue and worker, request ids and a uniform error body, the batch-verify, texture and seed-aliasing fixes; vendor organisations, brand↔vendor engagements, vendor admin and operator roles, presses with approval, the job lifecycle (offer, accept, declare ranges, close and reconcile, unaccounted codes switched off), the QR on the label, TOTP MFA with step-up, and the dashboard screens for all of it.
+
+Differences from the design above, and what is still open:
+
+- **Codes stay in the `patterns` collection** with new fields, not a separate `codes` collection.
+- **MFA is TOTP only.** Passkeys are deferred. There are no recovery codes: Godmode's "reset authenticator" is the recovery path. The setup screen shows the key as text and an `otpauth://` link, not a QR image.
+- **Keys** are an environment master key wrapping per-brand data keys, not KMS. **Audit anchors** go to a local file on the worker, not an object-lock bucket. Both are interfaces, so the AWS versions drop in later.
+- **Roles are fixed per organisation type**, from a permission catalogue in code. The custom role editor is deferred.
+- **QR placement** is numeric fields plus an outline on the preview; drag-to-place is deferred.
+- **Press "proof sheet" upload** is not built; a press carries a notes field.
+- **A brand's alerts page does not list unaccounted codes yet.** The job carries `needs_attention` and the brand's job page shows it.
+- **Not verified here:** a real DataMatrix print file (the native library is missing on the build machine), a phone scan of a printed QR, the Render worker, the Atlas indexes and the Docker build. `[VERIFY-DOMAIN]` is still undecided, so a QR can't be placed until `VERIFY_BASE_URL` is set.
 
 **Evidence:** [research/architecture/TrueScan final system architecture.md](../research/architecture/TrueScan%20final%20system%20architecture.md) is the cited research report. It draws on the repo's own tests, comparable products, Indian rules, printing practice, security guidance and the team's near-linear codebases. Its raw notes are in [research/architecture/notes/](../research/architecture/notes/).
 
