@@ -15,7 +15,8 @@ print from a copy.
 | `frontend/dashboard/` | Staff dashboard for brands, printing partners and Godmode. |
 | `research/notes/` | Research write-ups: counterfeit discrimination, DataMatrix sizing, branch changes, test cases, Phase 1 test report. |
 | `research/experiments/` | Diagnostic and batch-test scripts run against the engine. Not part of the server. |
-| `docs/` | System documentation. `ENGINE_MAP.md` is the closest to the current code; `DOCUMENTATION.md` describes an older version. |
+| `research/architecture/` | The cited research report behind the final architecture, its raw notes (`notes/`), and the superseded first draft. |
+| `docs/` | System documentation. `ARCHITECTURE.md` is the final target architecture (not yet built); `ENGINE_MAP.md` is the closest to the current code; `DOCUMENTATION.md` describes an older version. |
 
 The server imports the engine by plain module name. `backend/config.py` puts `algorithm/`
 on the Python path, so run the server from `backend/`.

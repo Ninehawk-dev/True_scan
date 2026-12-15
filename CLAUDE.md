@@ -39,8 +39,9 @@ Truescan_EngineProd/
 │   └── dashboard/  brand / partner / godmode dashboard (React)
 ├── research/
 │   ├── notes/        research write-ups and test reports
-│   └── experiments/  diagnostic and batch-test scripts
-├── docs/         system documentation (ENGINE_MAP.md, DOCUMENTATION.md)
+│   ├── experiments/  diagnostic and batch-test scripts
+│   └── architecture/ research report + notes behind docs/ARCHITECTURE.md, and the old draft
+├── docs/         ARCHITECTURE.md (final target design, not yet built), ENGINE_MAP.md, DOCUMENTATION.md
 └── render.yaml   Render deploy blueprint (builds backend/Dockerfile from the repo root)
 ```
 
