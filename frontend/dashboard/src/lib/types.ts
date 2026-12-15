@@ -512,6 +512,43 @@ export interface PrintJob {
   brand_name?: string | null;
 }
 
+/** A product this brand has printed before, as listed when starting a new run. */
+export interface RunProduct {
+  name: string;
+  jobs: number;
+  last_batch: string | null;
+  last_job_id: number;
+}
+
+/** What to prefill from the last run of a product. */
+export interface RunDefaults {
+  product: ProductDetails;
+  config_id: number | null;
+  config_name: string | null;
+  serial_prefix: string;
+  serial_digits: number;
+  serial_start: number;
+  per_file: number;
+  quantity: number;
+  vendor_id: number | null;
+  vendor_name: string | null;
+  shelf_days: number | null;
+}
+
+export interface RunDefaultsResponse {
+  products: RunProduct[];
+  defaults: RunDefaults | null;
+  next_serial_start: number;
+}
+
+/** The answer of the dry-run check: every problem at once, each tied to its field. */
+export interface JobCheckResult {
+  ok: boolean;
+  problems: { field: string; message: string }[];
+  warnings: string[];
+  next_serial_start: number;
+}
+
 /** A vendor's view of a job. `artwork` is only sent to roles that may adjust it. */
 export interface VendorJobDetail extends PrintJob {
   artwork?: ArtworkConfig;

@@ -48,10 +48,17 @@ export default function BrandJob() {
           ) : undefined
         }
         actions={
-          j && !closed ? (
-            <Link className="btn" to={`/brand/bulk/artwork/${j.config_id}`}>
-              Adjust artwork placement
-            </Link>
+          j ? (
+            <>
+              <Link className="btn primary" to={`/brand/bulk/new?product=${encodeURIComponent(j.product.name)}`}>
+                Run again
+              </Link>
+              {closed ? null : (
+                <Link className="btn" to={`/brand/bulk/artwork/${j.config_id}`}>
+                  Adjust artwork placement
+                </Link>
+              )}
+            </>
           ) : undefined
         }
       />
@@ -91,6 +98,10 @@ export default function BrandJob() {
                   download={async (index) => {
                     const file = j.files[index];
                     await api.download(`/api/brand/print-jobs/${jobId}/files/${index}`, undefined, `${j.name}_${file?.from_serial}-${file?.to_serial}.pdf`);
+                    job.reload();
+                  }}
+                  downloadAll={async () => {
+                    await api.downloadZips(`/api/brand/print-jobs/${jobId}/files.zip`, `${j.name}_files.zip`);
                     job.reload();
                   }}
                 />

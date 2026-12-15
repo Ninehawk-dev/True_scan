@@ -31,6 +31,7 @@ export default function VendorSelect({
         {active.map((e) => (
           <option key={e.vendor_id} value={e.vendor_id}>
             {e.vendor_name ?? `Vendor ${e.vendor_id}`}
+            {e.presses && e.presses.length === 0 ? ' (no approved press yet)' : ''}
           </option>
         ))}
       </select>

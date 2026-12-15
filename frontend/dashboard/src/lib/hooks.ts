@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { download, errorText, fetchBytes, request, type Query } from './api';
+import { download, downloadZips, errorText, fetchBytes, request, type Query } from './api';
 import { useSession } from './session';
 
 export interface Loaded<T> {
@@ -59,6 +59,7 @@ export function useBrandApi() {
       patchPut: <T>(path: string, body: unknown) => request<T>('PUT', path, { body, query: scoped() }),
       del: <T>(path: string) => request<T>('DELETE', path, { query: scoped() }),
       download: (path: string, query: Query | undefined, fallbackName: string) => download(path, scoped(query), fallbackName),
+      downloadZips: (path: string, fallbackName: string) => downloadZips(path, scoped(), fallbackName),
       bytes: (path: string, query?: Query) => fetchBytes(path, scoped(query)),
     };
   }, [brandId]);

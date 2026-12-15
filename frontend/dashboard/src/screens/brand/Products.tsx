@@ -129,6 +129,7 @@ export default function Products() {
                   <th>Scans</th>
                   <th>Genuine rate</th>
                   <th>Latest expiry</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -139,6 +140,7 @@ export default function Products() {
                   <td />
                   <td className="num">{formatNumber(products.data.reduce((n, p) => n + p.labels, 0))}</td>
                   <td className="num">{formatNumber(products.data.reduce((n, p) => n + p.scans, 0))}</td>
+                  <td />
                   <td />
                   <td />
                 </tr>
@@ -152,6 +154,11 @@ export default function Products() {
                     <td className="num">{formatNumber(p.scans)}</td>
                     <td className="num">{p.genuine_rate === null ? '—' : `${Math.round(p.genuine_rate * 100)}%`}</td>
                     <td>{formatMonthYear(p.expiry_date)}</td>
+                    <td>
+                      <Link className="btn small" to={`/brand/bulk/new?product=${encodeURIComponent(p.name)}`} onClick={(e) => e.stopPropagation()}>
+                        Run again
+                      </Link>
+                    </td>
                   </tr>
                 ))}
               </tbody>

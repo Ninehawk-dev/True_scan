@@ -5,7 +5,7 @@ import { CountTiles, DeclarationLog, OUTCOME_LABELS, StatusChip } from '../../co
 import JobStepper from '../../components/JobStepper';
 import { DownloadLog, PrintFiles } from '../../components/PrintFiles';
 import { Chip, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
-import { download, fetchBytes, request } from '../../lib/api';
+import { download, downloadZips, fetchBytes, request } from '../../lib/api';
 import { formatDate, formatNumber } from '../../lib/format';
 import { useAction, useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
@@ -94,6 +94,23 @@ function Declare({
     onDone(result.counts);
   }
 
+  // Most jobs print without a hitch: one confirmed click declares every label in the job printed OK.
+  const [confirmAll, setConfirmAll] = useState(false);
+  const nothingDeclared = job.counts ? job.counts.pending === job.counts.assigned : false;
+  const quickAll = allowed.includes('printed_ok') && nothingDeclared;
+
+  async function declareAllOk() {
+    const result = await declare.run(() =>
+      request<{ counts: JobCounts }>('POST', `/api/vendor/jobs/${job.id}/declarations`, {
+        body: { from_serial: job.first_serial, to_serial: job.last_serial, outcome: 'printed_ok', reason: null, reference: null },
+      }),
+    );
+    setConfirmAll(false);
+    if (!result) return;
+    toast('Declared every label printed OK');
+    onDone(result.counts);
+  }
+
   function fillFromFile(value: string) {
     const file = job.files[Number(value)];
     if (!file) return;
@@ -107,6 +124,28 @@ function Declare({
         <h3 id="declare-title">Declare what happened to a run of labels</h3>
         <span className="muted">Each label can be declared once</span>
       </header>
+      {quickAll ? (
+        <div className="notice ok" style={{ display: 'grid', gap: 8 }}>
+          <b>Did every label print fine?</b>
+          <span className="small">One click declares all {formatNumber(job.counts?.assigned ?? job.quantity)} labels printed OK. If some were spoiled, declare those below instead.</span>
+          <div className="actions">
+            {confirmAll ? (
+              <>
+                <button type="button" className="btn primary" disabled={declare.busy} onClick={() => void declareAllOk()}>
+                  {declare.busy ? 'Saving…' : `Yes, all ${formatNumber(job.counts?.assigned ?? job.quantity)} printed OK`}
+                </button>
+                <button type="button" className="btn" disabled={declare.busy} onClick={() => setConfirmAll(false)}>
+                  Not yet
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn primary" onClick={() => setConfirmAll(true)}>
+                Everything printed OK
+              </button>
+            )}
+          </div>
+        </div>
+      ) : null}
       <div className="inline">
         <div className="field">
           <label htmlFor="dec-outcome">What happened</label>
@@ -372,6 +411,10 @@ export default function VendorJob() {
               download={async (index) => {
                 const file = j.files[index];
                 await download(`/api/vendor/jobs/${jobId}/files/${index}`, undefined, `${j.name}_${file?.from_serial}-${file?.to_serial}.pdf`);
+                job.reload();
+              }}
+              downloadAll={async () => {
+                await downloadZips(`/api/vendor/jobs/${jobId}/files.zip`, undefined, `${j.name}_files.zip`);
                 job.reload();
               }}
             />

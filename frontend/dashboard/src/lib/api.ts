@@ -180,6 +180,25 @@ export async function download(path: string, query: Query | undefined, fallbackN
   return name;
 }
 
+/**
+ * Download every print file of a job as zip files. The server sends a big job in parts and says
+ * where the next one starts (X-Next-Start); this keeps asking until it is empty.
+ * Returns how many zip files were saved.
+ */
+export async function downloadZips(path: string, query: Query | undefined, fallbackName: string): Promise<number> {
+  let start = 0;
+  let saved = 0;
+  for (let guard = 0; guard < 100; guard += 1) {
+    const response = await send('GET', path, { query: { ...(query ?? {}), start } });
+    saveBlob(await response.blob(), filenameFrom(response.headers.get('Content-Disposition'), fallbackName));
+    saved += 1;
+    const next = Number(response.headers.get('X-Next-Start'));
+    if (!response.headers.get('X-Next-Start') || !Number.isFinite(next) || next <= start) break;
+    start = next;
+  }
+  return saved;
+}
+
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error && error.message) return error.message;

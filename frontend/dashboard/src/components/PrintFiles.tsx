@@ -4,8 +4,17 @@ import { formatDateTime, formatNumber } from '../lib/format';
 import type { DownloadEntry, PrintJob } from '../lib/types';
 import { Chip, Empty } from './ui';
 
-export function PrintFiles({ job, download }: { job: PrintJob; download(index: number): Promise<unknown> }) {
-  const [busy, setBusy] = useState<number | null>(null);
+export function PrintFiles({
+  job,
+  download,
+  downloadAll,
+}: {
+  job: PrintJob;
+  download(index: number): Promise<unknown>;
+  /** All the files in one go (zip). Offered when there is more than one file. */
+  downloadAll?(): Promise<unknown>;
+}) {
+  const [busy, setBusy] = useState<number | 'all' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const taken = new Map<number, number>();
   for (const entry of job.downloads) taken.set(entry.file, (taken.get(entry.file) ?? 0) + 1);
@@ -22,6 +31,19 @@ export function PrintFiles({ job, download }: { job: PrintJob; download(index: n
     }
   }
 
+  async function getAll() {
+    if (!downloadAll) return;
+    setBusy('all');
+    setError(null);
+    try {
+      await downloadAll();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <section className="panel" aria-labelledby="print-files-title">
       <header>
@@ -30,6 +52,14 @@ export function PrintFiles({ job, download }: { job: PrintJob; download(index: n
           {job.files.length} PDF{job.files.length === 1 ? '' : 's'} · {formatNumber(job.per_file)} units each · built when downloaded
         </span>
       </header>
+      {downloadAll && job.files.length > 1 ? (
+        <div className="actions" style={{ marginBottom: 10 }}>
+          <button type="button" className="btn primary" disabled={busy !== null} onClick={() => void getAll()}>
+            {busy === 'all' ? 'Building the zip…' : `Download all ${job.files.length} files`}
+          </button>
+          <span className="small muted">One zip with every print file. Each file's codes are released and logged, as with a single download.</span>
+        </div>
+      ) : null}
       {error ? (
         <p className="notice error" role="alert" style={{ marginBottom: 10 }}>
           {error}
