@@ -8,6 +8,7 @@ import { Home } from './screens/Home';
 import { Journey } from './screens/Journey';
 import { ManualCode } from './screens/ManualCode';
 import { ProductDetails } from './screens/ProductDetails';
+import { QrPage } from './screens/QrPage';
 import { Report } from './screens/Report';
 import { ReportSuccess } from './screens/ReportSuccess';
 import { Result } from './screens/Result';
@@ -48,6 +49,7 @@ export const routes: RouteObject[] = [
         children: [
           { path: '/scan/manual', element: <ManualCode /> },
           { path: '/verify/:code', element: <Verifying /> },
+          { path: '/q/:token', element: <QrPage /> },
           { path: '/report', element: <Report /> },
           { path: '/report/success', element: <ReportSuccess /> },
           { path: '/calibrate/seal', element: <SeamCheck /> },

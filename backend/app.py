@@ -39,6 +39,7 @@ from api.publish_api import router as publish_router
 from api.recall_api import router as recall_router
 from api.seam_api import router as seam_router
 from api.storefront_api import router as storefront_router
+from api.qr_api import router as qr_router
 
 app = FastAPI(title="PhoneCDP", version="1.0.0")
 
@@ -58,6 +59,7 @@ app.include_router(publish_router)
 app.include_router(recall_router)
 app.include_router(seam_router)
 app.include_router(storefront_router)
+app.include_router(qr_router)
 
 # The consumer webapp is a separate static site, so its browser calls are
 # cross-origin. The admin UI and /app scanner are same-origin and unaffected.

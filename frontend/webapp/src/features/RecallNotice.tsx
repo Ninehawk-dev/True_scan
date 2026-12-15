@@ -10,7 +10,7 @@ const TONES = {
 
 /** Sits where the verdict badge normally does: a recall outranks everything else on the screen,
  *  while still saying plainly that the code itself is genuine. */
-export function RecallNotice({ recall }: { recall: Recall }) {
+export function RecallNotice({ recall, codeVerified = true }: { recall: Recall; codeVerified?: boolean }) {
   const tone = TONES[recall.severity];
   return (
     <section className={`${tone.band} px-[18px] pb-4 pt-[22px]`} aria-label="Recall notice">
@@ -18,10 +18,14 @@ export function RecallNotice({ recall }: { recall: Recall }) {
         {recall.severity === 'withdrawal' ? 'Withdrawn' : 'Recall'}
       </p>
       <h1 className={`mt-1.5 text-xl font-semibold ${tone.heading}`}>{recall.headline}</h1>
-      <p className="mt-2 text-[0.85rem]">
-        <span className="font-semibold text-ok-ink">✓ The code is genuine</span>
-        <span className="text-ink"> — {recall.verifiedLine.replace(/^The code is genuine — /, '')}</span>
-      </p>
+      {codeVerified ? (
+        <p className="mt-2 text-[0.85rem]">
+          <span className="font-semibold text-ok-ink">✓ The code is genuine</span>
+          <span className="text-ink"> — {recall.verifiedLine.replace(/^The code is genuine — /, '')}</span>
+        </p>
+      ) : (
+        <p className="mt-2 text-[0.85rem] text-ink">{recall.brandName || 'The brand'} has recalled this batch.</p>
+      )}
       <p className="mt-2 text-[0.85rem] text-ink">{recall.reason}</p>
       <p className="mt-2.5 text-[0.85rem] text-ink">
         <b>What to do:</b> {recall.action}

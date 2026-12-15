@@ -90,6 +90,23 @@ GODMODE_TOTP_SECRET = os.environ.get("GODMODE_TOTP_SECRET", "").strip()
 # a label placement that asks for a QR is refused while it is.
 VERIFY_BASE_URL = os.environ.get("VERIFY_BASE_URL", "").strip().rstrip("/")
 
+
+def verify_address_is_test() -> bool:
+    """True when the QR address is one nobody owns for good: a bare IP, localhost, or a free name that just
+    spells out an IP (sslip.io and friends). Labels printed for sale must not carry one, because a printed
+    QR address can never be changed."""
+    import ipaddress
+    from urllib.parse import urlparse
+    host = (urlparse(VERIFY_BASE_URL).hostname or "").lower()
+    if not host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    return host == "localhost" or host.endswith((".localhost", ".local", ".sslip.io", ".nip.io", ".xip.io", ".traefik.me"))
+
 # Hex of the 8-byte key that scrambles a code's seed on the label. Changing it makes every
 # label already printed unreadable, so leave it unset to keep the built-in key.
 CDP_FEISTEL_KEY = os.environ.get("CDP_FEISTEL_KEY", "").strip()

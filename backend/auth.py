@@ -275,7 +275,8 @@ _SIGNED_IN_PREFIXES = ("/api/brand/", "/api/vendor/", "/api/partner/", "/api/aut
 def is_public(method: str, path: str) -> bool:
     if method == "OPTIONS" or path in _PUBLIC_PATHS or path.startswith(_PUBLIC_PREFIXES):
         return True
-    if method == "POST" and (path in _PUBLIC_POSTS or (path.startswith("/api/offers/") and path.endswith("/events"))):
+    if method == "POST" and (path in _PUBLIC_POSTS or path.startswith("/api/q/")
+                             or (path.startswith("/api/offers/") and path.endswith("/events"))):
         return True
     return method == "GET" and path.startswith(_PUBLIC_GET_PREFIXES)
 
@@ -283,6 +284,7 @@ def is_public(method: str, path: str) -> bool:
 # Per address, per minute. A scan runs the whole image pipeline, so it is the tightest.
 _PUBLIC_POST_LIMITS = {"/api/verify": 20, "/api/reports": 10, "/api/warranties": 10}
 _OFFER_EVENT_LIMIT = 60
+_QR_CHECK_LIMIT = 30   # the page behind a printed QR: cheap, but token guessing must stay hopeless
 
 
 def _limit_public_post(request: Request, path: str):
@@ -293,6 +295,8 @@ def _limit_public_post(request: Request, path: str):
         bucket, limit = path, _PUBLIC_POST_LIMITS[path]
     elif path.startswith("/api/offers/") and path.endswith("/events"):
         bucket, limit = "/api/offers/events", _OFFER_EVENT_LIMIT
+    elif path.startswith("/api/q/"):
+        bucket, limit = "/api/q", _QR_CHECK_LIMIT
     else:
         return None
     allowed, reset_in = ratelimit.hit(f"public:{bucket}:{client_ip(request) or 'unknown'}", limit, 60)

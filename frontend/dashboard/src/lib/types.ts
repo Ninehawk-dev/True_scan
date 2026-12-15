@@ -541,6 +541,8 @@ export interface RunDefaultsResponse {
   products: RunProduct[];
   defaults: RunDefaults | null;
   next_serial_start: number;
+  /** True while the QR address is a test one (an IP or a free test name). Such labels must not be printed for sale. */
+  qr_address_is_test?: boolean;
 }
 
 /** The answer of the dry-run check: every problem at once, each tied to its field. */

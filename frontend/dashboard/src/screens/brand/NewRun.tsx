@@ -66,7 +66,7 @@ function pickFields(all: Fields, keys: (keyof ProductDetails)[]): Fields {
 }
 
 /** The scannable QR and the seal band: optional extras on the label, each with its position. */
-function CodeExtras({ config, placement, onChange }: { config: ArtworkConfig; placement: Placement; onChange(next: Placement): void }) {
+function CodeExtras({ config, placement, onChange, testAddress }: { config: ArtworkConfig; placement: Placement; onChange(next: Placement): void; testAddress?: boolean }) {
   const page = config.pages[placement.page] ?? config.pages[0];
   if (!page) return null;
   const { qr, seam } = placement;
@@ -82,6 +82,11 @@ function CodeExtras({ config, placement, onChange }: { config: ArtworkConfig; pl
           <span className="small muted">Opens the verification page for this exact label. At least {MIN_QR_MM} mm square, flat, printed black on white.</span>
         </span>
       </label>
+      {qr && testAddress ? (
+        <p className="notice warn">
+          QR codes use a test address. Don't print these for sale: a printed QR address can never be changed.
+        </p>
+      ) : null}
       {qr ? (
         <div className="inline">
           <div className="field">
@@ -765,7 +770,7 @@ export default function NewRun() {
                         The code covers {Math.round(codeShare * 100)}% of the label's width. Check the proof — on a small label it can sit over your design.
                       </p>
                     ) : null}
-                    <CodeExtras config={config} placement={placement} onChange={setPlacement} />
+                    <CodeExtras config={config} placement={placement} onChange={setPlacement} testAddress={overview.data?.qr_address_is_test} />
                   </div>
                 </div>
                 {printProblem ? <p className="notice error">{printProblem}</p> : null}

@@ -509,7 +509,8 @@ def run_defaults(request: Request, product: Optional[str] = Query(None, max_leng
                     "per_file": last.get("per_file", 25), "quantity": last["quantity"],
                     "vendor_id": vendor["id"] if vendor else None, "vendor_name": vendor["name"] if vendor else None,
                     "shelf_days": shelf_days if shelf_days and shelf_days > 0 else None}
-    return {"products": list(products.values()), "defaults": defaults, "next_serial_start": _next_free_serial("", 5)}
+    return {"products": list(products.values()), "defaults": defaults, "next_serial_start": _next_free_serial("", 5),
+            "qr_address_is_test": config.verify_address_is_test()}
 
 
 def _check_vendor_quiet(scope: int, vendor_id: Optional[int]) -> Optional[dict]:
