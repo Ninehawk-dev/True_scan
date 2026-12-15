@@ -76,6 +76,8 @@ const ICONS: Record<string, ReactNode> = {
   '/godmode/vendors': <Factory size={17} />,
   '/godmode/people': <Users size={17} />,
   '/godmode/tools': <Wrench size={17} />,
+  '/vendor/home': <LayoutDashboard size={17} />,
+  '/vendor/activity': <ScrollText size={17} />,
   '/vendor/jobs': <ClipboardList size={17} />,
   '/vendor/presses': <Printer size={17} />,
   '/vendor/team': <Users size={17} />,
@@ -199,9 +201,11 @@ export default function Shell() {
         ) : null}
         {isVendor ? (
           <>
+            <Item to="/vendor/home">Home</Item>
             <Item to="/vendor/jobs">Print jobs</Item>
             <Item to="/vendor/presses">Presses</Item>
             {isVendorAdmin ? <Item to="/vendor/team">Team</Item> : null}
+            {isVendorAdmin ? <Item to="/vendor/activity">Activity</Item> : null}
           </>
         ) : null}
         <div className="spacer" />

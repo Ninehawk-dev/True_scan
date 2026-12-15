@@ -95,7 +95,7 @@ def decide_press(press_id: int, body: PressDecision, request: Request):
     changes = {"status": body.decision, "decided_at": datetime.utcnow(), "decision_note": body.note,
                "decided_by": current_account(request)["username"]}
     db.presses.update_one({"id": press_id}, {"$set": changes})
-    audit.record(request, f"press.{body.decision}", f"press:{press_id}", before={"status": press["status"]},
+    audit.record(request, f"press.{body.decision}", f"press:{press_id}/vendor:{press['vendor_id']}", before={"status": press["status"]},
                  after={"status": body.decision, "note": body.note})
     return _row({**press, **changes})
 
@@ -218,7 +218,7 @@ def add_press(body: PressBody, request: Request):
     press = {"id": get_next_id("presses"), "vendor_id": account["vendor_id"], **body.model_dump(),
              "status": "pending", "created_at": datetime.utcnow(), "created_by": account["username"]}
     get_db().presses.insert_one(dict(press))
-    audit.record(request, "press.register", f"press:{press['id']}", after={"name": body.name, "technology": body.technology})
+    audit.record(request, "press.register", f"press:{press['id']}/vendor:{press['vendor_id']}", after={"name": body.name, "technology": body.technology})
     return _row(press)
 
 
@@ -231,7 +231,113 @@ class OperatorBody(BaseModel):
 
 
 def _team_row(a: dict) -> dict:
-    return {k: _iso(a.get(k)) for k in ("id", "username", "name", "role", "must_change_password", "created_at")}
+    row = {k: _iso(a.get(k)) for k in ("id", "username", "name", "role", "must_change_password", "created_at")}
+    row["status"] = a.get("status", "active")
+    row["mfa_enrolled"] = bool(a.get("totp_enrolled"))
+    return row
+
+
+def _own_member(request: Request, aid: int) -> tuple[dict, dict]:
+    """(the signed-in vendor admin, the team member `aid`), or an error. Same vendor only."""
+    account = authz.require_vendor(request, "team:manage")
+    target = get_db().accounts.find_one({"id": aid, "vendor_id": account["vendor_id"]}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "Team member not found")
+    return account, target
+
+
+@router.post("/api/vendor/team/{aid}/suspend")
+def suspend_operator(aid: int, request: Request):
+    """Switch someone off without deleting them: they can't sign in, and their sessions end."""
+    from api.godmode_api import guard_last_admin
+    from auth import end_sessions_of
+    account, target = _own_member(request, aid)
+    mfa.require_step_up(request)
+    if account["id"] == aid:
+        raise HTTPException(400, "You can't suspend yourself")
+    if target.get("status") == "suspended":
+        return _team_row(target)
+    guard_last_admin(target)
+    changes = {"status": "suspended", "suspended_at": datetime.utcnow()}
+    get_db().accounts.update_one({"id": aid}, {"$set": changes})
+    end_sessions_of(aid)
+    audit.record(request, "vendor.team.suspend", f"account:{aid}", before={"status": "active"},
+                 after={"username": target["username"], "status": "suspended"})
+    return _team_row({**target, **changes})
+
+
+@router.post("/api/vendor/team/{aid}/reactivate")
+def reactivate_operator(aid: int, request: Request):
+    _, target = _own_member(request, aid)
+    mfa.require_step_up(request)
+    get_db().accounts.update_one({"id": aid}, {"$set": {"status": "active"}, "$unset": {"suspended_at": ""}})
+    audit.record(request, "vendor.team.reactivate", f"account:{aid}", before={"status": target.get("status", "active")},
+                 after={"username": target["username"], "status": "active"})
+    return _team_row({**target, "status": "active"})
+
+
+class ResetBody(BaseModel):
+    temp_password: str = Field(min_length=10, max_length=200)
+
+
+@router.post("/api/vendor/team/{aid}/reset-password")
+def reset_operator_password(aid: int, body: ResetBody, request: Request):
+    """For someone locked out: a temporary password they must replace at their next sign-in."""
+    from auth import end_sessions_of, hash_password
+    _, target = _own_member(request, aid)
+    mfa.require_step_up(request)
+    get_db().accounts.update_one({"id": aid}, {"$set": {"password_hash": hash_password(body.temp_password), "must_change_password": True}})
+    end_sessions_of(aid)
+    audit.record(request, "vendor.team.password_reset", f"account:{aid}", after={"username": target["username"]})
+    return _team_row({**target, "must_change_password": True})
+
+
+def _display_actor(actor: dict, brand_names: dict) -> str:
+    """Who to show for an event. A vendor sees its own people by username, but other organisations only
+    by name: it never learns who a brand's or the platform's staff are."""
+    role = actor.get("role")
+    if role in ("vendor_admin", "vendor_operator"):
+        return actor.get("username") or "—"
+    if role == "godmode":
+        return "Platform admin"
+    if role in ("brand_admin", "brand_member"):
+        return brand_names.get(actor.get("brand_id"), "A brand")
+    return "System"
+
+
+@router.get("/api/vendor/activity")
+def vendor_activity(request: Request, limit: int = Query(50, ge=1, le=200), prefix: Optional[str] = Query(None, max_length=60),
+                    actor: Optional[str] = Query(None, max_length=120), before_seq: Optional[int] = Query(None, ge=1)):
+    """What happened in this vendor: its own people's actions, and what brands or the platform did to it."""
+    account = authz.require_vendor(request, "team:manage")
+    db = get_db()
+    brand_names = {b["id"]: b["name"] for b in db.brands.find({}, {"_id": 0, "id": 1, "name": 1})}
+    events = audit.search(limit=limit, vendor_id=account["vendor_id"], action_prefix=prefix or None, actor=actor or None,
+                          before_seq=before_seq)
+    rows = [{"seq": e["seq"], "at": e["at"], "actor": _display_actor(e.get("actor") or {}, brand_names),
+             "role": (e.get("actor") or {}).get("role"), "action": e["action"], "target": e.get("target"),
+             "before": e.get("before"), "after": e.get("after")} for e in events]
+    return {"events": rows, "next_before": rows[-1]["seq"] if len(rows) == limit else None}
+
+
+@router.post("/api/vendor/presses/{press_id}/resubmit")
+def resubmit_press(press_id: int, request: Request, body: Optional[PressBody] = None):
+    """Send a rejected press for approval again, optionally with corrected details."""
+    account = authz.require_vendor(request, "press:manage")
+    db = get_db()
+    press = db.presses.find_one({"id": press_id, "vendor_id": account["vendor_id"]}, {"_id": 0})
+    if not press:
+        raise HTTPException(404, "Press not found")
+    if press["status"] != "rejected":
+        raise HTTPException(409, "Only a press that was not approved can be sent again")
+    changes = {"status": "pending", "decision_note": None, "decided_at": None, "decided_by": None,
+               "previous_decision_note": press.get("decision_note"), "resubmitted_at": datetime.utcnow()}
+    if body is not None:
+        changes.update(body.model_dump())
+    db.presses.update_one({"id": press_id}, {"$set": changes})
+    audit.record(request, "press.resubmit", f"press:{press_id}/vendor:{press['vendor_id']}", before={"status": "rejected", "note": press.get("decision_note")},
+                 after={"status": "pending", "name": changes.get("name", press["name"])})
+    return _row({**press, **changes})
 
 
 @router.get("/api/vendor/team")
@@ -260,7 +366,8 @@ def remove_operator(aid: int, request: Request):
     if not target:
         raise HTTPException(404, "Team member not found")
     if target["role"] == "vendor_admin" and db.accounts.count_documents(
-            {"vendor_id": account["vendor_id"], "role": "vendor_admin", "id": {"$ne": aid}}) == 0:
+            {"vendor_id": account["vendor_id"], "role": "vendor_admin", "id": {"$ne": aid},
+             "status": {"$ne": "suspended"}}) == 0:
         raise HTTPException(409, "A vendor needs at least one admin")
     db.accounts.delete_one({"id": aid})
     db.sessions.delete_many({"account_id": aid})

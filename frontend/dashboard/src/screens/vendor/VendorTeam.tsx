@@ -1,11 +1,26 @@
 import { useState, type FormEvent } from 'react';
+import ConfirmDialog from '../../components/ConfirmDialog';
+import RowMenu, { type MenuItem } from '../../components/RowMenu';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
-import { errorText, request } from '../../lib/api';
-import { formatDate, ROLE_LABELS, temporaryPassword } from '../../lib/format';
+import { request } from '../../lib/api';
+import { ROLE_LABELS, temporaryPassword } from '../../lib/format';
 import { useAction, useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import type { VendorMember, VendorRole } from '../../lib/types';
+
+type Dialog = { kind: 'reset' | 'suspend' | 'reactivate' | 'remove'; member: VendorMember };
+
+function SignInState({ m }: { m: VendorMember }) {
+  if (m.status === 'suspended') return <Chip tone="bad">Suspended</Chip>;
+  return (
+    <>
+      <Chip tone="ok">Active</Chip>
+      {m.must_change_password ? <div className="small muted">Hasn't signed in yet</div> : null}
+      {m.role === 'vendor_admin' && m.mfa_enrolled === false && !m.must_change_password ? <div className="small muted">No authenticator yet</div> : null}
+    </>
+  );
+}
 
 export default function VendorTeam() {
   const toast = useToast();
@@ -13,8 +28,12 @@ export default function VendorTeam() {
   const team = useLoad((signal) => request<VendorMember[]>('GET', '/api/vendor/team', { signal }), []);
   const [invite, setInvite] = useState({ role: 'vendor_operator' as VendorRole, username: '', name: '', password: temporaryPassword() });
   const [secret, setSecret] = useState<{ title: string; username: string; password: string } | null>(null);
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const add = useAction();
+  const act = useAction();
   const members = team.data ?? [];
+  const isSelf = (m: VendorMember) => account?.id === m.id;
+  const replace = (updated: VendorMember) => team.setData((list) => (list ?? []).map((m) => (m.id === updated.id ? { ...m, ...updated } : m)));
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -29,15 +48,46 @@ export default function VendorTeam() {
     setInvite({ ...invite, username: '', name: '', password: temporaryPassword() });
   }
 
-  async function remove(m: VendorMember) {
-    if (!window.confirm(`Remove ${m.username}? They'll be signed out and lose access straight away.`)) return;
-    try {
-      await request('DELETE', `/api/vendor/team/${m.id}`);
-      team.setData((list) => (list ?? []).filter((x) => x.id !== m.id));
-      toast(`Removed ${m.username}`);
-    } catch (err) {
-      toast(errorText(err));
+  function closeDialog() {
+    setDialog(null);
+    act.setError(null);
+  }
+
+  async function confirm() {
+    if (!dialog) return;
+    const { kind, member } = dialog;
+    let password = '';
+    const result = await act.run(async () => {
+      if (kind === 'reset') {
+        password = temporaryPassword();
+        return request<VendorMember>('POST', `/api/vendor/team/${member.id}/reset-password`, { body: { temp_password: password } });
+      }
+      if (kind === 'suspend') return request<VendorMember>('POST', `/api/vendor/team/${member.id}/suspend`, { body: {} });
+      if (kind === 'reactivate') return request<VendorMember>('POST', `/api/vendor/team/${member.id}/reactivate`, { body: {} });
+      await request('DELETE', `/api/vendor/team/${member.id}`);
+      return null;
+    });
+    if (result === undefined) return; // failed: the dialog shows why
+    closeDialog();
+    if (kind === 'remove') {
+      team.setData((list) => (list ?? []).filter((m) => m.id !== member.id));
+      toast(`Removed ${member.username}`);
+      return;
     }
+    if (result) replace(result);
+    if (kind === 'reset') setSecret({ title: `New temporary password for ${member.username}`, username: member.username, password });
+    toast(kind === 'suspend' ? `Suspended ${member.username}` : kind === 'reactivate' ? `${member.username} can sign in again` : `Password reset for ${member.username}`);
+  }
+
+  function itemsFor(m: VendorMember): MenuItem[] {
+    const self = isSelf(m);
+    return [
+      { label: 'Reset password', onSelect: () => setDialog({ kind: 'reset', member: m }) },
+      m.status === 'suspended'
+        ? { label: 'Let them sign in again', onSelect: () => setDialog({ kind: 'reactivate', member: m }) }
+        : { label: 'Suspend', disabled: self, note: self ? "You can't suspend yourself" : undefined, onSelect: () => setDialog({ kind: 'suspend', member: m }) },
+      { label: 'Remove access', danger: true, disabled: self, note: self ? "You can't remove yourself" : undefined, onSelect: () => setDialog({ kind: 'remove', member: m }) },
+    ];
   }
 
   const problem =
@@ -48,6 +98,9 @@ export default function VendorTeam() {
         : invite.password.length < 10
           ? 'Temporary passwords need at least 10 characters.'
           : null;
+
+  const common = { busy: act.busy, error: act.error, onCancel: closeDialog, onConfirm: () => void confirm() };
+  const who = dialog ? dialog.member.name || dialog.member.username : '';
 
   return (
     <>
@@ -67,29 +120,25 @@ export default function VendorTeam() {
                 <thead>
                   <tr>
                     <th>Person</th>
-                    <th>Role</th>
-                    <th>Added</th>
+                    <th>Sign-in</th>
                     <th />
                   </tr>
                 </thead>
                 <tbody>
                   {members.map((m) => (
-                    <tr key={m.id}>
+                    <tr key={m.id} className={m.status === 'suspended' ? 'dim' : undefined}>
                       <td>
-                        <b>{m.name || m.username}</b> {account?.id === m.id ? <Chip tone="neutral">You</Chip> : null}
-                        <div className="small muted mono">{m.username}</div>
+                        <b>{m.name || m.username}</b> {isSelf(m) ? <Chip tone="neutral">You</Chip> : null}
+                        <div className="small muted wrap-any">{m.username}</div>
+                        <div style={{ marginTop: 3 }}>
+                          <Chip tone="neutral">{ROLE_LABELS[m.role]}</Chip>
+                        </div>
                       </td>
                       <td>
-                        <Chip tone="neutral">{ROLE_LABELS[m.role]}</Chip>
-                        {m.must_change_password ? <div className="small muted">Hasn't signed in yet</div> : null}
+                        <SignInState m={m} />
                       </td>
-                      <td>{formatDate(m.created_at)}</td>
                       <td>
-                        {account?.id === m.id ? null : (
-                          <button type="button" className="btn small danger" onClick={() => void remove(m)}>
-                            Remove
-                          </button>
-                        )}
+                        <RowMenu label={`Actions for ${m.username}`} items={itemsFor(m)} />
                       </td>
                     </tr>
                   ))}
@@ -142,6 +191,27 @@ export default function VendorTeam() {
           {problem ? <span className="small muted">{problem}</span> : null}
         </form>
       </div>
+
+      {dialog?.kind === 'reset' ? (
+        <ConfirmDialog {...common} title={`Reset ${who}'s password?`} confirmLabel="Reset password">
+          <p>A new temporary password is made and shown to you once. They are signed out everywhere and choose their own at the next sign-in.</p>
+        </ConfirmDialog>
+      ) : null}
+      {dialog?.kind === 'suspend' ? (
+        <ConfirmDialog {...common} title={`Suspend ${who}?`} confirmLabel="Suspend">
+          <p>They are signed out now and can't sign in until you switch them back on. Nothing they declared is deleted.</p>
+        </ConfirmDialog>
+      ) : null}
+      {dialog?.kind === 'reactivate' ? (
+        <ConfirmDialog {...common} title={`Let ${who} sign in again?`} confirmLabel="Switch back on">
+          <p>They can sign in with their existing password.</p>
+        </ConfirmDialog>
+      ) : null}
+      {dialog?.kind === 'remove' ? (
+        <ConfirmDialog {...common} danger title={`Remove ${who}?`} confirmLabel="Remove access" typeToConfirm={dialog.member.username}>
+          <p>They are signed out and lose access straight away. This can't be undone. To keep the account but block it, suspend it instead.</p>
+        </ConfirmDialog>
+      ) : null}
     </>
   );
 }

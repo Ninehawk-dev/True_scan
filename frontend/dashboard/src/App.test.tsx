@@ -146,16 +146,19 @@ describe('UserDashboard access', () => {
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('PlatformHome');
   });
 
-  it('keeps vendor admins on their print jobs, with presses and team', async () => {
+  it('keeps vendor admins on their own home, with print jobs, presses, team and activity', async () => {
     mockEngine({
       ...signedIn({ id: 9, username: 'jobs@printworks', role: 'vendor_admin', brand_id: null, vendor_id: 4, vendor_name: 'PrintWorks', permissions: [] }),
       'GET /api/vendor/jobs': [],
+      'GET /api/vendor/presses': [],
     });
     renderAt('/brand/overview');
-    expect(await screen.findByRole('heading', { name: 'Print jobs' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Dashboard sections' });
+    expect(within(nav).getByRole('link', { name: 'Print jobs' })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Presses' })).toBeInTheDocument();
     expect(within(nav).getByRole('link', { name: 'Team' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Activity' })).toBeInTheDocument();
     expect(within(nav).queryByRole('link', { name: 'Scans' })).toBeNull();
     expect(within(nav).queryByRole('link', { name: 'Printing vendors' })).toBeNull();
   });
@@ -164,11 +167,13 @@ describe('UserDashboard access', () => {
     mockEngine({
       ...signedIn({ id: 10, username: 'floor@printworks', role: 'vendor_operator', brand_id: null, vendor_id: 4, vendor_name: 'PrintWorks', permissions: [] }),
       'GET /api/vendor/jobs': [],
+      'GET /api/vendor/presses': [],
     });
     renderAt('/vendor/team');
-    expect(await screen.findByRole('heading', { name: 'Print jobs' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Dashboard sections' });
     expect(within(nav).queryByRole('link', { name: 'Team' })).toBeNull();
+    expect(within(nav).queryByRole('link', { name: 'Activity' })).toBeNull();
   });
 
   it('asks for an authenticator code after the password, for roles that need one', async () => {

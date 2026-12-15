@@ -1,4 +1,4 @@
-// Shapes returned by the TrueScan engine (auth.py, brand_api.py, godmode_api.py, print_api.py).
+﻿// Shapes returned by the TrueScan engine (auth.py, brand_api.py, godmode_api.py, print_api.py).
 // Datetimes are naive UTC ISO strings; dates are YYYY-MM-DD.
 
 export type Role = 'godmode' | 'brand_admin' | 'brand_member' | 'vendor_admin' | 'vendor_operator';
@@ -557,6 +557,7 @@ export interface Press {
   status: PressStatus;
   created_at: string;
   decision_note?: string | null;
+  previous_decision_note?: string | null;
 }
 
 export interface VendorMember {
@@ -565,6 +566,8 @@ export interface VendorMember {
   name: string | null;
   role: VendorRole;
   must_change_password: boolean;
+  status?: OrgStatus;
+  mfa_enrolled?: boolean;
   created_at: string;
 }
 

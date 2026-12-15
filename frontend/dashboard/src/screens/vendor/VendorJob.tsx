@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import ArtworkEditor, { type ArtworkAdapter } from '../../components/ArtworkEditor';
 import { CountTiles, DeclarationLog, OUTCOME_LABELS, StatusChip } from '../../components/JobAccounting';
+import JobStepper from '../../components/JobStepper';
 import { DownloadLog, PrintFiles } from '../../components/PrintFiles';
 import { Chip, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { download, fetchBytes, request } from '../../lib/api';
@@ -228,6 +229,62 @@ function Close({ job, onDone }: { job: VendorJobDetail; onDone(): void }) {
   );
 }
 
+type StepState = 'done' | 'next' | 'later';
+
+/** The four things a vendor does with a job, in order, with the one to do now marked and what this role can't do explained. */
+export function jobSteps(job: VendorJobDetail, can: { accept: boolean; download: boolean; declareAll: boolean; close: boolean }) {
+  const pending = job.counts?.pending ?? 0;
+  const started = job.status === 'accepted' || job.status === 'in_progress' || job.status === 'closed';
+  const downloaded = job.status === 'in_progress' || job.status === 'closed' || (job.downloads ?? []).length > 0;
+  const raw = [
+    { key: 'accept', title: 'Accept the job', done: started, locked: !can.accept && !started ? 'A vendor admin accepts jobs.' : null },
+    { key: 'download', title: 'Download the print files', done: downloaded, locked: !can.download && !downloaded ? 'A vendor admin downloads the print files.' : null },
+    {
+      key: 'declare',
+      title: 'Declare every label',
+      done: started && pending === 0 && downloaded,
+      locked: !can.declareAll ? 'Operators can report rejected or voided labels. A vendor admin declares what printed OK.' : null,
+    },
+    { key: 'close', title: 'Close the job', done: job.status === 'closed', locked: !can.close && job.status !== 'closed' ? 'A vendor admin closes the job.' : null },
+  ];
+  let found = false;
+  return raw.map((s): typeof s & { state: StepState } => {
+    if (s.done) return { ...s, state: 'done' };
+    if (!found) {
+      found = true;
+      return { ...s, state: 'next' };
+    }
+    return { ...s, state: 'later' };
+  });
+}
+
+function JobSteps({ job }: { job: VendorJobDetail }) {
+  const { grants } = useSession();
+  const steps = jobSteps(job, { accept: grants('job:accept'), download: grants('job:download'), declareAll: grants('job:declare'), close: grants('job:close') });
+  return (
+    <section className="panel" aria-labelledby="steps-title">
+      <header>
+        <h3 id="steps-title">Your steps</h3>
+      </header>
+      <ol className="job-steps">
+        {steps.map((s) => (
+          <li key={s.key} className={s.state}>
+            <span className="dot" aria-hidden="true">
+              {s.state === 'done' ? '✓' : ''}
+            </span>
+            <span className="what">
+              {s.title}
+              {s.locked && s.state !== 'done' ? <div className="small muted" style={{ fontWeight: 400 }}>{s.locked}</div> : null}
+            </span>
+            {s.state === 'next' ? <Chip tone={s.locked ? 'neutral' : 'warn'}>{s.locked ? 'Waiting on an admin' : 'Do this next'}</Chip> : null}
+            {s.state === 'done' ? <Chip tone="ok">Done</Chip> : null}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
 export default function VendorJob() {
   const { id } = useParams();
   const jobId = Number(id);
@@ -278,7 +335,9 @@ export default function VendorJob() {
           {j.legacy ? (
             <p className="notice warn">This job was made before label accounting existed, so it can be printed but not declared or closed here.</p>
           ) : null}
+          {j.legacy ? null : <JobStepper job={j} perspective="vendor" />}
           {j.counts ? <CountTiles counts={j.counts} closed={j.status === 'closed'} /> : null}
+          {j.legacy || j.status === 'closed' ? null : <JobSteps job={j} />}
 
           {j.status === 'offered' && grants('job:accept') ? <Accept jobId={jobId} onDone={job.reload} /> : null}
           {j.status === 'offered' && !grants('job:accept') ? (

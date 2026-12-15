@@ -310,3 +310,14 @@ tr.dim td { color: var(--muted); }
 .setup-list li.done .box { background: var(--ok); border-color: var(--ok); color: #fff; }
 
 .wrap-any { overflow-wrap: anywhere; }
+
+/* Vendor job steps */
+.job-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.job-steps li { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; }
+.job-steps .what { flex: 1; }
+.job-steps .dot { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); display: grid; place-items: center; font-size: 0.7rem; color: #fff; }
+.job-steps li.done { color: var(--muted); }
+.job-steps li.done .dot { background: var(--ok); border-color: var(--ok); }
+.job-steps li.next { font-weight: 600; }
+.job-steps li.next .dot { border-color: var(--accent); background: var(--accent-soft); }
+.job-steps li.later { color: var(--muted); }

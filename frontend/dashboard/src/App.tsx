@@ -36,6 +36,8 @@ import GodmodeVendors from './screens/godmode/Vendors';
 import MfaSetup from './screens/MfaSetup';
 import SignIn from './screens/SignIn';
 import Presses from './screens/vendor/Presses';
+import VendorActivity from './screens/vendor/VendorActivity';
+import VendorHome from './screens/vendor/VendorHome';
 import VendorJob from './screens/vendor/VendorJob';
 import VendorJobs from './screens/vendor/VendorJobs';
 import VendorTeam from './screens/vendor/VendorTeam';
@@ -92,7 +94,7 @@ function RequireRole({ roles }: { roles: Role[] }) {
 function RequireBrand() {
   const { account, viewBrand } = useSession();
   if (!account) return null;
-  if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/jobs" replace />;
+  if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/home" replace />;
   if (account.role === 'godmode' && !viewBrand) return <Navigate to="/godmode" replace />;
   return <Outlet />;
 }
@@ -107,7 +109,7 @@ function Home() {
   const { account, viewBrand, can, isBrandAdmin } = useSession();
   if (!account) return null;
   if (account.role === 'godmode') return <Navigate to={viewBrand ? '/brand/overview' : '/godmode'} replace />;
-  if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/jobs" replace />;
+  if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/home" replace />;
   const first = BRAND_LINKS.find((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
   return first ? <Navigate to={first.to} replace /> : <NoAccess what="any dashboard sections yet" />;
 }
@@ -170,12 +172,16 @@ export default function App() {
             <Route path="activity" element={<Need adminOnly what="the activity log"><BrandActivity /></Need>} />
           </Route>
           <Route path="vendor" element={<RequireRole roles={['vendor_admin', 'vendor_operator']} />}>
-            <Route index element={<Navigate to="/vendor/jobs" replace />} />
+            <Route index element={<Navigate to="/vendor/home" replace />} />
+            <Route path="home" element={<VendorHome />} />
             <Route path="jobs" element={<VendorJobs />} />
             <Route path="jobs/:id" element={<VendorJob />} />
             <Route path="presses" element={<Presses />} />
             <Route path="team" element={<RequireRole roles={['vendor_admin']} />}>
               <Route index element={<VendorTeam />} />
+            </Route>
+            <Route path="activity" element={<RequireRole roles={['vendor_admin']} />}>
+              <Route index element={<VendorActivity />} />
             </Route>
           </Route>
           <Route path="*" element={<NotFound />} />
