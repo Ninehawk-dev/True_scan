@@ -204,8 +204,8 @@ export default function Bulk() {
       <div className="steps" aria-label="How bulk labels work">
         <span className={configList.length ? 'done' : 'on'}>Upload packaging PDF</span>
         <span className={configList.length ? 'on' : undefined}>Place the SecureCode</span>
-        <span className={(jobs.data ?? []).length ? 'done' : undefined}>Create print job</span>
-        <span>Download print files</span>
+        <span className={(jobs.data ?? []).length ? 'done' : undefined}>Create a print job and pick the vendor</span>
+        <span className={(jobs.data ?? []).some((j) => j.status === 'closed') ? 'done' : undefined}>Vendor prints; you track it here</span>
       </div>
       <div className="stack">
         {showJob && configList.length > 0 ? (
@@ -299,7 +299,9 @@ export default function Bulk() {
           </header>
           {jobs.error ? <ErrorNote message={jobs.error} onRetry={jobs.reload} /> : null}
           {jobs.loading && !jobs.data ? <Loading /> : null}
-          {jobs.data && jobs.data.length === 0 ? <Empty>No print jobs yet.</Empty> : null}
+          {jobs.data && jobs.data.length === 0 ? <Empty>
+              No print jobs yet. Upload your artwork above, then create a job and choose which of your <Link to="/brand/vendors">printing vendors</Link> prints it.
+            </Empty> : null}
           {jobs.data && jobs.data.length > 0 ? (
             <table>
               <thead>

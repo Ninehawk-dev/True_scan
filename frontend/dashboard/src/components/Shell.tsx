@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -30,20 +30,21 @@ export interface BrandLink {
   label: string;
   permission?: Permission;
   adminOnly?: boolean;
+  group: string;
 }
 
 export const BRAND_LINKS: BrandLink[] = [
-  { to: '/brand/overview', label: 'Overview', permission: 'scans' },
-  { to: '/brand/scans', label: 'Scans', permission: 'scans' },
-  { to: '/brand/alerts', label: 'Alerts & reports', permission: 'scans' },
-  { to: '/brand/products', label: 'Products & labels', permission: 'labels' },
-  { to: '/brand/bulk', label: 'Bulk labels & artwork', permission: 'labels' },
-  { to: '/brand/recalls', label: 'Recalls', permission: 'labels' },
-  { to: '/brand/warranties', label: 'Warranties', permission: 'warranties' },
-  { to: '/brand/offers', label: 'Offers & ads', permission: 'offers' },
-  { to: '/brand/shopper-screen', label: 'Shopper screen', permission: 'offers' },
-  { to: '/brand/vendors', label: 'Printing vendors', adminOnly: true },
-  { to: '/brand/team', label: 'Team & access', adminOnly: true },
+  { to: '/brand/overview', label: 'Overview', group: 'Monitor', permission: 'scans' },
+  { to: '/brand/scans', label: 'Scans', group: 'Monitor', permission: 'scans' },
+  { to: '/brand/alerts', label: 'Alerts & reports', group: 'Monitor', permission: 'scans' },
+  { to: '/brand/products', label: 'Products & labels', group: 'Labels', permission: 'labels' },
+  { to: '/brand/bulk', label: 'Bulk labels & artwork', group: 'Labels', permission: 'labels' },
+  { to: '/brand/recalls', label: 'Recalls', group: 'Labels', permission: 'labels' },
+  { to: '/brand/warranties', label: 'Warranties', group: 'Customers', permission: 'warranties' },
+  { to: '/brand/offers', label: 'Offers & ads', group: 'Customers', permission: 'offers' },
+  { to: '/brand/shopper-screen', label: 'Shopper screen', group: 'Customers', permission: 'offers' },
+  { to: '/brand/vendors', label: 'Printing vendors', group: 'Manage', adminOnly: true },
+  { to: '/brand/team', label: 'Team & access', group: 'Manage', adminOnly: true },
 ];
 
 const ICONS: Record<string, ReactNode> = {
@@ -145,10 +146,11 @@ export default function Shell() {
         {!isVendor && (role !== 'godmode' || viewBrand) ? (
           <>
             {role === 'godmode' ? <div className="group">{viewBrand?.name}</div> : null}
-            {brandLinks.map((link) => (
-              <Item key={link.to} to={link.to}>
-                {link.label}
-              </Item>
+            {brandLinks.map((link, i) => (
+              <Fragment key={link.to}>
+                {brandLinks[i - 1]?.group !== link.group ? <div className="group">{link.group}</div> : null}
+                <Item to={link.to}>{link.label}</Item>
+              </Fragment>
             ))}
           </>
         ) : null}
