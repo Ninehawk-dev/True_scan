@@ -112,10 +112,7 @@ def reset_mfa(aid: int, request: Request):
     return {"ok": True}
 
 
-@router.get("/api/godmode/audit")
-def read_audit(limit: int = Query(100, ge=1, le=1000), prefix: Optional[str] = Query(None, max_length=60)):
-    return {"events": audit.recent(limit, prefix), "chain": audit.verify_chain()}
-
+# The activity log (GET /api/godmode/audit) lives in platform_api.py, with its filters and export.
 
 # ── Brand: engagements ────────────────────────────────────────────────────
 

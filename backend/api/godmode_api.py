@@ -1,6 +1,7 @@
 """Godmode-only platform API: brands and every account. The auth middleware already
-restricts these paths to Godmode; nothing here is reachable by brand accounts."""
-from collections import defaultdict
+restricts these paths to Godmode; nothing here is reachable by brand accounts.
+
+Brand and vendor records, oversight, security and system pages are in platform_api.py."""
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -18,24 +19,44 @@ def _iso(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
+def count_by(collection, key, match: Optional[dict] = None) -> dict:
+    """{value: how many documents} computed in the database, so a big collection is never pulled into Python."""
+    pipeline = ([{"$match": match}] if match else []) + [{"$group": {"_id": key, "n": {"$sum": 1}}}]
+    return {row["_id"]: row["n"] for row in collection.aggregate(pipeline)}
+
+
+def guard_last_admin(target: dict) -> None:
+    """A brand or vendor must always keep one *active* admin: refuse to suspend or remove the last."""
+    db = get_db()
+    role = target.get("role")
+    if role == "brand_admin":
+        scope = {"brand_id": target["brand_id"]}
+    elif role == "vendor_admin":
+        scope = {"vendor_id": target["vendor_id"]}
+    else:
+        return
+    others = db.accounts.count_documents({**scope, "role": role, "id": {"$ne": target["id"]}, "status": {"$ne": "suspended"}})
+    if others == 0:
+        raise HTTPException(409, "That is the only active admin. Add another admin first, so the organisation is never locked out.")
+
+
 @router.get("/api/godmode/brands")
 def list_brands():
     db = get_db()
     since = datetime.utcnow() - timedelta(days=30)
-    labels, scans = defaultdict(int), defaultdict(int)
-    for pattern in db.patterns.find({}, {"_id": 0, "brand_id": 1}):
-        labels[pattern.get("brand_id")] += 1
-    for scan in db.verifications.find({}, {"_id": 0, "brand_id": 1, "created_at": 1}):
-        if scan.get("created_at") and scan["created_at"] >= since:
-            scans[scan.get("brand_id")] += 1
-    people = defaultdict(lambda: defaultdict(int))
-    for account in db.accounts.find({}, {"_id": 0, "brand_id": 1, "role": 1}):
-        people[account.get("brand_id")][account.get("role")] += 1
+    labels = count_by(db.patterns, "$brand_id")
+    scans = count_by(db.verifications, "$brand_id", {"created_at": {"$gte": since}})
+    members = count_by(db.accounts, "$brand_id", {"role": "brand_member"})
+    engaged = count_by(db.engagements, "$brand_id", {"status": "active"})
+    # Suspended people don't count as admins: a brand whose only admin is suspended is stuck all the same.
+    active_admins = count_by(db.accounts, "$brand_id", {"role": "brand_admin", "status": {"$ne": "suspended"}})
     brands = sorted(db.brands.find({}, {"_id": 0}), key=lambda b: b["created_at"])
     return [{"id": b["id"], "name": b["name"], "sample": bool(b.get("sample")), "created_at": _iso(b["created_at"]),
-             "labels": labels[b["id"]], "scans_30d": scans[b["id"]], "admins": people[b["id"]]["brand_admin"],
-             "members": people[b["id"]]["brand_member"],
-             "vendors": db.engagements.count_documents({"brand_id": b["id"], "status": "active"})} for b in brands]
+             "status": b.get("status", "active"),
+             "labels": labels.get(b["id"], 0), "scans_30d": scans.get(b["id"], 0),
+             "admins": active_admins.get(b["id"], 0),
+             "members": members.get(b["id"], 0),
+             "vendors": engaged.get(b["id"], 0)} for b in brands]
 
 
 class BrandBody(BaseModel):
@@ -52,7 +73,7 @@ def create_brand(body: BrandBody, request: Request):
     db = get_db()
     if any(b["name"].lower() == body.name.lower() for b in db.brands.find({}, {"_id": 0, "name": 1})):
         raise HTTPException(409, "A brand with that name already exists")
-    brand = {"id": get_next_id("brands"), "name": body.name, "sample": False, "created_at": datetime.utcnow()}
+    brand = {"id": get_next_id("brands"), "name": body.name, "sample": False, "status": "active", "created_at": datetime.utcnow()}
     admin = create_account(username=body.admin_username, password=body.admin_password, role="brand_admin",
                            brand_id=brand["id"], name=body.admin_name, permissions=list(PERMISSIONS), created_by="godmode")
     db.brands.insert_one(dict(brand))
@@ -69,7 +90,8 @@ def list_accounts():
     return [{"id": a["id"], "username": a["username"], "name": a.get("name"), "company": a.get("company"),
              "role": a["role"], "brand_id": a.get("brand_id"), "brand": brand_names.get(a.get("brand_id")),
              "vendor_id": a.get("vendor_id"), "vendor": vendor_names.get(a.get("vendor_id")),
-             "mfa_enrolled": bool(a.get("totp_enrolled")),
+             "mfa_enrolled": bool(a.get("totp_enrolled")), "status": a.get("status", "active"),
+             "must_change_password": bool(a.get("must_change_password")),
              "permissions": a.get("permissions", []), "created_at": _iso(a["created_at"])} for a in accounts]
 
 
@@ -79,6 +101,7 @@ def delete_account(aid: int, request: Request):
     target = db.accounts.find_one({"id": aid})
     if not target:
         raise HTTPException(404, "Account not found")
+    guard_last_admin(target)
     db.accounts.delete_one({"id": aid})
     db.sessions.delete_many({"account_id": aid})
     audit.record(request, "account.delete", f"account:{aid}", before={"username": target["username"], "role": target["role"]})

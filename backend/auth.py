@@ -130,6 +130,26 @@ def create_account(*, username: str, password: str, role: str, brand_id: Optiona
     return public_account(account)
 
 
+def is_suspended(account: Optional[dict]) -> bool:
+    """True for a suspended account, or one whose brand or vendor is suspended. Godmode never is.
+    A missing `status` means active, so nothing needed migrating."""
+    if not account or account.get("role") == "godmode":
+        return False
+    if account.get("status") == "suspended":
+        return True
+    db = get_db()
+    for key, collection in (("brand_id", db.brands), ("vendor_id", db.vendors)):
+        if account.get(key) is not None:
+            org = collection.find_one({"id": account[key]}, {"_id": 0, "status": 1})
+            if org and org.get("status") == "suspended":
+                return True
+    return False
+
+
+def end_sessions_of(account_id) -> None:
+    get_db().sessions.delete_many({"account_id": account_id})
+
+
 def authenticate(username: str, password: str) -> Optional[dict]:
     name = username.strip()
     if godmode_configured() and hmac.compare_digest(name.lower(), config.GODMODE_USERNAME.lower()):
@@ -198,7 +218,7 @@ def account_for_token(token: Optional[str]) -> Optional[dict]:
     if session.get("stage") == "mfa":
         return None   # a half-finished sign-in is not a session
     account = account_by_id(session["account_id"])
-    if account is None:
+    if account is None or is_suspended(account):
         return None
     # When the last authenticator code was entered in this session (a datetime), for step-up.
     return {**account, "mfa_at": session.get("mfa_at")}
@@ -341,6 +361,9 @@ def login(body: LoginBody, request: Request):
         audit.record(request, "auth.login.failed", key, actor={"username": key})
         raise HTTPException(401, "Wrong username or password.")
     ratelimit.clear(f"login-user:{key}", _WINDOW_S)
+    if is_suspended(account):
+        audit.record(request, "auth.login.suspended", key, actor=account)
+        raise ApiError(403, "This account has been suspended. Ask your platform administrator.", "account_suspended")
     if mfa.required_for(account) and mfa.is_enrolled(account):
         # Right password; no session yet. The code comes next, with this ticket.
         return {"mfa_required": True, "mfa_token": create_mfa_challenge(account)}
@@ -380,7 +403,7 @@ def mfa_verify(body: MfaVerifyBody, request: Request):
     if not ticket or ticket["expires_at"] < datetime.utcnow():
         raise HTTPException(401, "That sign-in expired. Start again.")
     account = account_by_id(ticket["account_id"])
-    if account is None:
+    if account is None or is_suspended(account):
         raise HTTPException(401, "That sign-in expired. Start again.")
     if not mfa.check_code(account, body.code):
         audit.record(request, "auth.mfa.failed", account["username"], actor=account)

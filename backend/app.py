@@ -31,6 +31,7 @@ from cdp_engine import generate_pattern, verify_pattern
 from auth import ensure_sample_brand, install_auth, sample_brand_id
 from api.brand_api import active_offer_for, brand_name_for, clean_location, register_label_tools, router as brand_router
 from api.godmode_api import router as godmode_router
+from api.platform_api import router as platform_router
 from api.vendor_api import router as vendor_router
 from api.calibration_api import router as calibration_router
 from api.print_api import router as print_router
@@ -49,6 +50,7 @@ cdp_engine.PATTERN_LOOKUP = codes.find_by_seed
 install_auth(app)
 app.include_router(brand_router)
 app.include_router(godmode_router)
+app.include_router(platform_router)
 app.include_router(vendor_router)
 app.include_router(print_router)
 app.include_router(calibration_router)

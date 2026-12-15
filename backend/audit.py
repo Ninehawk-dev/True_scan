@@ -107,6 +107,35 @@ def recent(limit: int = 100, action_prefix: Optional[str] = None, brand_id: Opti
     return list(get_db().audit_events.find(query, {"_id": 0}).sort("seq", -1).limit(limit))
 
 
+def search(*, limit: int = 100, action_prefix: Optional[str] = None, actor: Optional[str] = None,
+           target: Optional[str] = None, brand_id: Optional[int] = None, vendor_id: Optional[int] = None,
+           since: Optional[str] = None, until: Optional[str] = None, before_seq: Optional[int] = None) -> list[dict]:
+    """Newest first. Every filter narrows; `before_seq` pages backwards from the last row seen.
+
+    A brand or vendor matches an event when it was the actor's organisation *or* the thing acted on,
+    so a brand's page shows what Godmode and its vendors did to it as well as what its own team did."""
+    import re
+    clauses: list[dict] = []
+    if action_prefix:
+        clauses.append({"action": {"$regex": "^" + re.escape(action_prefix)}})
+    if actor:
+        clauses.append({"actor.username": {"$regex": re.escape(actor), "$options": "i"}})
+    if target:
+        clauses.append({"target": {"$regex": re.escape(target), "$options": "i"}})
+    if brand_id is not None:
+        clauses.append({"$or": [{"actor.brand_id": brand_id}, {"target": {"$regex": rf"(^|/)brand:{brand_id}(/|$)"}}]})
+    if vendor_id is not None:
+        clauses.append({"$or": [{"actor.vendor_id": vendor_id}, {"target": {"$regex": rf"(^|/)vendor:{vendor_id}(/|$)"}}]})
+    if since:
+        clauses.append({"at": {"$gte": since}})
+    if until:
+        clauses.append({"at": {"$lte": until}})
+    if before_seq is not None:
+        clauses.append({"seq": {"$lt": before_seq}})
+    query = {"$and": clauses} if clauses else {}
+    return list(get_db().audit_events.find(query, {"_id": 0}).sort("seq", -1).limit(limit))
+
+
 # ── Anchoring ─────────────────────────────────────────────────────────────
 
 class AnchorExporter(Protocol):
