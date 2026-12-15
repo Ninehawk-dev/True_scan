@@ -8,6 +8,53 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>TrueScan needs JavaScript. Turn it on for this site and reload.</noscript>
+    <script>
+      // If the app has not drawn anything after a few seconds, say so on the page, with the reason,
+      // instead of leaving a blank screen.
+      (function () {
+        var problems = [];
+        function note(text) {
+          if (problems.length < 5 && problems.indexOf(text) < 0) problems.push(text);
+        }
+        window.addEventListener(
+          'error',
+          function (e) {
+            var t = e.target;
+            if (t && t !== window && (t.src || t.href)) note('Could not load ' + (t.src || t.href));
+            else note(String(e.message || 'Script error') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+          },
+          true,
+        );
+        window.addEventListener('unhandledrejection', function (e) {
+          note('Unhandled: ' + String((e.reason && e.reason.message) || e.reason));
+        });
+        setTimeout(function () {
+          var root = document.getElementById('root');
+          if (!root || root.childNodes.length) return;
+          var box = document.createElement('div');
+          box.setAttribute('role', 'alert');
+          box.style.cssText = 'font:15px/1.5 system-ui,sans-serif;max-width:560px;margin:15vh auto;padding:20px;border:1px solid #d8dad3;border-radius:12px;background:#fffefa;color:#1b201e';
+          var h = document.createElement('b');
+          h.textContent = "TrueScan couldn't start in this browser.";
+          var p = document.createElement('p');
+          p.style.cssText = 'margin:8px 0';
+          p.textContent = 'Reload the page. If this stays, send this text to the TrueScan team:';
+          var pre = document.createElement('pre');
+          pre.style.cssText = 'white-space:pre-wrap;word-break:break-word;font-size:12.5px;background:#ebebe5;padding:10px;border-radius:8px;margin:0';
+          pre.textContent = (problems.length ? problems.join('\n') : 'No error was reported (the script may have been blocked).') + '\n' + navigator.userAgent + '\n' + location.href;
+          var a = document.createElement('a');
+          a.href = location.href;
+          a.textContent = 'Reload';
+          a.style.cssText = 'display:inline-block;margin-top:10px';
+          box.appendChild(h);
+          box.appendChild(p);
+          box.appendChild(pre);
+          box.appendChild(a);
+          root.appendChild(box);
+        }, 4000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
