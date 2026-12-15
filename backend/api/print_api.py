@@ -8,11 +8,13 @@ import re
 import secrets
 import shutil
 import tempfile
+import zipfile
 from datetime import date, datetime
 from typing import Literal, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import audit
@@ -215,6 +217,9 @@ def _update_config(doc: dict, body: ArtworkPatch, who: str) -> dict:
 @router.patch("/api/brand/artwork/{cid}")
 def update_artwork(cid: int, body: ArtworkPatch, request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "labels", brand_id)
+    if body.placement is not None:
+        # Say so now, while the placement is being saved, not after a whole job form has been filled in.
+        _ensure_qr_possible(body.placement.model_dump())
     return _update_config(_brand_config(scope, cid), body, current_account(request)["username"])
 
 
@@ -350,24 +355,183 @@ def list_print_jobs(request: Request, brand_id: Optional[int] = Query(None)):
     return [_job_out(j, include_labels=True) for j in jobs]
 
 
+PRODUCT_LABELS = {"name": "Product name", "brand": "Brand", "volume": "Volume or weight", "batch_no": "Batch number",
+                  "mfg_date": "Manufactured date", "expiry_date": "Expiry date", "mrp": "MRP", "origin": "Country of origin",
+                  "description": "Description", "fssai_license": "FSSAI licence number"}
+
+
+class Problem:
+    """One thing wrong with a print job request: which field, what to tell the person, and how the API reports it."""
+
+    def __init__(self, field: str, message: str, status: int, detail=None):
+        self.field, self.message, self.status = field, message, status
+        self.detail = message if detail is None else detail
+
+    def out(self) -> dict:
+        return {"field": self.field, "message": self.message}
+
+
+def _product_problems(errors: list[dict]) -> list[Problem]:
+    """Plain-language messages for the product fields, each tied to its field. `errors` keeps the raw list for the API."""
+    found = []
+    for err in errors:
+        loc = [str(part) for part in err.get("loc", ()) if str(part) not in ("product", "body")]
+        key = loc[0] if loc else "product"
+        label = PRODUCT_LABELS.get(key, "This field")
+        kind = err.get("type", "")
+        if kind in ("missing", "string_too_short") or (kind == "date_from_datetime_parsing" and key in ("mfg_date", "expiry_date")):
+            message = f"Enter the {label.lower()}."
+        elif kind == "string_pattern_mismatch" and key == "fssai_license":
+            message = "FSSAI licence numbers are 14 digits."
+        elif "expiry" in str(err.get("msg", "")) and "mfg" in str(err.get("msg", "")):
+            key, message = "expiry_date", "The expiry date must not be before the manufacturing date."
+        elif kind == "string_too_long":
+            message = f"{label} is too long."
+        else:
+            message = f"{label}: {err.get('msg', 'not valid')}."
+        found.append(Problem(f"product.{key}", message, 422, errors))
+    return found
+
+
+def _next_free_serial(prefix: str, digits: int) -> int:
+    """The first number after the highest serial already used with this prefix and width, across every brand
+    (serials are looked up by value on the shopper side, so they must stay unique platform-wide)."""
+    pattern = f"^{re.escape(prefix)}\\d{{{digits}}}$"
+    top = next(iter(get_db().patterns.find({"serial_number": {"$regex": pattern}}, {"_id": 0, "serial_number": 1})
+                  .sort("serial_number", -1).limit(1)), None)
+    return int(top["serial_number"][len(prefix):]) + 1 if top else 1
+
+
+class JobCheck(BaseModel):
+    """What a print job form knows so far. Everything is optional: the checks that can run, run."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    config_id: Optional[int] = None
+    quantity: int = Field(1, ge=1, le=MAX_QUANTITY)
+    serial_prefix: str = Field("", max_length=20, pattern=r"^[A-Za-z0-9-]*$")
+    serial_start: int = Field(1, ge=0, le=99_999_999)
+    serial_digits: int = Field(5, ge=1, le=8)
+    product: Optional[dict] = None
+    vendor_id: Optional[int] = None
+
+
+def _job_problems(scope: int, body) -> tuple[list[Problem], list[str], dict]:
+    """Every check a new print job must pass, in the order the API reports them, collected rather than
+    stopping at the first. Returns (problems, warnings, what was found for the job)."""
+    db = get_db()
+    problems: list[Problem] = []
+    warnings: list[str] = []
+    found: dict = {"doc": None, "vendor": None, "product": None}
+
+    if body.config_id is not None:
+        try:
+            found["doc"] = _brand_config(scope, body.config_id)
+        except HTTPException as exc:
+            problems.append(Problem("config_id", str(exc.detail), exc.status_code))
+    if found["doc"]:
+        try:
+            _ensure_qr_possible(found["doc"]["placement"])
+        except HTTPException as exc:
+            problems.append(Problem("config_id", str(exc.detail), exc.status_code))
+
+    try:
+        found["vendor"] = _check_vendor(scope, body.vendor_id)
+    except HTTPException as exc:
+        problems.append(Problem("vendor_id", str(exc.detail), exc.status_code))
+    vendor = found["vendor"]
+    if vendor and not db.presses.find_one({"vendor_id": vendor["id"], "status": "approved"}, {"_id": 0, "id": 1}):
+        warnings.append(f"{vendor['name']} has no approved press yet, so they can't accept this job until the platform admin approves one.")
+
+    if body.product is not None:
+        try:
+            found["product"] = _label_tools["pattern_model"](product=body.product, brand_id=scope).product.model_dump(mode="json")
+        except ValidationError as exc:
+            problems.extend(_product_problems(exc.errors(include_url=False, include_context=False)))
+
+    last = body.serial_start + body.quantity - 1
+    if last >= 10 ** body.serial_digits:
+        problems.append(Problem("serial_digits", f"{body.quantity} labels starting at {body.serial_start} need more than "
+                                                 f"{body.serial_digits} digits. Choose more digits or a lower start.", 422))
+    else:
+        serials = _serials(body)
+        taken = [p["serial_number"] for p in db.patterns.find({"serial_number": {"$in": serials}}, {"_id": 0, "serial_number": 1})]
+        if taken:
+            problems.append(Problem("serial_start", f"{len(taken)} of these serials already exist, e.g. {taken[0]}. Choose another range.", 409))
+    return problems, warnings, found
+
+
+@router.post("/api/brand/print-jobs/check")
+def check_print_job(body: JobCheck, request: Request, brand_id: Optional[int] = Query(None)):
+    """A dry run of everything creating a job would check. Creates nothing and needs no authenticator code,
+    so a form can show every problem next to its field before the person presses the button."""
+    scope = brand_scope(request, "labels", brand_id)
+    problems, warnings, _ = _job_problems(scope, body)
+    return {"ok": not problems, "problems": [p.out() for p in problems], "warnings": warnings,
+            "next_serial_start": _next_free_serial(body.serial_prefix, body.serial_digits)}
+
+
+def _split_serial(serial: str) -> tuple[str, int]:
+    """'AC0042' -> ('AC', 4): the text before the number, and the number's width."""
+    match = re.match(r"^(.*?)(\d+)$", serial or "")
+    return (match.group(1), len(match.group(2))) if match else ("", 5)
+
+
+@router.get("/api/brand/run-defaults")
+def run_defaults(request: Request, product: Optional[str] = Query(None, max_length=200), brand_id: Optional[int] = Query(None)):
+    """What to prefill for a new run: the products this brand has printed before, and for the chosen one the last
+    run's facts that rarely change (product details, artwork, serial pattern, vendor, labels per file) plus the next free serial."""
+    scope = brand_scope(request, "labels", brand_id)
+    db = get_db()
+    jobs = sorted((j for j in db.print_jobs.find({"brand_id": scope, "legacy": {"$ne": True}}, {"_id": 0, "pattern_ids": 0})),
+                  key=lambda j: j["created_at"], reverse=True)
+    products: dict[str, dict] = {}
+    for job in jobs:
+        key = (job.get("product") or {}).get("name", "").strip()
+        if not key:
+            continue
+        entry = products.setdefault(key.lower(), {"name": key, "jobs": 0, "last_batch": (job.get("product") or {}).get("batch_no"),
+                                                  "last_job_id": job["id"]})
+        entry["jobs"] += 1
+    defaults = None
+    wanted = (product or "").strip().lower()
+    last = next((j for j in jobs if (j.get("product") or {}).get("name", "").strip().lower() == wanted), None) if wanted else None
+    if last:
+        prefix, digits = _split_serial(last["serials"][0])
+        mfg, exp = last["product"].get("mfg_date"), last["product"].get("expiry_date")
+        try:
+            shelf_days = (date.fromisoformat(str(exp)) - date.fromisoformat(str(mfg))).days
+        except (TypeError, ValueError):
+            shelf_days = None
+        vendor = _check_vendor_quiet(scope, last.get("vendor_id"))
+        has_artwork = db.artwork_configs.find_one({"id": last["config_id"], "brand_id": scope}, {"_id": 0, "id": 1})
+        defaults = {"product": last["product"], "config_id": last["config_id"] if has_artwork else None,
+                    "config_name": last.get("config_name") if has_artwork else None,
+                    "serial_prefix": prefix, "serial_digits": digits, "serial_start": _next_free_serial(prefix, digits),
+                    "per_file": last.get("per_file", 25), "quantity": last["quantity"],
+                    "vendor_id": vendor["id"] if vendor else None, "vendor_name": vendor["name"] if vendor else None,
+                    "shelf_days": shelf_days if shelf_days and shelf_days > 0 else None}
+    return {"products": list(products.values()), "defaults": defaults, "next_serial_start": _next_free_serial("", 5)}
+
+
+def _check_vendor_quiet(scope: int, vendor_id: Optional[int]) -> Optional[dict]:
+    """The vendor if it can still be offered jobs, otherwise None (never an error)."""
+    try:
+        return _check_vendor(scope, vendor_id)
+    except HTTPException:
+        return None
+
+
 @router.post("/api/brand/print-jobs")
 def create_print_job(body: PrintJobBody, request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "labels", brand_id)
     mfa.require_step_up(request)
     db = get_db()
-    doc = _brand_config(scope, body.config_id)
-    _ensure_qr_possible(doc["placement"])
-    vendor = _check_vendor(scope, body.vendor_id)
-    try:
-        product = _label_tools["pattern_model"](product=body.product, brand_id=scope).product.model_dump(mode="json")
-    except ValidationError as exc:
-        raise HTTPException(422, exc.errors(include_url=False, include_context=False))
+    problems, _, found = _job_problems(scope, body)
+    if problems:
+        first = problems[0]
+        raise HTTPException(first.status, first.detail)
+    doc, vendor, product = found["doc"], found["vendor"], found["product"]
 
     serials = _serials(body)
-    taken = [p["serial_number"] for p in db.patterns.find({"serial_number": {"$in": serials}}, {"_id": 0, "serial_number": 1})]
-    if taken:
-        raise HTTPException(409, f"{len(taken)} of these serials already exist, e.g. {taken[0]}. Choose another range.")
-
     now = datetime.utcnow()
     job_id = get_next_id("print_jobs")
     ids = reserve_ids("patterns", body.quantity)
@@ -490,6 +654,46 @@ def _print_file(job: dict, index: int, account: dict, request: Optional[Request]
 @router.get("/api/brand/print-jobs/{jid}")
 def get_print_job(jid: int, request: Request, brand_id: Optional[int] = Query(None)):
     return _job_out(_brand_job(brand_scope(request, "labels", brand_id), jid), include_labels=True)
+
+
+MAX_ZIP_FILES = 40
+
+
+def _print_zip(jid: int, account: dict, request: Request, start: int, count: int) -> FileResponse:
+    """Several of a job's print files in one download. Each file is built and logged exactly as a single download is
+    (its codes become RELEASED, the download is recorded), one at a time so memory stays small. A big job comes in
+    parts: the response says where the next part starts."""
+    db = get_db()
+    job = db.print_jobs.find_one({"id": jid}, {"_id": 0})
+    files = math.ceil(job["quantity"] / job["per_file"])
+    if not 0 <= start < files:
+        raise HTTPException(404, "That file isn't part of this job")
+    end = min(start + max(1, min(count, MAX_ZIP_FILES)), files)
+    fd, path = tempfile.mkstemp(suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as bundle:      # PDFs are already compressed
+            for index in range(start, end):
+                fresh = db.print_jobs.find_one({"id": jid}, {"_id": 0})     # each download is logged on the job
+                one = _print_file(fresh, index, account, request)
+                bundle.write(one.path, arcname=one.filename)
+                os.remove(one.path)
+    except Exception:
+        os.remove(path)
+        raise
+    name = re.sub(r"[^A-Za-z0-9-]+", "-", job["name"]).strip("-") or "print-job"
+    return FileResponse(path, media_type="application/zip", filename=f"{name}_files-{start + 1}-{end}.zip",
+                        background=BackgroundTask(os.remove, path),
+                        headers={"X-Files-Total": str(files), "X-Next-Start": str(end) if end < files else ""})
+
+
+@router.get("/api/brand/print-jobs/{jid}/files.zip")
+def brand_print_zip(jid: int, request: Request, brand_id: Optional[int] = Query(None),
+                    start: int = Query(0, ge=0), count: int = Query(MAX_ZIP_FILES, ge=1)):
+    job = _brand_job(brand_scope(request, "labels", brand_id), jid)
+    if job["status"] == "closed":
+        raise HTTPException(409, "This job is closed")
+    return _print_zip(jid, current_account(request), request, start, count)
 
 
 @router.get("/api/brand/print-jobs/{jid}/files/{index}")
@@ -615,6 +819,16 @@ def vendor_print_file(jid: int, index: int, request: Request, preview: bool = Qu
     if job["status"] not in OPEN_STATUSES and not job.get("legacy"):
         raise HTTPException(409, "This job is closed" if job["status"] == "closed" else "This job isn't ready to print")
     return _print_file(job, index, account, request, preview=preview)
+
+
+@router.get("/api/vendor/jobs/{jid}/files.zip")
+def vendor_print_zip(jid: int, request: Request, start: int = Query(0, ge=0), count: int = Query(MAX_ZIP_FILES, ge=1)):
+    job, account = authz.vendor_job(request, jid, "job:download")
+    if job["status"] == "offered":
+        raise HTTPException(409, "Accept the job and choose a press before downloading print files")
+    if job["status"] not in OPEN_STATUSES and not job.get("legacy"):
+        raise HTTPException(409, "This job is closed" if job["status"] == "closed" else "This job isn't ready to print")
+    return _print_zip(jid, account, request, start, count)
 
 
 class DeclarationBody(BaseModel):
