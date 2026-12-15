@@ -411,13 +411,17 @@ class TeamMemberPatch(BaseModel):
 
 def _keep_one_admin(scope: int, leaving_id: int) -> None:
     """A brand must always have an admin: refuse to remove or demote the last one."""
-    if get_db().accounts.count_documents({"brand_id": scope, "role": "brand_admin", "id": {"$ne": leaving_id}}) == 0:
+    if get_db().accounts.count_documents({"brand_id": scope, "role": "brand_admin", "id": {"$ne": leaving_id},
+                                          "status": {"$ne": "suspended"}}) == 0:
         raise HTTPException(409, "A brand needs at least one admin. Make someone else an admin first.")
 
 
 def team_row(account: dict) -> dict:
-    return {k: _iso(account.get(k)) for k in ("id", "username", "name", "company", "role", "permissions",
-                                              "must_change_password", "created_at")}
+    row = {k: _iso(account.get(k)) for k in ("id", "username", "name", "company", "role", "permissions",
+                                            "must_change_password", "created_at")}
+    row["status"] = account.get("status", "active")
+    row["mfa_enrolled"] = bool(account.get("totp_enrolled"))
+    return row
 
 
 @router.get("/api/brand/team")
@@ -490,6 +494,63 @@ def remove_team_member(aid: int, request: Request, brand_id: Optional[int] = Que
         db.sessions.delete_one({"token_hash": session["token_hash"]})
     audit.record(request, "team.remove", f"account:{aid}", before={"username": target["username"], "role": target["role"]})
     return {"ok": True}
+
+
+@router.post("/api/brand/team/{aid}/suspend")
+def suspend_team_member(aid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    """Switch someone off without deleting them: they can't sign in, and their sessions end."""
+    from api.godmode_api import guard_last_admin
+    from auth import end_sessions_of
+    import mfa
+    scope = require_brand_admin(request, brand_id)
+    mfa.require_step_up(request)
+    if current_account(request)["id"] == aid:
+        raise HTTPException(400, "You can't suspend yourself")
+    db = get_db()
+    target = db.accounts.find_one({"id": aid, "brand_id": scope}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "Team member not found")
+    if target.get("status") == "suspended":
+        return team_row(target)
+    guard_last_admin(target)
+    changes = {"status": "suspended", "suspended_at": datetime.utcnow()}
+    db.accounts.update_one({"id": aid}, {"$set": changes})
+    end_sessions_of(aid)
+    audit.record(request, "team.suspend", f"account:{aid}", before={"status": "active"},
+                 after={"username": target["username"], "status": "suspended"})
+    return team_row({**target, **changes})
+
+
+@router.post("/api/brand/team/{aid}/reactivate")
+def reactivate_team_member(aid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    import mfa
+    scope = require_brand_admin(request, brand_id)
+    mfa.require_step_up(request)
+    db = get_db()
+    target = db.accounts.find_one({"id": aid, "brand_id": scope}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "Team member not found")
+    db.accounts.update_one({"id": aid}, {"$set": {"status": "active"}, "$unset": {"suspended_at": ""}})
+    audit.record(request, "team.reactivate", f"account:{aid}", before={"status": target.get("status", "active")},
+                 after={"username": target["username"], "status": "active"})
+    return team_row({**target, "status": "active"})
+
+
+@router.get("/api/brand/activity")
+def brand_activity(request: Request, brand_id: Optional[int] = Query(None), limit: int = Query(50, ge=1, le=200),
+                   prefix: Optional[str] = Query(None, max_length=60), actor: Optional[str] = Query(None, max_length=120),
+                   before_seq: Optional[int] = Query(None, ge=1)):
+    """What happened in this brand: its own people's actions and anything done to the brand itself.
+    Brand admins only. Network addresses and hash-chain internals are not shown."""
+    scope = require_brand_admin(request, brand_id)
+    events = audit.search(limit=limit, brand_id=scope, action_prefix=prefix or None, actor=actor or None, before_seq=before_seq)
+    rows = []
+    for e in events:
+        a = e.get("actor") or {}
+        who = "Platform admin" if a.get("role") == "godmode" else a.get("username")
+        rows.append({"seq": e["seq"], "at": e["at"], "actor": who, "role": a.get("role"), "action": e["action"],
+                     "target": e.get("target"), "before": e.get("before"), "after": e.get("after")})
+    return {"events": rows, "next_before": rows[-1]["seq"] if len(rows) == limit else None}
 
 
 # ── Offers ────────────────────────────────────────────────────────────────

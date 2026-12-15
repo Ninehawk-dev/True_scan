@@ -286,3 +286,27 @@ tr.dim td { color: var(--muted); }
 .checks .fix { margin-top: 4px; color: var(--ink-2); }
 .kpis.three .kpi, .kpis.four .kpi { min-width: 0; }
 @media (max-width: 900px) { .kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } .split { grid-template-columns: minmax(0, 1fr); } }
+
+/* Print job stepper */
+.stepper { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: 14px 18px; margin-bottom: 14px; }
+.stepper ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.stepper li { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); position: relative; }
+.stepper li:not(:last-child)::after { content: ""; flex: 1; height: 2px; background: var(--line); margin-left: 4px; }
+.stepper li.done::after { background: var(--ok); }
+.stepper .dot { width: 24px; height: 24px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 0.75rem; font-weight: 600; border: 2px solid var(--line); background: var(--surface); }
+.stepper li.done .dot { background: var(--ok); border-color: var(--ok); color: #fff; }
+.stepper li.current { color: var(--ink); font-weight: 600; }
+.stepper li.current .dot { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.stepper .next { margin: 12px 0 0; font-size: 0.9rem; color: var(--ink-2); }
+.stepper .next.bad { color: var(--bad); }
+@media (max-width: 700px) { .stepper ol { grid-template-columns: 1fr 1fr; } .stepper li::after { display: none; } }
+
+/* Getting-started checklist */
+.setup-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.setup-list li { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; }
+.setup-list li > span:nth-child(2) { flex: 1; }
+.setup-list .box { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); display: grid; place-items: center; }
+.setup-list li.done { color: var(--muted); }
+.setup-list li.done .box { background: var(--ok); border-color: var(--ok); color: #fff; }
+
+.wrap-any { overflow-wrap: anywhere; }

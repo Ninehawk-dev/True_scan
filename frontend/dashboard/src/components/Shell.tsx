@@ -50,6 +50,7 @@ export const BRAND_LINKS: BrandLink[] = [
   { to: '/brand/shopper-screen', label: 'Shopper screen', group: 'Customers', permission: 'offers' },
   { to: '/brand/vendors', label: 'Printing vendors', group: 'Manage', adminOnly: true },
   { to: '/brand/team', label: 'Team & access', group: 'Manage', adminOnly: true },
+  { to: '/brand/activity', label: 'Activity', group: 'Manage', adminOnly: true },
 ];
 
 const ICONS: Record<string, ReactNode> = {
@@ -64,6 +65,7 @@ const ICONS: Record<string, ReactNode> = {
   '/brand/shopper-screen': <Smartphone size={17} />,
   '/brand/vendors': <Factory size={17} />,
   '/brand/team': <Users size={17} />,
+  '/brand/activity': <ScrollText size={17} />,
   '/godmode': <LayoutDashboard size={17} />,
   '/godmode/brands': <Building2 size={17} />,
   '/godmode/print-jobs': <FileText size={17} />,

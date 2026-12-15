@@ -128,7 +128,13 @@ def brand_vendors(request: Request, brand_id: Optional[int] = Query(None)):
     db = get_db()
     names = {v["id"]: v["name"] for v in db.vendors.find({}, {"_id": 0, "id": 1, "name": 1})}
     rows = sorted(db.engagements.find({"brand_id": scope}, {"_id": 0}), key=lambda e: e["created_at"])
-    return [_engagement_out(e, names) | {"jobs": db.print_jobs.count_documents({"brand_id": scope, "vendor_id": e["vendor_id"]})}
+    approved: dict = {}
+    for p in db.presses.find({"status": "approved"}, {"_id": 0, "vendor_id": 1, "name": 1, "technology": 1}):
+        approved.setdefault(p["vendor_id"], []).append({"name": p["name"], "technology": p["technology"]})
+    return [_engagement_out(e, names) | {
+                "jobs": db.print_jobs.count_documents({"brand_id": scope, "vendor_id": e["vendor_id"]}),
+                "jobs_open": db.print_jobs.count_documents({"brand_id": scope, "vendor_id": e["vendor_id"], "status": {"$ne": "closed"}}),
+                "presses": approved.get(e["vendor_id"], [])}
             for e in rows]
 
 

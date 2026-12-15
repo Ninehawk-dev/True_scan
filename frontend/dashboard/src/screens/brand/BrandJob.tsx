@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router-dom';
 import { CountTiles, DeclarationLog, StatusChip } from '../../components/JobAccounting';
+import JobStepper from '../../components/JobStepper';
 import { DownloadLog, PrintFiles } from '../../components/PrintFiles';
 import { ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import VendorSelect from '../../components/VendorSelect';
@@ -58,6 +59,7 @@ export default function BrandJob() {
       {!j && job.loading ? <Loading /> : null}
       {j ? (
         <>
+          {j.legacy ? null : <JobStepper job={j} perspective="brand" />}
           {j.needs_attention ? (
             <p className="notice error" role="alert" style={{ marginBottom: 14 }}>
               {formatNumber(j.reconciliation?.unaccounted ?? j.counts?.unaccounted ?? 0)} labels were never accounted for when {j.vendor_name ?? 'the vendor'} closed

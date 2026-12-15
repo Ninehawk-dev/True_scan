@@ -312,7 +312,27 @@ export interface TeamMember {
   role: 'brand_admin' | 'brand_member';
   permissions: Permission[];
   must_change_password: boolean | null;
+  /** Missing on older servers: treat as active. */
+  status?: OrgStatus;
+  mfa_enrolled?: boolean;
   created_at: string;
+}
+
+/** One line of the brand's own activity feed (no network addresses or hash internals). */
+export interface BrandActivityEvent {
+  seq: number;
+  at: string;
+  actor: string | null;
+  role: string | null;
+  action: string;
+  target: string | null;
+  before?: unknown;
+  after?: unknown;
+}
+
+export interface BrandActivity {
+  events: BrandActivityEvent[];
+  next_before: number | null;
 }
 
 export interface Offer {
@@ -517,6 +537,9 @@ export interface Engagement {
   status: 'active' | 'revoked';
   created_at: string;
   jobs: number;
+  jobs_open?: number;
+  /** Presses this vendor has had approved: what a job can be printed on. */
+  presses?: { name: string; technology: PressTechnology }[];
 }
 
 export type PressTechnology = 'offset' | 'flexo' | 'gravure' | 'digital_toner' | 'digital_inkjet' | 'other';

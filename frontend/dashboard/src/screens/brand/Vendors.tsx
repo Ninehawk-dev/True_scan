@@ -1,13 +1,33 @@
 import { useState, type FormEvent } from 'react';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
-import { errorText } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
 import type { Engagement } from '../../lib/types';
+import { TECHNOLOGY_LABELS } from '../vendor/Presses';
 
 interface DirectoryEntry {
   id: number;
   name: string;
+}
+
+function PressList({ e }: { e: Engagement }) {
+  const presses = e.presses ?? [];
+  if (presses.length === 0) {
+    return (
+      <span className="small muted">{e.status === 'active' ? 'None approved yet. They can’t accept a job until a press is approved.' : '—'}</span>
+    );
+  }
+  return (
+    <span className="small">
+      {presses.map((p, i) => (
+        <span key={`${p.name}-${i}`}>
+          {i > 0 ? ' · ' : ''}
+          {p.name} <span className="muted">({TECHNOLOGY_LABELS[p.technology] ?? p.technology})</span>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 export default function Vendors() {
@@ -16,7 +36,9 @@ export default function Vendors() {
   const engagements = useLoad((signal) => api.get<Engagement[]>('/api/brand/vendors', undefined, signal), [api]);
   const directory = useLoad((signal) => api.get<DirectoryEntry[]>('/api/brand/vendors/directory', undefined, signal), [api]);
   const [choice, setChoice] = useState('');
+  const [ending, setEnding] = useState<Engagement | null>(null);
   const engage = useAction();
+  const revoke = useAction();
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -29,16 +51,17 @@ export default function Vendors() {
     directory.reload();
   }
 
-  async function revoke(e: Engagement) {
-    if (!window.confirm(`Stop working with ${e.vendor_name}? They keep access to jobs they already hold, so they can declare and close them, but they can't download print files or get new jobs.`)) return;
-    try {
-      await api.del(`/api/brand/vendors/${e.vendor_id}`);
-      toast(`Stopped working with ${e.vendor_name}`);
-      engagements.reload();
-      directory.reload();
-    } catch (err) {
-      toast(errorText(err));
-    }
+  async function confirmRevoke() {
+    if (!ending) return;
+    const done = await revoke.run(async () => {
+      await api.del(`/api/brand/vendors/${ending.vendor_id}`);
+      return true;
+    });
+    if (!done) return;
+    toast(`Stopped working with ${ending.vendor_name}`);
+    setEnding(null);
+    engagements.reload();
+    directory.reload();
   }
 
   const rows = engagements.data ?? [];
@@ -55,30 +78,35 @@ export default function Vendors() {
           </header>
           {engagements.error ? <ErrorNote message={engagements.error} onRetry={engagements.reload} /> : null}
           {engagements.loading && !engagements.data ? <Loading /> : null}
-          {engagements.data && rows.length === 0 ? <Empty>You haven't engaged a printing vendor yet.</Empty> : null}
+          {engagements.data && rows.length === 0 ? <Empty>You haven't engaged a printing vendor yet. Pick one on the right to start.</Empty> : null}
           {rows.length > 0 ? (
             <table>
               <thead>
                 <tr>
                   <th>Vendor</th>
-                  <th>Status</th>
+                  <th>Approved presses</th>
                   <th>Jobs</th>
-                  <th>Since</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {rows.map((e) => (
-                  <tr key={e.id}>
+                  <tr key={e.id} className={e.status === 'active' ? undefined : 'dim'}>
                     <td>
-                      <b>{e.vendor_name ?? `Vendor ${e.vendor_id}`}</b>
+                      <b>{e.vendor_name ?? `Vendor ${e.vendor_id}`}</b>{' '}
+                      {e.status === 'active' ? <Chip tone="ok">Active</Chip> : <Chip tone="neutral">Ended</Chip>}
+                      <div className="small muted">Since {formatDate(e.created_at)}</div>
                     </td>
-                    <td>{e.status === 'active' ? <Chip tone="ok">Active</Chip> : <Chip tone="neutral">Ended</Chip>}</td>
-                    <td className="num">{e.jobs}</td>
-                    <td>{formatDate(e.created_at)}</td>
+                    <td className="wrap">
+                      <PressList e={e} />
+                    </td>
+                    <td className="num">
+                      {e.jobs}
+                      {e.jobs_open ? <div className="small muted">{e.jobs_open} open</div> : null}
+                    </td>
                     <td>
                       {e.status === 'active' ? (
-                        <button type="button" className="btn small danger" onClick={() => void revoke(e)}>
+                        <button type="button" className="btn small danger" style={{ whiteSpace: 'normal', textAlign: 'left', width: 118 }} onClick={() => setEnding(e)}>
                           Stop working together
                         </button>
                       ) : null}
@@ -117,6 +145,26 @@ export default function Vendors() {
           <p className="small muted">This asks for a fresh authenticator code. Only brand admins can do it.</p>
         </form>
       </div>
+
+      {ending ? (
+        <ConfirmDialog
+          danger
+          title={`Stop working with ${ending.vendor_name ?? 'this vendor'}?`}
+          confirmLabel="Stop working together"
+          busy={revoke.busy}
+          error={revoke.error}
+          onCancel={() => {
+            setEnding(null);
+            revoke.setError(null);
+          }}
+          onConfirm={() => void confirmRevoke()}
+        >
+          <p>
+            They keep access to jobs they already hold, so they can declare and close them, but they can't download print files or get new jobs from you.
+            {ending.jobs_open ? ` ${ending.jobs_open} job${ending.jobs_open === 1 ? ' is' : 's are'} still open with them.` : ''}
+          </p>
+        </ConfirmDialog>
+      ) : null}
     </>
   );
 }

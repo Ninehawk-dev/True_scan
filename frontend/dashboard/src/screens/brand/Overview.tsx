@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import ScanChart from '../../components/ScanChart';
 import { StatusChip } from '../../components/JobAccounting';
 import ScanMap from '../../components/ScanMap';
+import SetupChecklist from '../../components/SetupChecklist';
 import { Chip, ErrorNote, Loading, PageHead } from '../../components/ui';
 import { formatNumber, formatPercent } from '../../lib/format';
 import { useBrandApi, useLoad } from '../../lib/hooks';
@@ -99,7 +100,7 @@ function PrintingGlance() {
 
 export default function Overview() {
   const api = useBrandApi();
-  const { can } = useSession();
+  const { can, isBrandAdmin } = useSession();
   const [days, setDays] = useState(30);
   const tz = -new Date().getTimezoneOffset();
   const overview = useLoad((signal) => api.get<OverviewData>('/api/brand/overview', { days, tz_offset_minutes: tz }, signal), [api, days]);
@@ -125,6 +126,7 @@ export default function Overview() {
         }
       />
       {overview.error ? <ErrorNote message={overview.error} onRetry={overview.reload} /> : null}
+      {isBrandAdmin ? <SetupChecklist /> : null}
       {!d && overview.loading ? <Loading /> : null}
       {d ? (
         <>

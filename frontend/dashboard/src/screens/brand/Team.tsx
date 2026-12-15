@@ -1,14 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import ConfirmDialog from '../../components/ConfirmDialog';
+import RowMenu, { type MenuItem } from '../../components/RowMenu';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
-import { errorText } from '../../lib/api';
-import { formatDate, PERMISSION_LABELS, PERMISSION_SHORT, ROLE_LABELS, temporaryPassword } from '../../lib/format';
+import { PERMISSION_LABELS, PERMISSION_SHORT, ROLE_LABELS, temporaryPassword } from '../../lib/format';
 import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
 import { PERMISSIONS, type Permission, type TeamMember } from '../../lib/types';
 
 type TeamRole = TeamMember['role'];
+type Dialog = { kind: 'reset' | 'suspend' | 'reactivate' | 'remove'; member: TeamMember };
 
 function canText(m: TeamMember): string {
   if (m.role === 'brand_admin') return 'Everything, including team access';
@@ -36,6 +38,26 @@ function PermissionBoxes({ idPrefix, value, onChange }: { idPrefix: string; valu
   );
 }
 
+/** One short line saying whether this person can sign in, and whether they have finished setting up. */
+function SignInState({ m }: { m: TeamMember }) {
+  if (m.status === 'suspended') return <Chip tone="bad">Suspended</Chip>;
+  return (
+    <>
+      <Chip tone="ok">Active</Chip>
+      {m.must_change_password ? (
+        <div className="small muted" style={{ marginTop: 2 }}>
+          Hasn't signed in yet
+        </div>
+      ) : null}
+      {m.role === 'brand_admin' && m.mfa_enrolled === false && !m.must_change_password ? (
+        <div className="small muted" style={{ marginTop: 2 }}>
+          No authenticator yet
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export default function Team() {
   const api = useBrandApi();
   const toast = useToast();
@@ -51,11 +73,14 @@ export default function Team() {
   const [secret, setSecret] = useState<{ title: string; username: string; password: string } | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<{ name: string; role: TeamRole; permissions: Permission[] }>({ name: '', role: 'brand_member', permissions: [] });
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const add = useAction();
   const edit = useAction();
+  const act = useAction();
   const members = team.data ?? [];
   const editing = members.find((m) => m.id === editId);
   const isSelf = (m: TeamMember) => account?.id === m.id;
+  const replace = (updated: TeamMember) => team.setData((list) => (list ?? []).map((m) => (m.id === updated.id ? updated : m)));
 
   async function submitInvite(event: FormEvent) {
     event.preventDefault();
@@ -90,33 +115,53 @@ export default function Team() {
       }),
     );
     if (!updated) return;
-    team.setData((list) => (list ?? []).map((m) => (m.id === updated.id ? updated : m)));
+    replace(updated);
     toast(`Updated ${updated.username}`);
     setEditId(null);
   }
 
-  async function resetPassword() {
-    if (!editing) return;
-    if (!window.confirm(`Reset ${editing.username}'s password? They'll be signed out and must choose a new one.`)) return;
-    const password = temporaryPassword();
-    const updated = await edit.run(() => api.patch<TeamMember>(`/api/brand/team/${editing.id}`, { new_password: password }));
-    if (!updated) return;
-    team.setData((list) => (list ?? []).map((m) => (m.id === updated.id ? updated : m)));
-    setSecret({ title: `New temporary password for ${updated.username}`, username: updated.username, password });
-    setEditId(null);
+  function closeDialog() {
+    setDialog(null);
+    act.setError(null);
   }
 
-  async function remove() {
-    if (!editing) return;
-    if (!window.confirm(`Remove ${editing.username}? They'll be signed out and lose access straight away.`)) return;
-    try {
-      await api.del(`/api/brand/team/${editing.id}`);
-      team.setData((list) => (list ?? []).filter((m) => m.id !== editing.id));
-      toast(`Removed ${editing.username}`);
-      setEditId(null);
-    } catch (err) {
-      toast(errorText(err));
+  async function confirm() {
+    if (!dialog) return;
+    const { kind, member } = dialog;
+    let password = '';
+    const result = await act.run(async () => {
+      if (kind === 'reset') {
+        password = temporaryPassword();
+        return api.patch<TeamMember>(`/api/brand/team/${member.id}`, { new_password: password });
+      }
+      if (kind === 'suspend') return api.post<TeamMember>(`/api/brand/team/${member.id}/suspend`, {});
+      if (kind === 'reactivate') return api.post<TeamMember>(`/api/brand/team/${member.id}/reactivate`, {});
+      await api.del(`/api/brand/team/${member.id}`);
+      return null;
+    });
+    if (result === undefined) return; // failed: the dialog shows why
+    closeDialog();
+    if (kind === 'remove') {
+      team.setData((list) => (list ?? []).filter((m) => m.id !== member.id));
+      if (editId === member.id) setEditId(null);
+      toast(`Removed ${member.username}`);
+      return;
     }
+    if (result) replace(result);
+    if (kind === 'reset' && result) setSecret({ title: `New temporary password for ${result.username}`, username: result.username, password });
+    toast(kind === 'suspend' ? `Suspended ${member.username}` : kind === 'reactivate' ? `${member.username} can sign in again` : `Password reset for ${member.username}`);
+  }
+
+  function itemsFor(m: TeamMember): MenuItem[] {
+    const self = isSelf(m);
+    return [
+      { label: 'Edit access', onSelect: () => startEdit(m) },
+      { label: 'Reset password', onSelect: () => setDialog({ kind: 'reset', member: m }) },
+      m.status === 'suspended'
+        ? { label: 'Let them sign in again', onSelect: () => setDialog({ kind: 'reactivate', member: m }) }
+        : { label: 'Suspend', disabled: self, note: self ? "You can't suspend yourself" : undefined, onSelect: () => setDialog({ kind: 'suspend', member: m }) },
+      { label: 'Remove access', danger: true, disabled: self, note: self ? "You can't remove yourself" : undefined, onSelect: () => setDialog({ kind: 'remove', member: m }) },
+    ];
   }
 
   const inviteProblem =
@@ -127,6 +172,9 @@ export default function Team() {
         : invite.password.length < 10
           ? 'Temporary passwords need at least 10 characters.'
           : null;
+
+  const common = { busy: act.busy, error: act.error, onCancel: closeDialog, onConfirm: () => void confirm() };
+  const who = dialog ? dialog.member.name || dialog.member.username : '';
 
   return (
     <>
@@ -154,33 +202,27 @@ export default function Team() {
                 <thead>
                   <tr>
                     <th>Person or company</th>
-                    <th>Role</th>
                     <th>Can</th>
-                    <th>Added</th>
+                    <th>Sign-in</th>
                     <th />
                   </tr>
                 </thead>
                 <tbody>
                   {members.map((m) => (
-                    <tr key={m.id} aria-selected={editId === m.id}>
+                    <tr key={m.id} aria-selected={editId === m.id} className={m.status === 'suspended' ? 'dim' : undefined}>
                       <td>
                         <b>{m.name || m.username}</b> {isSelf(m) ? <Chip tone="neutral">You</Chip> : null}
-                        <div className="small muted mono">{m.username}</div>
-                      </td>
-                      <td>
-                        <Chip tone="neutral">{ROLE_LABELS[m.role]}</Chip>
-                        {m.must_change_password ? (
-                          <div className="small muted" style={{ marginTop: 2 }}>
-                            Hasn't signed in yet
-                          </div>
-                        ) : null}
+                        <div className="small muted wrap-any">{m.username}</div>
+                        <div style={{ marginTop: 3 }}>
+                          <Chip tone="neutral">{ROLE_LABELS[m.role]}</Chip>
+                        </div>
                       </td>
                       <td className="wrap small">{canText(m)}</td>
-                      <td>{formatDate(m.created_at)}</td>
                       <td>
-                        <button type="button" className="btn small" onClick={() => startEdit(m)}>
-                          Edit
-                        </button>
+                        <SignInState m={m} />
+                      </td>
+                      <td>
+                        <RowMenu label={`Actions for ${m.username}`} items={itemsFor(m)} />
                       </td>
                     </tr>
                   ))}
@@ -228,16 +270,8 @@ export default function Team() {
                 <button type="button" className="btn primary" disabled={edit.busy} onClick={() => void saveEdit()}>
                   {edit.busy ? 'Saving…' : 'Save changes'}
                 </button>
-                <button type="button" className="btn" disabled={edit.busy} onClick={() => void resetPassword()}>
-                  Reset password
-                </button>
-                {isSelf(editing) ? null : (
-                  <button type="button" className="btn danger" disabled={edit.busy} onClick={() => void remove()}>
-                    Remove access
-                  </button>
-                )}
               </div>
-              <p className="small muted">Changing someone's role or password signs them out everywhere.</p>
+              <p className="small muted">Changing someone's role signs them out everywhere. Reset password, suspend and remove are in the ⋯ menu on their row.</p>
             </section>
           ) : null}
         </div>
@@ -288,6 +322,27 @@ export default function Team() {
           {inviteProblem ? <span className="small muted">{inviteProblem}</span> : null}
         </form>
       </div>
+
+      {dialog?.kind === 'reset' ? (
+        <ConfirmDialog {...common} title={`Reset ${who}'s password?`} confirmLabel="Reset password">
+          <p>A new temporary password is made and shown to you once. They are signed out everywhere and choose their own at the next sign-in.</p>
+        </ConfirmDialog>
+      ) : null}
+      {dialog?.kind === 'suspend' ? (
+        <ConfirmDialog {...common} title={`Suspend ${who}?`} confirmLabel="Suspend">
+          <p>They are signed out now and can't sign in until you switch them back on. Nothing they made is deleted.</p>
+        </ConfirmDialog>
+      ) : null}
+      {dialog?.kind === 'reactivate' ? (
+        <ConfirmDialog {...common} title={`Let ${who} sign in again?`} confirmLabel="Switch back on">
+          <p>They can sign in with their existing password.</p>
+        </ConfirmDialog>
+      ) : null}
+      {dialog?.kind === 'remove' ? (
+        <ConfirmDialog {...common} danger title={`Remove ${who}?`} confirmLabel="Remove access" typeToConfirm={dialog.member.username}>
+          <p>They are signed out and lose access straight away. This can't be undone. To keep the account but block it, suspend it instead.</p>
+        </ConfirmDialog>
+      ) : null}
     </>
   );
 }

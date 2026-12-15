@@ -6,6 +6,7 @@ import { Loading, NoAccess, RegMark } from './components/ui';
 import { useSession } from './lib/session';
 import type { Permission, Role } from './lib/types';
 import Alerts from './screens/brand/Alerts';
+import BrandActivity from './screens/brand/BrandActivity';
 import BrandArtwork from './screens/brand/BrandArtwork';
 import BrandJob from './screens/brand/BrandJob';
 import Bulk from './screens/brand/Bulk';
@@ -166,6 +167,7 @@ export default function App() {
             <Route path="shopper-screen" element={<Need permission="offers" what="the shopper screen"><ShopperScreen /></Need>} />
             <Route path="team" element={<Need adminOnly what="team access"><Team /></Need>} />
             <Route path="vendors" element={<Need adminOnly what="printing vendors"><Vendors /></Need>} />
+            <Route path="activity" element={<Need adminOnly what="the activity log"><BrandActivity /></Need>} />
           </Route>
           <Route path="vendor" element={<RequireRole roles={['vendor_admin', 'vendor_operator']} />}>
             <Route index element={<Navigate to="/vendor/jobs" replace />} />
