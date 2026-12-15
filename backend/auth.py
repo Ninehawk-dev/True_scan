@@ -383,7 +383,8 @@ def account_out(account: dict) -> dict:
 
 def _signed_in(request: Request, account: dict, token: str) -> JSONResponse:
     response = JSONResponse({"token": token, "account": account_out(account)})
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    # In production the cookie is always Secure, whatever the proxy header says.
+    secure = config.IS_PRODUCTION or request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(SESSION_COOKIE, token, max_age=config.SESSION_TTL_HOURS * 3600,
                         httponly=True, secure=secure, samesite="lax", path="/")
     return response
