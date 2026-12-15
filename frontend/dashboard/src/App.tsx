@@ -69,12 +69,14 @@ function RequireAccount() {
   if (status === 'signed-out' || !account) {
     return <Navigate to="/sign-in" replace state={{ from: location.pathname + location.search }} />;
   }
-  if (account.must_change_password && location.pathname !== '/change-password') {
-    return <Navigate to="/change-password" replace />;
-  }
-  // Admin roles must link an authenticator app before anything else works (the engine refuses
-  // every other call until then), so send them straight to it.
-  if (account.mfa_required && !account.mfa_enrolled && location.pathname !== '/mfa-setup') {
+  // One step at a time, in the order the engine enforces: a temporary password is replaced first,
+  // and only then is the authenticator linked. (Checking both at once sent an account that had both
+  // to and fro between the two pages, which showed as a blank screen.)
+  if (account.must_change_password) {
+    if (location.pathname !== '/change-password') return <Navigate to="/change-password" replace />;
+  } else if (account.mfa_required && !account.mfa_enrolled && location.pathname !== '/mfa-setup') {
+    // Admin roles must link an authenticator app before anything else works (the engine refuses
+    // every other call until then), so send them straight to it.
     return <Navigate to="/mfa-setup" replace />;
   }
   return <Outlet />;

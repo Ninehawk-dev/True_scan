@@ -86,6 +86,20 @@ describe('UserDashboard access', () => {
     expect(await screen.findByRole('heading', { name: 'Choose your own password' })).toBeInTheDocument();
   });
 
+  it('does not loop an admin who must change a temporary password and also set up an authenticator', async () => {
+    mockEngine({
+      ...signedIn({ id: 7, username: 'a@synquic.in', role: 'brand_admin', brand_id: 2, permissions: [], must_change_password: true, mfa_required: true, mfa_enrolled: false }),
+      'POST /api/auth/mfa/enrol': { secret: 'JBSWY3DPEHPK3PXP', otpauth_uri: 'otpauth://totp/TrueScan:a?secret=JBSWY3DPEHPK3PXP' },
+    });
+    // From any page, and from the authenticator page itself: the password comes first.
+    for (const path of ['/brand/overview', '/mfa-setup', '/change-password']) {
+      const view = renderAt(path);
+      expect(await screen.findByRole('heading', { name: 'Choose your own password' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Set up your authenticator' })).toBeNull();
+      view.unmount();
+    }
+  });
+
   it('scopes brand requests to the brand Godmode is viewing', async () => {
     const fetchMock = mockEngine({
       ...signedIn({ id: 'godmode', username: 'operator', role: 'godmode', brand_id: null, permissions: [] }),
