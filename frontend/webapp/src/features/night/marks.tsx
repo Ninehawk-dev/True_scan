@@ -27,20 +27,20 @@ export function SweepMark({ size = 92, animated = false }: { size?: number; anim
       <g className={animated ? 'night-sweep' : undefined}>
         {animated && (
           <>
-            <g fill="#5fc594">
+            <g fill="#afe6ca">
               {DOTS.map(([x, y]) => (
                 <rect key={`${x}-${y}`} className="dot" x={x} y={y} width="5" height="5" />
               ))}
             </g>
-            <rect className="line" x="6" y="12" width="68" height="2" rx="1" fill="#d4ae6a" />
+            <rect className="line" x="6" y="12" width="68" height="2" rx="1" fill="#b3c3ff" />
           </>
         )}
-        <circle className="ring" cx="40" cy="40" r="34" fill="none" stroke="#5fc594" strokeWidth="2.6" />
+        <circle className="ring" cx="40" cy="40" r="34" fill="none" stroke="#afe6ca" strokeWidth="2.6" />
         <path
           className="tick"
           d="M28 41.5 36.5 50 53 31"
           fill="none"
-          stroke="#5fc594"
+          stroke="#afe6ca"
           strokeWidth="4.6"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -58,7 +58,7 @@ export function AlertMark({ size = 46, animated = false }: { size?: number; anim
       width={size}
       height={size}
       fill="none"
-      stroke="#f0867a"
+      stroke="#ffc2c6"
       strokeWidth="2.5"
       strokeLinecap="round"
       strokeLinejoin="round"

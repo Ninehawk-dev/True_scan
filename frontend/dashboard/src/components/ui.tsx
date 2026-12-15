@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Check, ScanLine } from 'lucide-react';
 import { verdictLabel } from '../lib/format';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'neutral';
@@ -49,12 +50,17 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 export function RegMark() {
+  return <BrandMark />;
+}
+
+export function BrandMark() {
   return (
-    <svg className="reg" viewBox="0 0 30 30" aria-hidden="true">
-      <circle cx="15" cy="15" r="8" />
-      <line x1="15" y1="1" x2="15" y2="29" />
-      <line x1="1" y1="15" x2="29" y2="15" />
-    </svg>
+    <span className="brand-mark" aria-hidden="true">
+      <ScanLine size={19} strokeWidth={2.2} />
+      <span className="bm-check">
+        <Check size={9} strokeWidth={3.5} />
+      </span>
+    </span>
   );
 }
 

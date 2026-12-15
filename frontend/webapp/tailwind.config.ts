@@ -17,24 +17,24 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: '#eaefec',
-        muted: '#8c9a94',
-        line: { DEFAULT: '#273330', strong: '#3a4a44' },
-        panel: '#151d1a',
-        fill: { DEFAULT: '#212b28', 2: '#1c2422' },
-        ok: { DEFAULT: '#5fc594', bg: '#14271f', ink: '#8bd7b0' },
+        ink: '#f7f8f4',
+        muted: '#bac3bd',
+        line: { DEFAULT: '#353d38', strong: '#454e48' },
+        panel: '#222725',
+        fill: { DEFAULT: '#2b312e', 2: '#262b29' },
+        ok: { DEFAULT: '#afe6ca', bg: '#253d32', ink: '#afe6ca' },
         /** `solid` is the fill for a destructive button; DEFAULT is a text/stroke colour on dark. */
-        bad: { DEFAULT: '#f0867a', bg: '#2b1512', ink: '#f0867a', solid: '#c4362b' },
-        warn: { DEFAULT: '#e9b45c', bg: '#2b2110' },
-        canvas: '#0c110f',
+        bad: { DEFAULT: '#ffc2c6', bg: '#492a2d', ink: '#ffc2c6', solid: '#c4362b' },
+        warn: { DEFAULT: '#ffda93', bg: '#45331c' },
+        canvas: '#161a19',
         /** Behind a camera feed, and anywhere that must read as "no light". */
-        shade: '#0a0e0d',
+        shade: '#101311',
         /** The primary action. Green is kept for the verdict alone. */
-        brass: { DEFAULT: '#d4ae6a', ink: '#16110a' },
+        brass: { DEFAULT: '#b3c3ff', ink: '#152353' },
       },
       borderRadius: { token: '14px' },
       fontFamily: {
-        sans: ['system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
+        sans: ['"Inter Variable"', 'Inter', 'system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
       },
       maxWidth: { app: '420px' },
       keyframes: {

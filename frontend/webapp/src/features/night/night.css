@@ -3,18 +3,18 @@
  * Delete this folder and the two call sites to roll the whole thing back. */
 
 .night {
-  --n-bg: #0c110f;
-  --n-surface: #151d1a;
-  --n-line: #273330;
-  --n-ink: #eaefec;
-  --n-ink-2: #c3cfca;
-  --n-muted: #8c9a94;
-  --n-ok: #5fc594;
-  --n-brass: #d4ae6a;
-  --n-bad: #f0867a;
-  --n-bad-bg: #3a1512;
-  --n-warn: #e9b45c;
-  --n-warn-bg: #2b2110;
+  --n-bg: #161a19;
+  --n-surface: #222725;
+  --n-line: #353d38;
+  --n-ink: #f7f8f4;
+  --n-ink-2: #dfe4e0;
+  --n-muted: #bac3bd;
+  --n-ok: #afe6ca;
+  --n-brass: #b3c3ff;
+  --n-bad: #ffc2c6;
+  --n-bad-bg: #492a2d;
+  --n-warn: #ffda93;
+  --n-warn-bg: #45331c;
 
   display: flex;
   flex: 1;
@@ -32,13 +32,13 @@
   padding: 30px 16px 24px;
   text-align: center;
   overflow: hidden;
-  background: radial-gradient(110% 70% at 50% 26%, #1b2d25 0%, #101a16 60%, #0c110f 100%);
+  background: radial-gradient(110% 70% at 50% 26%, #243a30 0%, #1b2420 60%, #161a19 100%);
 }
 .night-ok-head h1 {
   margin: 0;
   font-size: 1.32rem;
   font-weight: 600;
-  color: #e6f4ec;
+  color: #f1f8f4;
 }
 .night-ok-head img {
   position: absolute;
@@ -60,7 +60,7 @@
   display: grid;
   place-items: center;
   min-height: 186px;
-  background: radial-gradient(120% 80% at 50% 22%, #2a3a34 0%, #16201c 55%, #0c110f 100%);
+  background: radial-gradient(120% 80% at 50% 22%, #2a3a34 0%, #16201c 55%, #161a19 100%);
 }
 .night-hero img {
   opacity: 0.72;
@@ -164,7 +164,7 @@
 }
 .night-btn-gold {
   background: var(--n-brass);
-  color: #16110a;
+  color: #152353;
 }
 .night-btn-wire {
   border-color: var(--n-line);
@@ -177,7 +177,7 @@
 }
 .night-btn-warn {
   background: #d9a032;
-  color: #231803;
+  color: #152353;
 }
 .night-actions {
   display: grid;
@@ -201,7 +201,7 @@
   overflow: hidden;
   border: 0;
   border-radius: 10px;
-  background: #1e2825;
+  background: #2b312e;
   padding: 0;
   cursor: pointer;
 }
@@ -223,7 +223,7 @@
   place-items: center;
   border-radius: 999px;
   background: rgba(212, 174, 106, 0.92);
-  color: #16110a;
+  color: #152353;
   transform: translate(-50%, -50%);
 }
 .night-strip {
@@ -264,7 +264,7 @@
   width: 94px;
   height: 94px;
   border-radius: 10px;
-  background: #1e2825;
+  background: #2b312e;
   object-fit: cover;
 }
 .night-related b {
@@ -332,10 +332,10 @@
   margin: 8px -16px -16px;
 }
 .night-band-bad .night-stripe {
-  background: repeating-linear-gradient(135deg, #c4362b 0 7px, #3a1512 7px 14px);
+  background: repeating-linear-gradient(135deg, #c4362b 0 7px, #492a2d 7px 14px);
 }
 .night-band-warn .night-stripe {
-  background: repeating-linear-gradient(135deg, #c98a1b 0 7px, #2b2110 7px 14px);
+  background: repeating-linear-gradient(135deg, #c98a1b 0 7px, #45331c 7px 14px);
 }
 .night-soon {
   padding: 9px 11px;
@@ -356,7 +356,7 @@
   gap: 12px;
   padding: 26px 16px 22px;
   text-align: center;
-  background: radial-gradient(110% 70% at 50% 26%, #2b1d1a 0%, #170f0e 60%, #0c110f 100%);
+  background: radial-gradient(110% 70% at 50% 26%, #2b1d1a 0%, #170f0e 60%, #161a19 100%);
 }
 .night-alert-head h1 {
   margin: 0;
@@ -490,7 +490,7 @@
   padding: 5px 11px 5px 7px;
   border: 1px solid #2e4c3e;
   border-radius: 999px;
-  background: #13211b;
+  background: #1a2a23;
   font-size: 0.74rem;
   font-weight: 600;
   color: var(--n-ok);
@@ -512,7 +512,7 @@
   height: 132px;
   place-items: center;
   border-radius: 10px;
-  background: #1e2825;
+  background: #2b312e;
   object-fit: cover;
 }
 .night-headline {
@@ -610,7 +610,7 @@
   background: var(--n-surface);
 }
 .night-camera .border-line-strong {
-  border-color: #3a4a44;
+  border-color: #454e48;
 }
 .night-camera .text-ink {
   color: var(--n-ink);
@@ -666,9 +666,9 @@
   inset: 0;
   z-index: 40;
   pointer-events: none;
-  --m-ok: #5fc594;
-  --m-brass: #d4ae6a;
-  --m-bad: #f0867a;
+  --m-ok: #afe6ca;
+  --m-brass: #b3c3ff;
+  --m-bad: #ffc2c6;
 }
 .night-mark[data-phase='hidden'] {
   display: none;
@@ -676,10 +676,10 @@
 .night-mark-veil {
   position: absolute;
   inset: 0;
-  background: radial-gradient(74% 34% at 50% 42%, #16241e 0%, #0d1311 62%, #0a0e0d 100%);
+  background: radial-gradient(74% 34% at 50% 42%, #1f2e27 0%, #141917 62%, #101311 100%);
 }
 .night-mark[data-tone='bad'] .night-mark-veil {
-  background: radial-gradient(74% 34% at 50% 42%, #2b1d1a 0%, #140d0c 62%, #0a0e0d 100%);
+  background: radial-gradient(74% 34% at 50% 42%, #2b1d1a 0%, #140d0c 62%, #101311 100%);
 }
 .night-mark-body {
   position: absolute;
@@ -702,7 +702,7 @@
   font-size: 1.3rem;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: #eaefec;
+  color: #f7f8f4;
 }
 .night-mark[data-tone='bad'] .night-mark-word {
   color: #ffd9d4;
@@ -710,7 +710,7 @@
 .night-mark-sub {
   margin: 0;
   font-size: 0.8rem;
-  color: #8c9a94;
+  color: #bac3bd;
 }
 
 .night-mark .dot {

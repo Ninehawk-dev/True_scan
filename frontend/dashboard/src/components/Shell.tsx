@@ -1,7 +1,29 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Building2,
+  ChevronRight,
+  ClipboardList,
+  Factory,
+  KeyRound,
+  Layers,
+  LayoutDashboard,
+  LogOut,
+  Megaphone,
+  Package,
+  Printer,
+  ScanLine,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Undo2,
+  Users,
+  Wrench,
+} from 'lucide-react';
 import { ROLE_LABELS } from '../lib/format';
 import { useSession } from '../lib/session';
 import type { Permission } from '../lib/types';
+import { BrandMark } from './ui';
 
 export interface BrandLink {
   to: string;
@@ -24,9 +46,48 @@ export const BRAND_LINKS: BrandLink[] = [
   { to: '/brand/team', label: 'Team & access', adminOnly: true },
 ];
 
+const ICONS: Record<string, ReactNode> = {
+  '/brand/overview': <LayoutDashboard size={17} />,
+  '/brand/scans': <ScanLine size={17} />,
+  '/brand/alerts': <ShieldAlert size={17} />,
+  '/brand/products': <Package size={17} />,
+  '/brand/bulk': <Layers size={17} />,
+  '/brand/recalls': <Undo2 size={17} />,
+  '/brand/warranties': <ShieldCheck size={17} />,
+  '/brand/offers': <Megaphone size={17} />,
+  '/brand/shopper-screen': <Smartphone size={17} />,
+  '/brand/vendors': <Factory size={17} />,
+  '/brand/team': <Users size={17} />,
+  '/godmode/brands': <Building2 size={17} />,
+  '/godmode/vendors': <Factory size={17} />,
+  '/godmode/people': <Users size={17} />,
+  '/godmode/tools': <Wrench size={17} />,
+  '/vendor/jobs': <ClipboardList size={17} />,
+  '/vendor/presses': <Printer size={17} />,
+  '/vendor/team': <Users size={17} />,
+  '/change-password': <KeyRound size={17} />,
+};
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts[0]?.charAt(0) ?? '';
+  const last = parts.length > 1 ? (parts[parts.length - 1]?.charAt(0) ?? '') : '';
+  return (first + last).toUpperCase() || '?';
+}
+
+function Item({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <NavLink to={to}>
+      {ICONS[to] ?? null}
+      <span>{children}</span>
+    </NavLink>
+  );
+}
+
 export default function Shell() {
   const { account, viewBrand, setViewBrand, signOut, can, isBrandAdmin, isVendor, isVendorAdmin } = useSession();
   const navigate = useNavigate();
+  const location = useLocation();
   if (!account) return null;
   const role = account.role;
   const brandLinks = BRAND_LINKS.filter((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
@@ -44,42 +105,55 @@ export default function Shell() {
         : 'Godmode · all brands'
       : `${ROLE_LABELS[role]} · ${account.name || account.username}`;
 
+  const who = account.name || account.username;
+
   return (
     <div className="app">
       <nav className="side" aria-label="Dashboard sections">
+        <div className="logo">
+          <BrandMark />
+          <span className="wordmark">
+            TrueScan<span>.</span>
+          </span>
+        </div>
         <div className="brandline">
-          <b>{title}</b>
-          <span className="small muted">{subtitle}</span>
+          <span className="workspace-mark" aria-hidden="true">
+            <Building2 size={17} />
+          </span>
+          <div>
+            <b>{title}</b>
+            <small>{subtitle}</small>
+          </div>
         </div>
         {role === 'godmode' ? (
           <>
             <div className="group">Godmode</div>
-            <NavLink to="/godmode/brands">All brands</NavLink>
-            <NavLink to="/godmode/vendors">Printing vendors</NavLink>
-            <NavLink to="/godmode/people">People &amp; access</NavLink>
-            <NavLink to="/godmode/tools">Admin tools</NavLink>
+            <Item to="/godmode/brands">All brands</Item>
+            <Item to="/godmode/vendors">Printing vendors</Item>
+            <Item to="/godmode/people">People &amp; access</Item>
+            <Item to="/godmode/tools">Admin tools</Item>
           </>
         ) : null}
         {!isVendor && (role !== 'godmode' || viewBrand) ? (
           <>
             {role === 'godmode' ? <div className="group">{viewBrand?.name}</div> : null}
             {brandLinks.map((link) => (
-              <NavLink key={link.to} to={link.to}>
+              <Item key={link.to} to={link.to}>
                 {link.label}
-              </NavLink>
+              </Item>
             ))}
           </>
         ) : null}
         {isVendor ? (
           <>
-            <NavLink to="/vendor/jobs">Print jobs</NavLink>
-            <NavLink to="/vendor/presses">Presses</NavLink>
-            {isVendorAdmin ? <NavLink to="/vendor/team">Team</NavLink> : null}
+            <Item to="/vendor/jobs">Print jobs</Item>
+            <Item to="/vendor/presses">Presses</Item>
+            {isVendorAdmin ? <Item to="/vendor/team">Team</Item> : null}
           </>
         ) : null}
         <div className="spacer" />
         <div className="sep" />
-        {role !== 'godmode' ? <NavLink to="/change-password">Change password</NavLink> : null}
+        {role !== 'godmode' ? <Item to="/change-password">Change password</Item> : null}
         <button
           type="button"
           onClick={async () => {
@@ -87,29 +161,45 @@ export default function Shell() {
             navigate('/sign-in', { replace: true });
           }}
         >
+          <LogOut size={17} />
           Sign out
         </button>
       </nav>
-      <main className="main" id="main">
-        {role === 'godmode' && viewBrand ? (
-          <div className="banner">
-            <span>
-              Viewing <b>{viewBrand.name}</b> as Godmode. Changes here act on this brand's real data.
-            </span>
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => {
-                setViewBrand(null);
-                navigate('/godmode/brands');
-              }}
-            >
-              Back to all brands
-            </button>
+      <div className="desk">
+        <header className="topbar">
+          <div className="crumbs" aria-hidden="true" data-path={location.pathname}>
+            <span>{role === 'godmode' && !viewBrand ? 'Platform' : isVendor ? 'Printing vendor' : 'Brand workspace'}</span>
+            <ChevronRight size={14} />
+            <strong>{title}</strong>
           </div>
-        ) : null}
-        <Outlet />
-      </main>
+          <div className="who">
+            <span>{who}</span>
+            <span className="avatar" style={{ background: '#e4e9f7' }}>
+              {initials(who)}
+            </span>
+          </div>
+        </header>
+        <main className="main" id="main">
+          {role === 'godmode' && viewBrand ? (
+            <div className="banner">
+              <span>
+                Viewing <b>{viewBrand.name}</b> as Godmode. Changes here act on this brand's real data.
+              </span>
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => {
+                  setViewBrand(null);
+                  navigate('/godmode/brands');
+                }}
+              >
+                Back to all brands
+              </button>
+            </div>
+          ) : null}
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }
