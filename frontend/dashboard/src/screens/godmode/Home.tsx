@@ -77,7 +77,7 @@ export default function GodmodeHome() {
                 detail={data.totals.vendors_suspended ? `${data.totals.vendors_suspended} suspended` : 'all active'}
               />
               <StatTile tone="amber" icon={<QrCode size={22} />} label="Labels made" value={formatNumber(data.totals.labels)} detail="across all brands" />
-              <StatTile tone="blue" icon={<ScanLine size={22} />} label="Shopper scans" value={formatNumber(data.totals.scans_30d)} detail="in the last 30 days" />
+              <StatTile tone="blue" icon={<ScanLine size={22} />} label="Shopper scans" value={formatNumber(data.totals.scans_30d)} detail={`in the last 30 days · ${formatNumber(data.totals.qr_checks_30d ?? 0)} QR page checks`} />
             </div>
 
             <div className="grid split">

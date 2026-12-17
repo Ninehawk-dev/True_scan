@@ -258,7 +258,7 @@ def list_qr_checks(request: Request, brand_id: Optional[int] = Query(None),
     scope = brand_scope(request, "scans", brand_id)
     db = get_db()
     patterns = _brand_patterns(scope)
-    checks = sorted(db.qr_scans.find({"brand_id": scope}, {"_id": 0}), key=lambda c: c["created_at"], reverse=True)
+    checks = sorted(db.qr_scans.find({"brand_id": scope}, {"_id": 0}), key=lambda c: (c["created_at"], c["id"]), reverse=True)
     return {"total": len(checks), "checks": [{
         "id": c["id"], "created_at": _iso(c["created_at"]), "state": c.get("state", "registered"),
         "serial": (patterns.get(c.get("pattern_id")) or {}).get("serial_number"),

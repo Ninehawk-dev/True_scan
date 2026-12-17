@@ -110,7 +110,7 @@ export interface ScanDay {
 
 export interface BrandRecord {
   brand: { id: number; name: string; status: OrgStatus; sample: boolean; created_at: string };
-  stats: { labels: number; scans_30d: number; genuine_30d: number; open_reports: number; jobs_open: number };
+  stats: { labels: number; scans_30d: number; genuine_30d: number; qr_checks_30d?: number; open_reports: number; jobs_open: number };
   series: ScanDay[];
   team: ToolAccount[];
   vendors: { vendor_id: number; vendor_name: string | null; status: string; since: string; jobs: number }[];
@@ -135,7 +135,7 @@ export interface AttentionItem {
 }
 
 export interface GodmodeOverview {
-  totals: { brands: number; vendors: number; labels: number; scans_30d: number; people: number; brands_suspended: number; vendors_suspended: number };
+  totals: { brands: number; vendors: number; labels: number; scans_30d: number; qr_checks_30d?: number; people: number; brands_suspended: number; vendors_suspended: number };
   series: ScanDay[];
   attention: AttentionItem[];
   pending_presses: number;

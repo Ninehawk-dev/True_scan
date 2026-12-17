@@ -87,3 +87,13 @@ def test_another_brand_cannot_see_those_qr_looks(world, db):
     _check(world, token)
     other = world.account("brand_admin", brand_id=world.brand("Other"))
     assert world.client.get("/api/brand/qr-checks", headers=other).json() == {"total": 0, "checks": []}
+
+
+def test_godmode_sees_qr_page_checks_in_the_totals_and_per_brand(world, db):
+    _, pattern, token = _label(world, db)
+    _check(world, token)
+    _check(world, token)
+    gm = world.account("godmode")
+    assert world.client.get("/api/godmode/overview", headers=gm).json()["totals"]["qr_checks_30d"] == 2
+    record = world.client.get(f"/api/godmode/brands/{pattern['brand_id']}", headers=gm).json()
+    assert record["stats"]["qr_checks_30d"] == 2

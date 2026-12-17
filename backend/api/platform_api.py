@@ -99,6 +99,7 @@ def brand_record(bid: int):
                   "created_at": _iso(brand["created_at"])},
         "stats": {"labels": db.patterns.count_documents({"brand_id": bid}), "scans_30d": len(scans),
                   "genuine_30d": sum(s.get("verdict") == "AUTHENTIC" for s in scans),
+                  "qr_checks_30d": db.qr_scans.count_documents({"brand_id": bid, "created_at": {"$gte": since}}),
                   "open_reports": db.reports.count_documents({"brand_id": bid, "status": {"$ne": "closed"}}),
                   "jobs_open": sum(j.get("status") != "closed" for j in jobs)},
         "series": [{"date": d, **c} for d, c in sorted(days.items())],
@@ -380,7 +381,8 @@ def overview():
                            "/godmode/activity"))
     return {
         "totals": {"brands": len(brand_names), "vendors": len(vendor_names), "labels": db.patterns.count_documents({}),
-                   "scans_30d": len(scans), "people": db.accounts.count_documents({}),
+                   "scans_30d": len(scans), "qr_checks_30d": db.qr_scans.count_documents({"created_at": {"$gte": since}}),
+                   "people": db.accounts.count_documents({}),
                    "brands_suspended": db.brands.count_documents({"status": "suspended"}),
                    "vendors_suspended": db.vendors.count_documents({"status": "suspended"})},
         "series": [{"date": d, **c} for d, c in sorted(days.items())],
