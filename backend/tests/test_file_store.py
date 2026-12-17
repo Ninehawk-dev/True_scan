@@ -85,6 +85,7 @@ def test_brand_can_upload_artwork_with_no_cloudinary_and_read_it_back(world, mon
     assert made.status_code == 200, made.text
     body = made.json()
     assert body["artwork_url"].startswith("local-private://") and "artwork_public_id" not in body
+    assert body["placement"]["size_mm"] == 7.5            # the pattern size the product is built around
 
     back = world.client.get(f"/api/brand/artwork/{body['id']}/file", headers=admin)
     assert back.status_code == 200 and back.content[:4] == b"%PDF"

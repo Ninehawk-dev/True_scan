@@ -22,7 +22,7 @@ export default function Products() {
   const { account, viewBrand } = useSession();
   const brandName = viewBrand?.name ?? account?.brand_name ?? '';
   const [product, setProduct] = useState('');
-  const [size, setSize] = useState(15);
+  const [size, setSize] = useState(7.5);
   const [shown, setShown] = useState(SHOW);
   const [busy, setBusy] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -174,8 +174,8 @@ export default function Products() {
                 PDF pattern size
               </label>
               <select id="label-size" className="btn small" value={size} onChange={(e) => setSize(Number(e.target.value))}>
+                <option value={7.5}>7.5 mm (recommended)</option>
                 <option value={15}>15 mm</option>
-                <option value={7.5}>7.5 mm</option>
               </select>
             </span>
           </header>

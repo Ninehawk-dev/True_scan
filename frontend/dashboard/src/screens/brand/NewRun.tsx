@@ -165,7 +165,7 @@ export default function NewRun() {
   const [config, setConfig] = useState<ArtworkConfig | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [placement, setPlacement] = useState<Placement>({ page: 0, x_mm: 5, y_mm: 5, size_mm: 15, rotation: 0, white_backing: true });
+  const [placement, setPlacement] = useState<Placement>({ page: 0, x_mm: 5, y_mm: 5, size_mm: 7.5, rotation: 0, white_backing: true });
   const [sheet, setSheet] = useState<Sheet>(defaultSheet());
   const [proofBytes, setProofBytes] = useState<ArrayBuffer | null>(null);
   const proof = useAction();
@@ -740,9 +740,9 @@ export default function NewRun() {
                       <div className="field">
                         <label htmlFor="run-size">Pattern size</label>
                         <select id="run-size" value={placement.size_mm} onChange={(e) => setPlacement((p) => ({ ...p, size_mm: Number(e.target.value) as PatternSize }))}>
-                          {([15, 7.5] as PatternSize[]).map((s) => (
+                          {([7.5, 15] as PatternSize[]).map((s) => (
                             <option key={s} value={s}>
-                              {s} mm · {footprintMm(s, placement.white_backing, config.quiet_mm).toFixed(1)} mm block
+                              {s} mm{s === 7.5 ? ' (recommended)' : ''} · {footprintMm(s, placement.white_backing, config.quiet_mm).toFixed(1)} mm block
                             </option>
                           ))}
                         </select>

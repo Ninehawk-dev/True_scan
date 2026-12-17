@@ -383,7 +383,7 @@ _FILES = {
 
 @router.get("/api/brand/labels/{pid}/files/{kind}")
 def label_file(pid: int, kind: str, request: Request, brand_id: Optional[int] = Query(None),
-               size_mm: float = Query(15, gt=0, le=100)):
+               size_mm: float = Query(7.5, gt=0, le=100)):
     scope = brand_scope(request, "labels", brand_id)
     if kind not in _FILES:
         raise HTTPException(404, "Unknown file type")

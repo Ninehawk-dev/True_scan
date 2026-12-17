@@ -555,9 +555,9 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
           <div className="field">
             <label htmlFor="pl-size">Pattern size</label>
             <select id="pl-size" value={draft.size_mm} onChange={(e) => set({ size_mm: Number(e.target.value) as PatternSize })}>
-              {([15, 7.5] as PatternSize[]).map((s) => (
+              {([7.5, 15] as PatternSize[]).map((s) => (
                 <option key={s} value={s}>
-                  {s} mm · {footprintMm(s, draft.white_backing, quiet).toFixed(1)} mm block
+                  {s} mm{s === 7.5 ? ' (recommended)' : ''} · {footprintMm(s, draft.white_backing, quiet).toFixed(1)} mm block
                 </option>
               ))}
             </select>

@@ -31,6 +31,8 @@ from database import download_raw_file, get_db, get_next_id, reserve_ids, upload
 
 router = APIRouter()
 
+DEFAULT_PATTERN_SIZE_MM = 7.5
+
 
 def _iso(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
@@ -181,11 +183,11 @@ async def create_artwork(request: Request, name: str = Form(..., min_length=1, m
     stored = _store_artwork(await _save_upload(file), file.filename or "artwork.pdf")
     now = datetime.utcnow()
     doc = {"id": get_next_id("artwork_configs"), "brand_id": scope, "name": name.strip(), **stored,
-           "placement": {"page": 0, "x_mm": 5.0, "y_mm": 5.0, "size_mm": 15.0, "rotation": 0, "white_backing": True},
+           # 7.5 mm is the pattern size the product is built around (it prints on a home printer at
+           # 600 dpi); 15 mm stays a choice for the brand.
+           "placement": {"page": 0, "x_mm": 5.0, "y_mm": 5.0, "size_mm": DEFAULT_PATTERN_SIZE_MM, "rotation": 0, "white_backing": True},
            "sheet": sheet_defaults(),
            "created_at": now, "updated_at": now, "updated_by": current_account(request)["username"]}
-    if validate_placement(doc["placement"], doc["pages"]):
-        doc["placement"]["size_mm"] = 7.5
     get_db().artwork_configs.insert_one(dict(doc))
     return _config_out(doc)
 

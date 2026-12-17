@@ -35,6 +35,12 @@ def test_no_code_is_not_registered():
     assert (out["state"], out["verdict"]) == ("not_registered", "COUNTERFEIT")
 
 
+def test_single_label_files_default_to_the_7_5_mm_pattern():
+    import inspect
+    from api import brand_api
+    assert inspect.signature(brand_api.label_file).parameters["size_mm"].default.default == 7.5
+
+
 def test_many_checks_flag_starts_at_the_named_limit():
     pattern = {"status": codes.IN_MARKET}
     assert scan_result.decide(pattern, "AUTHENTIC", scan_result.MANY_CHECKS - 1)["many_checks"] is False
