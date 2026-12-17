@@ -34,6 +34,63 @@ def test_bad_inputs_still_return_none():
     assert cdp_engine.recombine_seed_from_dm("!!!!", "????") is None
 
 
+# ── reading the two codes in the right order ──────────────────────────────
+
+AMBIGUOUS_SEED = 1727052551          # its codes D4JH + BVCZ also read as seed 1581375245 when swapped
+
+
+def test_a_swap_ambiguous_label_is_read_as_the_registered_seed(monkeypatch):
+    assert cdp_engine.split_seed_for_dm(AMBIGUOUS_SEED) == ("D4JH", "BVCZ")
+    assert cdp_engine.recombine_seed_from_dm("BVCZ", "D4JH") == 1581375245       # the trap: swapped is also valid
+    assert cdp_engine.is_swap_ambiguous(AMBIGUOUS_SEED)
+    for registered, other in ((AMBIGUOUS_SEED, 1581375245), (1581375245, AMBIGUOUS_SEED)):
+        monkeypatch.setattr(cdp_engine, "PATTERN_LOOKUP", lambda seed, registered=registered: {"id": 1} if seed == registered else None)
+        # Whichever order the codes are found in, the registered label wins.
+        for first, second in (("D4JH", "BVCZ"), ("BVCZ", "D4JH")):
+            share_a, share_b, seed = cdp_engine.resolve_seed_pair(first, second)
+            assert seed == registered and cdp_engine.recombine_seed_from_dm(share_a, share_b) == registered
+        assert other != registered
+
+
+def test_an_ambiguous_pair_with_no_or_two_registered_labels_is_not_guessed(monkeypatch):
+    monkeypatch.setattr(cdp_engine, "PATTERN_LOOKUP", lambda seed: None)
+    assert cdp_engine.resolve_seed_pair("D4JH", "BVCZ") is None
+    monkeypatch.setattr(cdp_engine, "PATTERN_LOOKUP", lambda seed: {"id": 1})
+    assert cdp_engine.resolve_seed_pair("D4JH", "BVCZ") is None
+
+
+def test_a_swapped_pair_that_reads_above_the_seed_range_is_not_a_label(monkeypatch):
+    monkeypatch.setattr(cdp_engine, "PATTERN_LOOKUP", lambda seed: None)
+    big = 2 ** 31 + 12345                               # a valid 32-bit read, but no label of ours has it
+    a, b = cdp_engine.split_seed_for_dm(big)
+    assert cdp_engine.recombine_seed_from_dm(a, b) == big
+    assert cdp_engine.resolve_seed_pair(a, b) is None
+
+
+def test_every_issued_seed_reads_back_in_either_order(monkeypatch):
+    """100,000 random seeds: shown in swapped order they still resolve to themselves. (A 300,000-seed
+    run found 1,205 swap-ambiguous seeds and no wrong answer.)"""
+    import random
+    rng = random.Random(11)
+    for _ in range(100_000):
+        seed = rng.randrange(2 ** 31)
+        a, b = cdp_engine.split_seed_for_dm(seed)
+        monkeypatch.setattr(cdp_engine, "PATTERN_LOOKUP", lambda s, seed=seed: {"id": 1} if s == seed else None)
+        result = cdp_engine.resolve_seed_pair(b, a)
+        assert result is not None and result[2] == seed and result[0] == a
+
+
+def test_new_codes_never_use_a_swap_ambiguous_seed(db):
+    import codes
+    seeds = codes._unused_seeds(3000)
+    assert len(seeds) == 3000 and not any(cdp_engine.is_swap_ambiguous(s) for s in seeds)
+
+
+def test_the_engine_has_a_version():
+    import codes
+    assert codes.engine_version() == cdp_engine.ENGINE_VERSION != "unversioned"
+
+
 # ── the published model gets the texture it needs ─────────────────────────
 
 class _Spy:

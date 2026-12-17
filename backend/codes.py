@@ -63,11 +63,14 @@ def _unused_seeds(count: int) -> list[int]:
     31 bits is a small space: at 1 lakh codes a month, two codes drawing the same seed is expected
     within a year, which would make one label verify as the other. Every candidate is checked here,
     and the unique index on seed_hash catches the rare race between two requests."""
+    import cdp_engine
     from_db = get_db().patterns
     chosen: list[int] = []
     taken: set[int] = set()
     while len(chosen) < count:
         candidates = {secrets.randbelow(SEED_LIMIT) for _ in range((count - len(chosen)) + 8)} - taken
+        # About 1 seed in 123 has printed codes that also read as another seed if swapped: not used.
+        candidates = {s for s in candidates if not cdp_engine.is_swap_ambiguous(s)}
         if not candidates:
             continue
         hashes = {crypto.blind_index("seed", str(s)): s for s in candidates}

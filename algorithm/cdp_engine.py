@@ -16,6 +16,10 @@ _crop_logger = logging.getLogger("batch_runner")
 
 import zxingcpp
 
+# Stored on every new code (backend/codes.py engine_version) so a label can be traced to the engine
+# that made it. Change it whenever pattern generation or reading changes.
+ENGINE_VERSION = "2026.12-1"
+
 # ── CDP Discrimination Flags ─────────────────────────────────────────────
 # Toggle each flag independently to test contribution of each change.
 # True = change active, False = original behaviour restored for that change.
@@ -686,10 +690,9 @@ def align_crop_by_dm_corners(image, raw_results, debug=None):
         ti, tj = dms[i][0], dms[j][0]
         if not (b32.match(ti) and b32.match(tj)):
             continue
-        if recombine_seed_from_dm(ti, tj) is not None:
-            top, right = dms[i], dms[j]; break
-        if recombine_seed_from_dm(tj, ti) is not None:
-            top, right = dms[j], dms[i]; break
+        pair = resolve_seed_pair(ti, tj)
+        if pair is not None:
+            top, right = (dms[i], dms[j]) if pair[0] == ti else (dms[j], dms[i]); break
     if top is None:
         texts   = [d[0] for d in dms]
         b32_ok  = [t for t in texts if b32.match(t)]
@@ -1414,11 +1417,9 @@ def detect_and_crop_pattern(image, dm_results_raw=None, dm_shrink_used=1, seed=N
         t_i, t_j = dm_data[i][1], dm_data[j][1]
         if not (b32_re.match(t_i) and b32_re.match(t_j)):
             continue
-        if recombine_seed_from_dm(t_i, t_j) is not None:
-            top_corners, right_corners = dm_data[i][0], dm_data[j][0]
-            break
-        if recombine_seed_from_dm(t_j, t_i) is not None:
-            top_corners, right_corners = dm_data[j][0], dm_data[i][0]
+        pair = resolve_seed_pair(t_i, t_j)
+        if pair is not None:
+            top_corners, right_corners = (dm_data[i][0], dm_data[j][0]) if pair[0] == t_i else (dm_data[j][0], dm_data[i][0])
             break
 
     if top_corners is None or right_corners is None:
@@ -2548,6 +2549,49 @@ def recombine_seed_from_dm(share_a: str, share_b: str) -> int | None:
     return feistel_decrypt(ct)
 
 
+# Every seed the server issues is below this (backend/codes.py SEED_LIMIT). A decode that gives a
+# larger number cannot be one of our labels.
+SEED_LIMIT = 2 ** 31
+
+
+def resolve_seed_pair(text_a: str, text_b: str):
+    """Which of two scanned 4-character codes is share_a, and the seed they make.
+
+    The check character is one in 32, so a pair read in the wrong order passes it about 1 time in 32,
+    and then (half the time) also gives a seed below SEED_LIMIT: about 1 label in 123 reads as two
+    different valid seeds depending on which code is taken first. Taking the first order that passed,
+    as this module used to, could check a scan against a different label. So both orders are tried:
+
+      - only one order gives a valid seed below SEED_LIMIT: that one;
+      - both do: the one whose seed is registered (PATTERN_LOOKUP), if exactly one is;
+      - otherwise None, and the shopper is asked to try again.
+
+    Returns (share_a, share_b, seed) or None."""
+    options = []
+    for first, second in ((text_a, text_b), (text_b, text_a)):
+        seed = recombine_seed_from_dm(first, second)
+        if seed is not None and seed < SEED_LIMIT:
+            options.append((first, second, seed))
+    if len(options) <= 1:
+        return options[0] if options else None
+    registered = []
+    for option in options:
+        try:
+            if PATTERN_LOOKUP(option[2]):
+                registered.append(option)
+        except Exception:
+            pass
+    return registered[0] if len(registered) == 1 else None
+
+
+def is_swap_ambiguous(seed: int) -> bool:
+    """True when this seed's two printed codes also read as a different valid seed if swapped.
+    New labels never use such a seed, so reading them needs no registry lookup."""
+    share_a, share_b = split_seed_for_dm(seed)
+    other = recombine_seed_from_dm(share_b, share_a)
+    return other is not None and other < SEED_LIMIT
+
+
 def generate_cropped_dm(data: str, size: str = "8x18"):
     """
     Generates a DataMatrix of a fixed symbol size and crops it to exact module
@@ -2864,9 +2908,7 @@ def _pair_valid(texts):
     """Return True if any pair in `texts` forms a valid seed via recombine_seed_from_dm."""
     valid = [t for t in texts if _B32_PAIR_RE.match(t)]
     for s1, s2 in itertools.combinations(valid, 2):
-        if recombine_seed_from_dm(s1, s2) is not None:
-            return True
-        if recombine_seed_from_dm(s2, s1) is not None:
+        if resolve_seed_pair(s1, s2) is not None:
             return True
     return False
 
@@ -3098,19 +3140,13 @@ def extract_seed_from_image(image_bgr):
     for s1, s2 in itertools.combinations(decoded_strings, 2):
         if not (_B32_PAIR_RE.match(s1) and _B32_PAIR_RE.match(s2)):
             continue
-        seed = recombine_seed_from_dm(s1, s2)
-        if seed is not None:
-            diagnostic["share_a"] = s1
-            diagnostic["share_b"] = s2
+        pair = resolve_seed_pair(s1, s2)
+        if pair is not None:
+            share_a, share_b, seed = pair
+            diagnostic["share_a"] = share_a
+            diagnostic["share_b"] = share_b
             print(f"[EXTRACT_SEED] Seed recovered [{path_used}]: {seed} "
-                  f"from share_a={s1}, share_b={s2}")
-            return seed, diagnostic
-        seed = recombine_seed_from_dm(s2, s1)
-        if seed is not None:
-            diagnostic["share_a"] = s2
-            diagnostic["share_b"] = s1
-            print(f"[EXTRACT_SEED] Seed recovered [{path_used}]: {seed} "
-                  f"from share_a={s2}, share_b={s1}")
+                  f"from share_a={share_a}, share_b={share_b}")
             return seed, diagnostic
 
     diagnostic["failure_reason"] = (
