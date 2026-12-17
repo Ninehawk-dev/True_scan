@@ -20,7 +20,7 @@ const PRODUCT = {
   description: 'From the engine.',
   fssai_license: '12345678901234',
 };
-const VERIFY = { id: 7, pattern_id: 4, pattern_serial: 'SN-4', verdict: 'AUTHENTIC', scan_count: 1, retake_requested: false, product: PRODUCT };
+const VERIFY = { id: 7, pattern_id: 4, pattern_serial: 'SN-4', verdict: 'AUTHENTIC', state: 'registered', scan_count: 1, retake_requested: false, product: PRODUCT };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -33,7 +33,7 @@ function setup(respond: (url: string, init?: RequestInit) => Response | Promise<
 }
 
 describe('engine verification service', () => {
-  it('uploads the photo and maps an authentic result with the real product', async () => {
+  it('uploads the photo and maps a registered result with the real product', async () => {
     const { service, history, fetchImpl } = setup(() => json(VERIFY));
     const result = await service.verifyImage(new Blob(['jpeg'], { type: 'image/jpeg' }));
 
@@ -42,13 +42,13 @@ describe('engine verification service', () => {
     expect(init?.method).toBe('POST');
     expect((init?.body as FormData).get('captured')).toBeInstanceOf(Blob);
 
-    expect(result).toMatchObject({ code: 'SN-4', verdict: 'authentic', firstScan: true, scanCount: 1, flags: [] });
+    expect(result).toMatchObject({ code: 'SN-4', verdict: 'registered', state: 'registered', firstScan: true, scanCount: 1, flags: [] });
     expect(result.product).toMatchObject({ id: '4', name: 'Real Serum', batchNo: 'B-1', fssaiLicense: '12345678901234' });
     expect(result.product?.mrp).toBeUndefined();
-    expect(history.read().map((r) => [r.code, r.verdict, r.productName])).toEqual([['SN-4', 'authentic', 'Real Serum']]);
+    expect(history.read().map((r) => [r.code, r.verdict, r.productName])).toEqual([['SN-4', 'registered', 'Real Serum']]);
   });
 
-  it('sends the scan location and keeps a brand offer only on genuine results', async () => {
+  it('sends the scan location and keeps a brand offer only on registered results', async () => {
     const offer = { id: 3, brand_name: 'NINEHAWK', headline: '10% off', coupon_code: 'GENUINE10', cta_url: 'https://shop.example' };
     const { service, fetchImpl } = setup(() => json({ ...VERIFY, offer }));
     const result = await service.verifyImage(new Blob(['jpeg']), {
@@ -63,7 +63,7 @@ describe('engine verification service', () => {
       '8',
     ]);
     expect(result.offer).toEqual({ id: '3', brandName: 'NINEHAWK', headline: '10% off', couponCode: 'GENUINE10', ctaUrl: 'https://shop.example', message: undefined });
-    expect(toVerificationResult({ ...VERIFY, verdict: 'SUSPICIOUS', offer }).offer).toBeUndefined();
+    expect(toVerificationResult({ ...VERIFY, verdict: 'SUSPICIOUS', state: 'not_confirmed', offer }).offer).toBeUndefined();
     expect(toVerificationResult({ ...VERIFY, offer: { ...offer, cta_url: 'javascript:alert(1)' } }).offer?.ctaUrl).toBeUndefined();
   });
 
@@ -82,17 +82,24 @@ describe('engine verification service', () => {
     await expect(offline.service.trackOffer('3', 'view')).resolves.toBeUndefined();
   });
 
-  it('shows SUSPICIOUS and COUNTERFEIT as "could not verify", never as fake', async () => {
-    for (const verdict of ['SUSPICIOUS', 'COUNTERFEIT']) {
-      const result = toVerificationResult({ ...VERIFY, verdict, scan_count: 3 });
-      expect(result).toMatchObject({ verdict: 'suspicious', firstScan: false, scanCount: 3 });
-      expect(result.flags.join(' ')).not.toMatch(/fake|counterfeit/i);
+  it('maps every answer that is not registered to a cautious state, never to "fake"', async () => {
+    for (const state of ['not_confirmed', 'not_active', 'withdrawn'] as const) {
+      const result = toVerificationResult({ ...VERIFY, verdict: 'SUSPICIOUS', state, scan_count: 3 });
+      expect(result).toMatchObject({ verdict: 'suspicious', state, firstScan: false, scanCount: 3 });
+      expect(result.flags.join(' ')).not.toMatch(/fake|counterfeit|genuine/i);
+      expect(result.offer).toBeUndefined();
     }
+  });
+
+  it('treats a state it does not know as not confirmed, and passes the many-checks flag on', () => {
+    expect(toVerificationResult({ ...VERIFY, state: 'something_new' })).toMatchObject({ verdict: 'suspicious', state: 'not_confirmed' });
+    expect(toVerificationResult({ ...VERIFY, many_checks: true }).manyChecks).toBe(true);
+    expect(toVerificationResult(VERIFY).manyChecks).toBe(false);
   });
 
   it('treats a SecureCode with no registered pattern as not_found', () => {
     const result = toVerificationResult({ ...VERIFY, pattern_id: null, pattern_serial: null, product: null });
-    expect(result).toMatchObject({ verdict: 'not_found', code: 'unregistered-7' });
+    expect(result).toMatchObject({ verdict: 'not_found', state: 'not_registered', code: 'unregistered-7' });
     expect(result.product).toBeUndefined();
   });
 

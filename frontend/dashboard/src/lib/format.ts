@@ -88,9 +88,9 @@ export const PERMISSION_SHORT: Record<string, string> = {
 };
 
 export function verdictLabel(verdict: string | null | undefined): string {
-  if (verdict === 'AUTHENTIC') return 'Genuine';
-  if (verdict === 'SUSPICIOUS') return 'Suspicious';
-  if (verdict === 'COUNTERFEIT') return 'Counterfeit';
+  if (verdict === 'AUTHENTIC') return 'Matched';
+  if (verdict === 'SUSPICIOUS') return 'Not confirmed';
+  if (verdict === 'COUNTERFEIT') return 'Not registered';
   return 'Could not verify';
 }
 

@@ -18,6 +18,7 @@ const engineReply = {
   brand_name: 'NINEHAWK',
   offer: null,
   verdict: 'AUTHENTIC',
+  state: 'registered',
   confidence: 0.91,
   retake_requested: false,
   retake_reasons: [],
@@ -32,7 +33,7 @@ describe('calibrated verification service', () => {
     const service = createCalibratedVerificationService('https://engine.test');
 
     const result = await service.verifyImage(new Blob(['p'], { type: 'image/jpeg' }));
-    expect(result.verdict).toBe('authentic');
+    expect(result.verdict).toBe('registered');
     expect(result.code).toBe('BH-123400004');
     expect(result.product?.name).toBe('Cap Seal');
     expect(result.scanCount).toBe(3);

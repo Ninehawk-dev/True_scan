@@ -127,7 +127,7 @@ export default function Products() {
                   <th>Batches</th>
                   <th>Labels</th>
                   <th>Scans</th>
-                  <th>Genuine rate</th>
+                  <th>Matched rate</th>
                   <th>Latest expiry</th>
                   <th />
                 </tr>

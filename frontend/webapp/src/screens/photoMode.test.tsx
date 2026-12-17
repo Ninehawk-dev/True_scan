@@ -13,11 +13,12 @@ function engineService(verifyBody: unknown, status = 200) {
   return createEngineVerificationService({ baseUrl: 'https://engine.test', history: memoryHistory(), fetchImpl });
 }
 
-const GENUINE = {
+const REGISTERED = {
   id: 1,
   pattern_id: 4,
   pattern_serial: 'SN-4',
   verdict: 'AUTHENTIC',
+  state: 'registered',
   scan_count: 1,
   retake_requested: false,
   product: {
@@ -34,20 +35,20 @@ const GENUINE = {
 describe('photo mode (engine-backed)', () => {
   it('uploads a photo of the SecureCode and shows the real product', async () => {
     const user = userEvent.setup();
-    const { router } = renderApp('/scan/manual', engineService(GENUINE));
+    const { router } = renderApp('/scan/manual', engineService(REGISTERED));
 
     expect(screen.getByRole('heading', { level: 1, name: 'Upload a photo' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Verification code')).toBeNull();
     await user.upload(screen.getByLabelText('Choose a photo'), new File(['jpeg'], 'label.jpg', { type: 'image/jpeg' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Genuine' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Registered' })).toBeInTheDocument();
     expect(screen.getByText('Real Serum')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/result/SN-4');
   });
 
   it('asks for a new photo when the engine wants a retake', async () => {
     const user = userEvent.setup();
-    const { router } = renderApp('/scan/manual', engineService({ ...GENUINE, retake_requested: true, retake_reasons: ['is_overexposed'] }));
+    const { router } = renderApp('/scan/manual', engineService({ ...REGISTERED, retake_requested: true, retake_reasons: ['is_overexposed'] }));
     await user.upload(screen.getByLabelText('Choose a photo'), new File(['jpeg'], 'label.jpg', { type: 'image/jpeg' }));
 
     expect(await screen.findByRole('heading', { name: "We couldn't check that photo" })).toBeInTheDocument();
@@ -57,7 +58,7 @@ describe('photo mode (engine-backed)', () => {
   });
 
   it('sends a reloaded /verify/photo back to the camera', async () => {
-    const { router } = renderApp('/verify/photo', engineService(GENUINE));
+    const { router } = renderApp('/verify/photo', engineService(REGISTERED));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe('/scan'));
   });
 });

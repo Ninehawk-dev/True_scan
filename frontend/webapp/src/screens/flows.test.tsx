@@ -4,15 +4,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/renderApp';
 
 describe('verify flows', () => {
-  it('manual code → genuine result; Back skips the spinner; the scan is in history', async () => {
+  it('manual code → registered result; Back skips the spinner; the scan is in history', async () => {
     const user = userEvent.setup();
     const { router } = renderApp('/scan/manual');
 
     await user.type(screen.getByLabelText('Verification code'), 'ts-4xk9-2210-qw');
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
 
-    expect(await screen.findByRole('heading', { level: 1, name: 'Genuine' })).toBeInTheDocument();
-    expect(screen.getByText(/first scan of this code/)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Registered' })).toBeInTheDocument();
+    expect(screen.getByText('First check of this code')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/result/TS-4XK9-2210-QW');
 
     await act(async () => {
@@ -23,7 +23,7 @@ describe('verify flows', () => {
     await act(async () => {
       await router.navigate('/history');
     });
-    expect(await screen.findByRole('button', { name: /Aurora Vitamin C Serum.*Genuine/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Aurora Vitamin C Serum.*Registered/ })).toBeInTheDocument();
   });
 
   it('suspicious code → alert with reasons → report carries the code → reference number', async () => {
@@ -51,7 +51,7 @@ describe('verify flows', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Could not verify' })).toBeInTheDocument();
     // The landing mark repeats the reason while it plays, but it is aria-hidden, so look on the screen itself.
     const page = within(document.querySelector('.night') as HTMLElement);
-    expect(page.getByText("This code doesn't match a genuine record")).toBeInTheDocument();
+    expect(page.getByText("This code isn't in the brand's registry")).toBeInTheDocument();
     expect(screen.queryByText('This code is registered to')).toBeNull();
   });
 
@@ -117,7 +117,7 @@ describe('the code on your pack', () => {
 
     await user.type(screen.getByLabelText('Verification code'), 'ts-4xk9-2210-qw');
     await user.click(screen.getByRole('button', { name: 'Verify code' }));
-    await screen.findByRole('heading', { level: 1, name: 'Genuine' });
+    await screen.findByRole('heading', { level: 1, name: 'Registered' });
     await user.click(screen.getByRole('button', { name: 'Full details' }));
 
     expect(await screen.findByText('Code on your pack')).toBeInTheDocument();

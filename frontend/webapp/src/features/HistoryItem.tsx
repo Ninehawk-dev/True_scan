@@ -2,6 +2,7 @@ import { Pill } from '../components/ui/Pill';
 import { Placeholder } from '../components/ui/Placeholder';
 import { formatScanTime } from '../lib/format';
 import type { ScanRecord } from '../lib/types';
+import { isRegisteredVerdict } from '../lib/verdict';
 
 interface HistoryItemProps {
   record: ScanRecord;
@@ -9,7 +10,7 @@ interface HistoryItemProps {
 }
 
 export function HistoryItem({ record, onOpen }: HistoryItemProps) {
-  const genuine = record.verdict === 'authentic';
+  const registered = isRegisteredVerdict(record.verdict);
   return (
     <li className="border-b border-fill-2 last:border-b-0">
       <button
@@ -22,8 +23,8 @@ export function HistoryItem({ record, onOpen }: HistoryItemProps) {
           <span className="block truncate text-[0.88rem] font-semibold">{record.productName}</span>
           <span className="block text-[0.72rem] text-muted">{formatScanTime(record.scannedAt)}</span>
         </span>
-        <Pill tone={genuine ? 'ok' : 'bad'} label={genuine ? 'Genuine' : 'Flagged'}>
-          {genuine ? '✓' : '⚠'}
+        <Pill tone={registered ? 'ok' : 'bad'} label={registered ? 'Registered' : 'Not confirmed'}>
+          {registered ? '✓' : '⚠'}
         </Pill>
       </button>
     </li>

@@ -49,7 +49,7 @@ describe('temporaryPassword', () => {
 
 describe('verdictLabel', () => {
   it('never calls a scan fake', () => {
-    expect(verdictLabel('AUTHENTIC')).toBe('Genuine');
+    expect(verdictLabel('AUTHENTIC')).toBe('Matched');
     expect(verdictLabel(null)).toBe('Could not verify');
   });
 });

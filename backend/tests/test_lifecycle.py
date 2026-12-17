@@ -185,6 +185,30 @@ def test_unaccounted_and_rejected_codes_do_not_verify(world, db):
             assert leaked not in answer
 
 
+def test_calibration_verify_uses_the_same_code_status_rule(world, db, monkeypatch):
+    """The demo scan path words its answer from the code's status too: an undeclared code is not active."""
+    from unittest import mock
+    from api import calibration_api
+    _, _, press, _, _, vendor_admin, job = _setup(world, quantity=3)
+    world.client.post(f"/api/vendor/jobs/{job['id']}/accept", headers=vendor_admin, json={"press_id": press})
+    world.client.get(f"/api/vendor/jobs/{job['id']}/files/0", headers=vendor_admin)
+    _declare(world.client, vendor_admin, job["id"], "AC0001", "AC0001", "printed_ok")
+    rows = {r["serial_number"]: r for r in db.patterns.find({"print_job_id": job["id"]})}
+    monkeypatch.setattr(config, "CALIBRATION_PASSCODE", "pw")
+
+    def scan(serial):
+        fake = {"verdict": "AUTHENTIC", "confidence": 0.9, "scores": {"moire": .9, "color": .9, "correlation": .9, "gradient": .9},
+                "seed_recovered": codes.seed_of(rows[serial])}
+        with mock.patch.object(calibration_api, "verify_pattern", return_value=fake):
+            return world.client.post("/api/calibration/verify", headers={"x-calibration-passcode": "pw"},
+                                     files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
+
+    good, undeclared = scan("AC0001"), scan("AC0003")
+    assert good.status_code == 200 and good.json()["state"] == "registered"
+    assert undeclared.status_code == 200 and undeclared.json()["state"] == "not_active"
+    assert undeclared.json()["offer"] is None
+
+
 def _own_print_job(world, quantity=5):
     """A job the brand prints itself (no vendor), with its first file downloaded."""
     brand = world.brand()

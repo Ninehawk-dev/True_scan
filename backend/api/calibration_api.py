@@ -21,6 +21,7 @@ import config
 from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
 import codes
+import scan_result
 from database import get_db, get_next_id, upload_to_cloudinary
 from texture import texture_of
 
@@ -232,15 +233,21 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
         pattern = codes.find_by_seed(seed, {"_id": 0}) if seed is not None else None
         judged = calibration.apply(_model(), scores, result.get("confidence"), _texture_of(result))
         verdict = judged["verdict"] or result.get("verdict")
+        # `verdict` stays the pattern's own answer (the seal bench reads it). `state` is what the shopper
+        # screens word their result from, decided the same way as a live scan: the code's status first.
+        prior = db.verifications.count_documents({"pattern_id": pattern["id"], "retake_requested": {"$ne": True}}) if pattern else 0
+        outcome = scan_result.decide(pattern, verdict, prior)
         return {
             "id": 0,
+            "state": outcome["state"],
+            "many_checks": outcome["many_checks"],
             "pattern_id": pattern["id"] if pattern else None,
             "pattern_serial": pattern.get("serial_number") if pattern else None,
             "product": pattern.get("product") if pattern else None,
             # The label's real scan count; a demo scan doesn't add to it.
             "scan_count": db.verifications.count_documents({"pattern_id": pattern["id"]}) if pattern else 0,
             "brand_name": brand_name_for(pattern),
-            "offer": active_offer_for(pattern) if verdict == "AUTHENTIC" else None,
+            "offer": active_offer_for(pattern) if outcome["state"] == scan_result.REGISTERED else None,
             "verdict": verdict,
             "confidence": judged.get("score") if judged.get("verdict") else result.get("confidence"),
             "engine_verdict": result.get("verdict"),

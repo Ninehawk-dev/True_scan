@@ -57,8 +57,8 @@ export function Home() {
         >
           <span className="text-[0.72rem] text-muted">SecureCode</span>
         </ScanReticle>
-        <h1 className="mb-1 text-[1.05rem] font-semibold">Is your product genuine?</h1>
-        <p className="mb-4 text-[0.72rem] text-muted">Scan the code on the pack to verify authenticity in seconds.</p>
+        <h1 className="mb-1 text-[1.05rem] font-semibold">Check your product</h1>
+        <p className="mb-4 text-[0.72rem] text-muted">Scan the code on the pack to see whether the brand has registered it.</p>
         <Button onClick={() => navigate('/scan')}>
           <ScanLine size={18} aria-hidden="true" />
           Verify a product
@@ -114,7 +114,7 @@ export function Home() {
         <ol className="list-decimal space-y-1.5 pl-5 text-[0.8rem]">
           <li>Scan the SecureCode on the pack, or type the code printed on it.</li>
           <li>TrueScan checks the code against the manufacturer's registry and how often it has been scanned.</li>
-          <li>You see whether it's genuine, its product details and where it has been.</li>
+          <li>You see whether the brand has registered it, and its product details.</li>
         </ol>
         <p className="mt-2 text-[0.72rem] text-muted">
           If a check fails, don't use the product. Report it so the brand can act.

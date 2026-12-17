@@ -5,7 +5,7 @@ import type { VerificationResult } from '../../lib/types';
 import { setCalibratedDemo } from '../../services/demoMode';
 import { saveResult } from '../../lib/resultCache';
 import { renderApp } from '../../test/renderApp';
-import { NightGenuine } from './NightGenuine';
+import { NightRegistered } from './NightRegistered';
 
 const lookupRecall = vi.fn();
 vi.mock('../../services/recallService', () => ({ lookupRecall: (code: string) => lookupRecall(code) }));
@@ -17,9 +17,10 @@ afterEach(() => {
   document.documentElement.removeAttribute('data-night');
 });
 
-const genuine: VerificationResult = {
+const registered: VerificationResult = {
   code: 'LQ-33445500009',
-  verdict: 'authentic',
+  verdict: 'registered',
+  state: 'registered',
   firstScan: true,
   scanCount: 1,
   flags: [],
@@ -43,40 +44,41 @@ const show = (result: VerificationResult) => {
   lookupRecall.mockResolvedValue(null);
   return render(
     <MemoryRouter>
-      <NightGenuine result={result} />
+      <NightRegistered result={result} />
     </MemoryRouter>,
   );
 };
 
 describe('the calibrated demo verdict screen', () => {
   it('is what every shopper sees, demo mode or not', async () => {
-    saveResult(genuine);
+    saveResult(registered);
     lookupRecall.mockResolvedValue(null);
 
     renderApp('/result/LQ-33445500009');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Genuine' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Registered' })).toBeInTheDocument();
     expect(document.querySelector('.night')).not.toBeNull();
     cleanup();
 
     // Demo mode changes which service answers, not which screens are shown.
     setCalibratedDemo(true);
-    saveResult(genuine);
+    saveResult(registered);
     renderApp('/result/LQ-33445500009');
     expect(await screen.findByRole('heading', { name: 'Cap Seal 500 ml' })).toBeInTheDocument();
     expect(document.querySelector('.night')).not.toBeNull();
   });
 
   it('shows the pack’s details and the serial of the unit scanned', async () => {
-    show(genuine);
+    show(registered);
     expect(await screen.findByRole('heading', { name: 'Cap Seal 500 ml' })).toBeInTheDocument();
     expect(screen.getByText('LQ-33445500009')).toBeInTheDocument();
     expect(screen.getByText('LQ-09')).toBeInTheDocument();
     expect(screen.getByText('Sep 2028')).toBeInTheDocument();
-    expect(screen.getByText(/first scan of this code/)).toBeInTheDocument();
+    expect(screen.getByText('First check of this code')).toBeInTheDocument();
+    expect(screen.getByText(/does not prove the pack itself is original/)).toBeInTheDocument();
   });
 
   it('darkens the app frame while it is on screen, and puts it back after', async () => {
-    const { unmount } = show(genuine);
+    const { unmount } = show(registered);
     await screen.findByRole('heading', { name: 'Cap Seal 500 ml' });
     expect(document.documentElement.getAttribute('data-night')).toBe('on');
     unmount();
@@ -85,13 +87,13 @@ describe('the calibrated demo verdict screen', () => {
 
   it('lets an expired pack take the screen, and drops the offer with it', async () => {
     const expired: VerificationResult = {
-      ...genuine,
-      product: { ...genuine.product!, expiryDate: '2026-01-31' },
+      ...registered,
+      product: { ...registered.product!, expiryDate: '2026-01-31' },
       offer: { id: '3', brandName: 'NINEHAWK', headline: '10% off your next pack' },
     };
     show(expired);
     expect(await screen.findByRole('heading', { name: "Don't use this product" })).toBeInTheDocument();
-    expect(screen.getByText('✓ The code is genuine')).toBeInTheDocument();
+    expect(screen.getByText(/This pack expired in Jan 2026/)).toBeInTheDocument();
     expect(screen.queryByText('10% off your next pack')).toBeNull();
   });
 
@@ -100,7 +102,7 @@ describe('the calibrated demo verdict screen', () => {
       id: 1,
       severity: 'quality',
       headline: 'A notice about this batch',
-      verifiedLine: 'The code is genuine — it is a real NINEHAWK pack.',
+      verifiedLine: 'NINEHAWK has recalled this batch.',
       reason: 'A cap liner fault in this batch can let the seal loosen.',
       action: 'stop using it, keep the pack, and return it for a refund.',
       scopeLabel: 'batch LQ-09',
@@ -111,12 +113,13 @@ describe('the calibrated demo verdict screen', () => {
     });
     render(
       <MemoryRouter>
-        <NightGenuine result={genuine} />
+        <NightRegistered result={registered} />
       </MemoryRouter>,
     );
     const band = await screen.findByLabelText('Recall notice');
     expect(band).toHaveClass('night-band-warn');
-    expect(screen.getByText('✓ The code is genuine')).toBeInTheDocument();
+    expect(screen.getByText('NINEHAWK has recalled this batch.')).toBeInTheDocument();
+    expect(screen.queryByText(/genuine/i)).toBeNull();
   });
 
   it('carries the language to the product and journey pages', async () => {
@@ -145,7 +148,7 @@ describe('the calibrated demo verdict screen', () => {
         <MemoryRouter
           initialEntries={[{ pathname: '/result/LQ-33445500009', key, state: fresh ? { fresh: true } : undefined }]}
         >
-          <NightGenuine result={genuine} />
+          <NightRegistered result={registered} />
         </MemoryRouter>,
       );
 

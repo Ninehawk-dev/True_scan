@@ -53,7 +53,7 @@ function ShopperPreview({ severity, reason, action, brand, scope, serial }: {
           </p>
           <h3 style={{ marginTop: 6, fontSize: 18 }}>{HEADLINES[severity]}</h3>
           <p className="small" style={{ marginTop: 8 }}>
-            <b style={{ color: 'var(--ok)' }}>✓ The code is genuine</b> — but {brand} has recalled this batch.
+            <b style={{ color: 'var(--ok)' }}>Recalled</b> — {brand} has recalled this batch.
           </p>
           <p className="small" style={{ marginTop: 8 }}>{reason || 'Your reason appears here.'}</p>
           <p className="small" style={{ marginTop: 8 }}>

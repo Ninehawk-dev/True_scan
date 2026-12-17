@@ -217,7 +217,7 @@ def recall_for_label(serial: str = Query(..., max_length=60), count: bool = Quer
             "id": recall["id"],
             "severity": recall["severity"],
             "headline": HEADLINES[recall["severity"]],
-            "verified_line": f"The code is genuine — but {brand_name} has recalled this batch.",
+            "verified_line": f"{brand_name} has recalled this batch.",
             "reason": recall["reason"],
             "action": ACTIONS[recall["action"]].format(brand=brand_name),
             "scope_label": _scope_label(recall["scope"]),

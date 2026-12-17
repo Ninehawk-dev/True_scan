@@ -1,6 +1,6 @@
 import { preparePhoto } from '../lib/preparePhoto';
 import { createStore } from '../lib/storage';
-import type { Offer, Product, ScanRecord, VerificationResult } from '../lib/types';
+import type { Offer, Product, ResultState, ScanRecord, VerificationResult } from '../lib/types';
 import type { HistoryStore, VerificationService } from './verificationService';
 
 interface EngineServiceOptions {
@@ -106,17 +106,31 @@ export function toVerificationResult(raw: unknown): VerificationResult {
     return {
       code: `unregistered-${count(raw.id) ?? 0}`,
       verdict: 'not_found',
+      state: 'not_registered',
       firstScan: false,
       scanCount: 0,
-      flags: ["This SecureCode isn't in the manufacturer's registry"],
+      flags: ["This SecureCode isn't in the brand's registry"],
     };
   }
 
   const scanCount = count(raw.scan_count) ?? 0;
-  const base = { code: serial, firstScan: scanCount <= 1, scanCount, product: toProduct(patternId, raw.product) };
-  return raw.verdict === 'AUTHENTIC'
-    ? { ...base, verdict: 'authentic', flags: [], offer: toOffer(raw.offer) }
-    : { ...base, verdict: 'suspicious', flags: ["The print didn't match the original closely enough"] };
+  const base = {
+    code: serial,
+    firstScan: scanCount <= 1,
+    scanCount,
+    manyChecks: raw.many_checks === true,
+    product: toProduct(patternId, raw.product),
+  };
+  const state = toState(raw.state);
+  if (state === 'registered') return { ...base, verdict: 'registered', state, flags: [], offer: toOffer(raw.offer) };
+  return { ...base, verdict: 'suspicious', state, flags: [] };
+}
+
+const STATES: readonly ResultState[] = ['registered', 'not_confirmed', 'not_active', 'withdrawn', 'not_registered'];
+
+/** The server's state, or the cautious one when it sends something this app doesn't know. */
+function toState(value: unknown): ResultState {
+  return STATES.find((state) => state === value) ?? 'not_confirmed';
 }
 
 /** The engine returns 422 both when it can't open the file and when it can't find the codes in it. */

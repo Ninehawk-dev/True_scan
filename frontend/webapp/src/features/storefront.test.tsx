@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GenuineResult } from './GenuineResult';
+import { NightRegistered } from './night/NightRegistered';
 import { expiryState } from '../lib/expiry';
 import type { VerificationResult } from '../lib/types';
 
@@ -17,7 +17,7 @@ afterEach(() => {
 
 function result(expiryDate = '2028-09-01'): VerificationResult {
   return {
-    code: 'SF-0001', verdict: 'authentic', firstScan: true, scanCount: 1, flags: [],
+    code: 'SF-0001', verdict: 'registered', state: 'registered', firstScan: true, scanCount: 1, flags: [],
     product: {
       id: '7', name: 'Serum', brand: 'NINEHAWK', images: [], sellers: [], batchNo: 'B-1',
       mfgDate: '2026-09-01', expiryDate, origin: 'India', description: 'A serum',
@@ -25,15 +25,15 @@ function result(expiryDate = '2028-09-01'): VerificationResult {
     offer: { id: '3', brandName: 'NINEHAWK', headline: '10% off your next order' },
   };
 }
-const show = (r = result()) => render(<MemoryRouter><GenuineResult result={r} /></MemoryRouter>);
+const show = (r = result()) => render(<MemoryRouter><NightRegistered result={r} /></MemoryRouter>);
 
 describe('a brand storefront', () => {
   it('changes nothing when the brand has set nothing up', async () => {
     fetchStorefront.mockResolvedValue(null);
     show();
-    expect(await screen.findByRole('heading', { name: /Genuine product/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Registered' })).toBeInTheDocument();
     expect(screen.getByText('10% off your next order')).toBeInTheDocument();
-    expect(screen.queryByText('Product demo')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Play the product demo' })).toBeNull();
     expect(screen.queryByText('You may also like')).toBeNull();
   });
 
@@ -43,7 +43,7 @@ describe('a brand storefront', () => {
       storeLabel: 'Shop NINEHAWK',
     });
     show();
-    expect(await screen.findByText('Product demo')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Play the product demo' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Shop NINEHAWK' })).toBeInTheDocument();
     expect(screen.queryByText('You may also like')).toBeNull();
   });
@@ -59,11 +59,11 @@ describe('a brand storefront', () => {
 });
 
 describe('an expired pack', () => {
-  it('is told plainly, with the code still genuine', async () => {
+  it('is told plainly, in place of the result', async () => {
     fetchStorefront.mockResolvedValue({ videoId: 'abc123', images: [], related: [] });
     show(result('2025-09-01'));
     expect(await screen.findByRole('heading', { name: "Don't use this product" })).toBeInTheDocument();
-    expect(screen.getByText('✓ The code is genuine')).toBeInTheDocument();
+    expect(screen.getByText(/This pack expired in Sep 2025/)).toBeInTheDocument();
     expect(screen.getByText(/tell the shop you bought it from/)).toBeInTheDocument();
   });
 
@@ -72,7 +72,7 @@ describe('an expired pack', () => {
     show(result('2025-09-01'));
     await screen.findByRole('heading', { name: "Don't use this product" });
     expect(screen.queryByText('10% off your next order')).toBeNull();
-    expect(screen.queryByText('Product demo')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Play the product demo' })).toBeNull();
   });
 
   it('warns quietly when the date is near', async () => {
@@ -84,7 +84,7 @@ describe('an expired pack', () => {
     const soon = new Date(2026, 9, 31, 12, 0, 0).toLocaleDateString('en-CA');
     show(result(soon));
     expect(await screen.findByText(/this pack expires in 10 days/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /Genuine product/ })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Registered' })).toBeInTheDocument();
   });
 });
 

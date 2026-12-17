@@ -1,6 +1,17 @@
 /** Shared types: truescan-spec.md §4 and §6. */
 
-export type Verdict = 'authentic' | 'suspicious' | 'not_found';
+/** Which screen a result gets. `registered` is the only positive one, and it never means "genuine". */
+export type Verdict = 'registered' | 'suspicious' | 'not_found';
+
+/**
+ * What the server says about a scan, and what the words on screen come from:
+ * - registered: the code is on the brand's list, was declared printed, and the print matched.
+ * - not_confirmed: the code is active but the print did not match closely enough.
+ * - not_active: the code exists but the brand or printer has not confirmed it printed.
+ * - withdrawn: the code was switched off.
+ * - not_registered: no code like this exists.
+ */
+export type ResultState = 'registered' | 'not_confirmed' | 'not_active' | 'withdrawn' | 'not_registered';
 
 export interface Product {
   id: string;
@@ -24,7 +35,7 @@ export interface Product {
 
 export type OfferEvent = 'view' | 'click' | 'copy';
 
-/** A brand promotion shown with a genuine result. */
+/** A brand promotion shown with a registered result. */
 export interface Offer {
   id: string;
   brandName: string;
@@ -47,14 +58,18 @@ export interface LocationReading {
 export interface VerificationResult {
   code: string;
   verdict: Verdict;
+  /** What the words on screen come from; `verdict` only picks the layout. */
+  state: ResultState;
   firstScan: boolean;
   scanCount: number;
+  /** The code has been checked unusually often. */
+  manyChecks?: boolean;
   lastLocation?: string;
   /** Human-readable reasons, shown on the alert screen. */
   flags: string[];
-  /** Present for authentic and suspicious, absent for not_found. */
+  /** Present for registered and suspicious, absent for not_found. */
   product?: Product;
-  /** A brand promotion; only ever on authentic results. */
+  /** A brand promotion; only ever on registered results. */
   offer?: Offer;
 }
 

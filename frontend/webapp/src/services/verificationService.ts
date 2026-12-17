@@ -87,22 +87,24 @@ export function createMockVerificationService({
             ? {
                 code,
                 verdict: record.verdict,
+                state: record.verdict === 'registered' ? 'registered' : 'not_confirmed',
                 firstScan: record.firstScan,
                 scanCount: record.scanCount,
                 lastLocation: record.lastLocation,
                 flags: [...record.flags],
                 product,
-                offer: record.verdict === 'authentic' ? DEMO_OFFER : undefined,
+                offer: record.verdict === 'registered' ? DEMO_OFFER : undefined,
               }
             : {
                 code,
                 verdict: 'not_found',
+                state: 'not_registered',
                 firstScan: false,
                 scanCount: 0,
                 flags: ['No matching record in the manufacturer registry'],
               };
 
-        // Spec §4: every scan, genuine or not, is written to history.
+        // Spec §4: every scan, whatever the result, is written to history.
         const scannedAt = now();
         const entry: ScanRecord = {
           id: `scan-${scannedAt.getTime()}-${nextScanId++}`,
@@ -116,7 +118,7 @@ export function createMockVerificationService({
       });
     },
 
-    // Mock-only: any photo verifies as the genuine demo label.
+    // Mock-only: any photo checks as the registered demo label.
     verifyImage() {
       return service.verifyCode('TS-4XK9-2210-QW');
     },

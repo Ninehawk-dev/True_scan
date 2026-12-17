@@ -37,7 +37,7 @@ export default function ScanChart({ series }: { series: Overview['series'] }) {
 
   return (
     <div className="chart scroll">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Scans per day: ${total} scans over ${series.length} days, genuine and could not verify stacked`}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Scans per day: ${total} scans over ${series.length} days, matched and not confirmed stacked`}>
         {ticks.map((v) => (
           <g key={v}>
             <line className="grid-line" x1={left} x2={W - right} y1={y(v)} y2={y(v)} />
@@ -52,7 +52,7 @@ export default function ScanChart({ series }: { series: Overview['series'] }) {
           const badH = (d.not_verified / yTop) * plotH;
           return (
             <g key={d.date}>
-              <title>{`${dayLabel(d.date)}: ${d.genuine} genuine, ${d.not_verified} could not verify`}</title>
+              <title>{`${dayLabel(d.date)}: ${d.genuine} matched, ${d.not_verified} not confirmed`}</title>
               {d.genuine > 0 ? <rect className="bar-ok" x={x} y={top + plotH - okH} width={barW} height={okH} /> : null}
               {d.not_verified > 0 ? <rect className="bar-bad" x={x} y={top + plotH - okH - badH} width={barW} height={badH} /> : null}
               {i % labelEvery === 0 || i === series.length - 1 ? (

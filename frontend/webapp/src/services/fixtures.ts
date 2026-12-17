@@ -61,9 +61,9 @@ export const PRODUCTS: Record<string, Product> = {
 };
 
 export const CODES: Record<string, CodeRecord> = {
-  'TS-4XK9-2210-QW': { verdict: 'authentic', productId: 'aurora-vitamin-c-serum', firstScan: true, scanCount: 1, flags: [] },
+  'TS-4XK9-2210-QW': { verdict: 'registered', productId: 'aurora-vitamin-c-serum', firstScan: true, scanCount: 1, flags: [] },
   'TS-2MB6-5530-HX': {
-    verdict: 'authentic',
+    verdict: 'registered',
     productId: 'sunveil-spf-50',
     firstScan: false,
     scanCount: 2,
@@ -80,22 +80,22 @@ export const CODES: Record<string, CodeRecord> = {
   },
 };
 
-/** Mock-only: the offer shown with genuine demo results. */
+/** Mock-only: the offer shown with registered demo results. */
 export const DEMO_OFFER: Offer = {
   id: 'demo-offer',
   brandName: 'Glowsphere Labs',
   headline: '10% off your next order',
-  message: 'Thanks for buying genuine. Use this code at checkout.',
-  couponCode: 'GENUINE10',
+  message: 'Thanks for checking your pack. Use this code at checkout.',
+  couponCode: 'THANKS10',
 };
 
 /** Codes that make the mock service fail, to demo the error state. */
 export const FAILING_CODES = new Set(['TS-ERR0-0000-00']);
 
 export const DEMO_CODES: Array<{ code: string; label: string }> = [
-  { code: 'TS-4XK9-2210-QW', label: 'Genuine, first scan' },
-  { code: 'TS-2MB6-5530-HX', label: 'Genuine, scanned before' },
-  { code: 'TS-7QH2-8841-ZP', label: 'Suspicious' },
+  { code: 'TS-4XK9-2210-QW', label: 'Registered, first check' },
+  { code: 'TS-2MB6-5530-HX', label: 'Registered, checked before' },
+  { code: 'TS-7QH2-8841-ZP', label: 'Not confirmed' },
   { code: 'TS-0000-0000-00', label: 'Not found' },
   { code: 'TS-ERR0-0000-00', label: 'Network error' },
 ];

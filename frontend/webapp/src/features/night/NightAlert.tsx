@@ -2,32 +2,84 @@ import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useVerificationService } from '../../hooks/useVerificationService';
 import { formatTimes } from '../../lib/format';
-import type { VerificationResult } from '../../lib/types';
+import type { ResultState, VerificationResult } from '../../lib/types';
 import { AlertMark } from './marks';
 import { useNightShell } from './useNightShell';
 import { useVerdictLanding } from './useVerdictLanding';
 
-/** Could not verify, in the calibrated demo's materials. A shopper is never told the product is fake. */
+type AlertState = Exclude<ResultState, 'registered'>;
+
+interface AlertWords {
+  heading: string;
+  /** The one line under the heading. */
+  reason: (brand: string) => string;
+  /** The value of the "Code status" row. */
+  status: string;
+  /** What to do, when the check was made from a photo. */
+  advicePhoto: string;
+  /** What to do, when the code was typed in. */
+  adviceCode: string;
+}
+
+const RETRY_ADVICE =
+  "Glare, blur or a worn label can stop a real pack from matching. Scan again in good light. If it still doesn't match, report it so the brand can check.";
+const REPORT_ADVICE = "Don't rely on this product yet. Keep it and the receipt, then report it so the brand can act.";
+
+/** Words for each way a check can fail. None of them says the product is fake: that is not known. */
+const WORDS: Record<AlertState, AlertWords> = {
+  not_confirmed: {
+    heading: 'Could not verify',
+    reason: () => "The print didn't match closely enough",
+    status: 'Print not confirmed',
+    advicePhoto: RETRY_ADVICE,
+    adviceCode: REPORT_ADVICE,
+  },
+  not_active: {
+    heading: 'Not active yet',
+    reason: (brand) => `${brand} hasn't activated this code yet`,
+    status: 'Not active',
+    advicePhoto:
+      "The brand hasn't confirmed this label as printed and sent out. Ask the seller where the pack came from, and report it so the brand can check.",
+    adviceCode: REPORT_ADVICE,
+  },
+  withdrawn: {
+    heading: 'Could not verify',
+    reason: () => 'This code has been withdrawn',
+    status: 'Withdrawn',
+    advicePhoto: REPORT_ADVICE,
+    adviceCode: REPORT_ADVICE,
+  },
+  not_registered: {
+    heading: 'Could not verify',
+    reason: () => "This code isn't in the brand's registry",
+    status: 'Not found',
+    advicePhoto: RETRY_ADVICE,
+    adviceCode: REPORT_ADVICE,
+  },
+};
+
+/** The result when a code could not be confirmed, in the calibrated demo's materials. A shopper is never told the product is fake. */
 export function NightAlert({ result }: { result: VerificationResult }) {
   const navigate = useNavigate();
   const badge = useRef<HTMLSpanElement>(null);
   useNightShell();
   const notFound = result.verdict === 'not_found';
-  // A photo check can fail on a genuine pack (glare, blur, wear), so it asks for a rescan first.
+  // A photo check can fail on a real pack (glare, blur, wear), so it asks for a rescan first.
   const photoCheck = useVerificationService().mode === 'photo';
-  const reason = notFound ? "This code doesn't match a genuine record" : 'This code has been flagged';
+  const words = WORDS[result.state === 'registered' ? 'not_confirmed' : result.state];
+  const reason = words.reason(result.product?.brand ?? 'The brand');
 
-  const { landing } = useVerdictLanding('bad', 'Could not verify', reason, badge);
+  const { landing } = useVerdictLanding('bad', words.heading, reason, badge);
 
   return (
     <div className={landing ? 'night night-hold' : 'night night-rise'}>
       <div className="night-alert-head">
-        <span className="night-alert-mark" role="img" aria-label="Could not verify">
+        <span className="night-alert-mark" role="img" aria-label={words.heading}>
           <span className="night-mark-slot" ref={badge}>
             <AlertMark size={46} />
           </span>
         </span>
-        <h1>Could not verify</h1>
+        <h1>{words.heading}</h1>
         <p className="night-sub">{reason}</p>
       </div>
 
@@ -36,7 +88,7 @@ export function NightAlert({ result }: { result: VerificationResult }) {
           <p className="night-sub-strong">Why you're seeing this</p>
           <div className="row">
             <span>Code status</span>
-            <b className="night-bad-ink">{notFound ? 'Not found' : 'Flagged'}</b>
+            <b className="night-bad-ink">{words.status}</b>
           </div>
           {result.scanCount > 0 && (
             <div className="row">
@@ -59,7 +111,7 @@ export function NightAlert({ result }: { result: VerificationResult }) {
           )}
         </div>
 
-        {/* A flagged code still claims to be something: say what, without vouching for it. */}
+        {/* A code that exists still claims to be something: say what, without vouching for it. */}
         {!notFound && result.product && (
           <div className="night-card night-row">
             <div>
@@ -75,11 +127,7 @@ export function NightAlert({ result }: { result: VerificationResult }) {
 
         <div className="night-card night-pad">
           <p className="night-sub-strong">What to do</p>
-          <p className="night-note">
-            {photoCheck
-              ? "Glare, blur or a worn label can stop a genuine pack from matching. Scan again in good light. If it still doesn't verify, report it so the brand can check."
-              : "Don't use the product. Keep it and the receipt, then report it so the brand can act."}
-          </p>
+          <p className="night-note">{photoCheck ? words.advicePhoto : words.adviceCode}</p>
         </div>
 
         <div className="night-actions">

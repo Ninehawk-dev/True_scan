@@ -7,7 +7,7 @@ import { useLoad } from '../../lib/hooks';
 import type { Signals as SignalsData } from '../../lib/types';
 import { JobsTable, useOpenBrand } from './parts';
 
-/** What looks wrong across all brands: copied-looking labels, counterfeit scans, labels nobody accounted for. */
+/** What looks wrong across all brands: copied-looking labels, not-registered scans, labels nobody accounted for. */
 export default function Signals() {
   const signals = useLoad((signal) => request<SignalsData>('GET', '/api/godmode/signals', { signal }), []);
   const open = useOpenBrand();
@@ -82,7 +82,7 @@ export default function Signals() {
           <section className="panel scroll" aria-labelledby="by-brand-title">
             <header>
               <h3 id="by-brand-title">Scans that did not verify, by brand</h3>
-              <span className="muted">Counterfeit and suspicious results</span>
+              <span className="muted">Not registered and not confirmed results</span>
             </header>
             {data.by_brand.length === 0 ? (
               <Empty>No shopper has scanned a label in the last 30 days.</Empty>
@@ -102,10 +102,10 @@ export default function Signals() {
                         <Link to={`/godmode/brands/${r.brand_id}`}>{r.brand_name ?? `Brand ${r.brand_id}`}</Link>
                       </td>
                       <td className="small">
-                        {formatNumber(r.d7.counterfeit)} counterfeit · {formatNumber(r.d7.suspicious)} suspicious <span className="muted">of {formatNumber(r.d7.total)} scans</span>
+                        {formatNumber(r.d7.counterfeit)} not registered · {formatNumber(r.d7.suspicious)} not confirmed <span className="muted">of {formatNumber(r.d7.total)} scans</span>
                       </td>
                       <td className="small">
-                        {formatNumber(r.d30.counterfeit)} counterfeit · {formatNumber(r.d30.suspicious)} suspicious <span className="muted">of {formatNumber(r.d30.total)} scans</span>
+                        {formatNumber(r.d30.counterfeit)} not registered · {formatNumber(r.d30.suspicious)} not confirmed <span className="muted">of {formatNumber(r.d30.total)} scans</span>
                       </td>
                     </tr>
                   ))}

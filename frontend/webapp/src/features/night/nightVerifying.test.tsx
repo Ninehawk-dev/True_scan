@@ -28,7 +28,7 @@ describe('the wait, in the demo', () => {
     await waitFor(() => expect(document.querySelector('.night-mark')).not.toBeNull());
     const mark = document.querySelector('.night-mark') as HTMLElement;
     expect(mark.dataset.phase).toBe('scan');
-    expect(mark.querySelector('.night-mark-word')?.textContent).toBe('Checking authenticity');
+    expect(mark.querySelector('.night-mark-word')?.textContent).toBe('Checking this code');
     // The ring belongs to the verdict, not to the wait: only the pattern shows here.
     expect(mark.querySelectorAll('.dot').length).toBeGreaterThan(0);
   });

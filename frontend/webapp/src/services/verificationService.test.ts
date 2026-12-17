@@ -10,10 +10,10 @@ function makeService() {
 }
 
 describe('mock verification service', () => {
-  it('returns a genuine first scan with its product', async () => {
+  it('returns a registered first scan with its product', async () => {
     const { service } = makeService();
     const result = await service.verifyCode('TS-4XK9-2210-QW');
-    expect(result).toMatchObject({ verdict: 'authentic', firstScan: true, flags: [] });
+    expect(result).toMatchObject({ verdict: 'registered', firstScan: true, flags: [] });
     expect(result.product?.name).toBe('Aurora Vitamin C Serum');
   });
 
@@ -48,7 +48,7 @@ describe('mock verification service', () => {
     expect(history.map((record) => [record.code, record.verdict, record.productName])).toEqual([
       ['UNKNOWN', 'not_found', 'Unknown product'],
       ['TS-7QH2-8841-ZP', 'suspicious', 'Halo Face Cream'],
-      ['TS-4XK9-2210-QW', 'authentic', 'Aurora Vitamin C Serum'],
+      ['TS-4XK9-2210-QW', 'registered', 'Aurora Vitamin C Serum'],
     ]);
     expect(new Set(history.map((record) => record.id)).size).toBe(3);
     expect(history[0]?.scannedAt).toBe(NOW.toISOString());

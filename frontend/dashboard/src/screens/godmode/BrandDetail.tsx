@@ -88,7 +88,7 @@ export default function BrandDetail() {
             <div className="kpi">
               <span className="k">Shopper scans</span>
               <span className="v">{formatNumber(stats.scans_30d)}</span>
-              <span className="d">last 30 days · {formatPercent(stats.genuine_30d, stats.scans_30d)} genuine · {formatNumber(stats.qr_checks_30d ?? 0)} QR page checks</span>
+              <span className="d">last 30 days · {formatPercent(stats.genuine_30d, stats.scans_30d)} matched · {formatNumber(stats.qr_checks_30d ?? 0)} QR page checks</span>
             </div>
             <div className="kpi">
               <span className="k">Open reports</span>

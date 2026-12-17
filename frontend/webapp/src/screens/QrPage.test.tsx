@@ -35,7 +35,7 @@ describe('the page behind a printed QR', () => {
     expect(screen.getByText('Face Serum')).toBeInTheDocument();
     expect(screen.getByText('B-2')).toBeInTheDocument();
     expect(screen.getByText('Nobody had checked this label before you.')).toBeInTheDocument();
-    expect(screen.getByText(/does not prove the pack is genuine/)).toBeInTheDocument();
+    expect(screen.getByText(/does not prove the pack is original/)).toBeInTheDocument();
     expect(checkQr).toHaveBeenCalledTimes(1);
     expect(checkQr.mock.calls[0]?.[0]).toBe('ABCDEFGHIJKLMNOPQRST');
     // no GPS in this test browser: the check still goes ahead and says why there is no position
@@ -66,17 +66,17 @@ describe('the page behind a printed QR', () => {
     expect(await screen.findByRole('heading', { name: "Don't trust this label" })).toBeInTheDocument();
   });
 
-  it('shows a recall without claiming the code is genuine', async () => {
+  it('shows a recall without vouching for the code', async () => {
     checkQr.mockResolvedValue(REGISTERED);
     lookupRecall.mockResolvedValue({
-      id: 1, severity: 'safety', headline: "Don't use this product", verifiedLine: 'The code is genuine — but Acme has recalled this batch.',
+      id: 1, severity: 'safety', headline: "Don't use this product", verifiedLine: 'Acme has recalled this batch.',
       reason: 'Contamination found.', action: 'stop using it.', scopeLabel: 'Batch B-2', serial: 'AC0001', recalledOn: '2026-12-01',
       brandName: 'Acme', contactLabel: 'Contact Acme',
     });
     renderApp('/q/ABCDEFGHIJKLMNOPQRST');
     expect(await screen.findByRole('region', { name: 'Recall notice' })).toBeInTheDocument();
     expect(screen.getByText('Contamination found.')).toBeInTheDocument();
-    expect(screen.queryByText(/The code is genuine/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/genuine/i)).not.toBeInTheDocument();
     expect(lookupRecall).toHaveBeenCalledWith('AC0001');
   });
 

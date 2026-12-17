@@ -145,19 +145,19 @@ export default function Overview() {
               </span>
             </div>
             <div className="kpi">
-              <span className="k">Genuine</span>
+              <span className="k">Matched</span>
               <span className="v" style={{ color: 'var(--ok)' }}>
                 {formatNumber(d.kpis.genuine)}
               </span>
               <span className="d">{formatPercent(d.kpis.genuine, d.kpis.scans)} of scans</span>
             </div>
             <div className="kpi">
-              <span className="k">Could not verify</span>
+              <span className="k">Not confirmed</span>
               <span className="v" style={{ color: d.kpis.not_verified ? 'var(--bad)' : undefined }}>
                 {formatNumber(d.kpis.not_verified)}
               </span>
               <span className="d">
-                {d.kpis.suspicious} suspicious · {d.kpis.counterfeit} counterfeit
+                {d.kpis.suspicious} not confirmed · {d.kpis.counterfeit} not registered
               </span>
             </div>
             <div className="kpi">
@@ -180,11 +180,11 @@ export default function Overview() {
                 <span className="legend">
                   <span>
                     <i className="swatch" style={{ background: 'var(--ok)' }} />
-                    Genuine
+                    Matched
                   </span>
                   <span>
                     <i className="swatch" style={{ background: 'var(--bad)' }} />
-                    Could not verify
+                    Not confirmed
                   </span>
                 </span>
               </header>

@@ -1,5 +1,6 @@
 import { createStore } from './storage';
 import type { VerificationResult } from './types';
+import { upgradeResult } from './verdict';
 
 // Results by code, so /result/:code survives a reload and History can reopen a
 // result without re-running verification (which would log another scan).
@@ -10,11 +11,12 @@ export function saveResult(result: VerificationResult): void {
 }
 
 export function getResult(code: string): VerificationResult | undefined {
-  return store.read()[code];
+  const saved = store.read()[code];
+  return saved ? upgradeResult(saved) : undefined;
 }
 
-/** The result this device holds for a product, preferring an authentic one. */
+/** The result this device holds for a product, preferring a registered one. */
 export function resultForProduct(productId: string): VerificationResult | undefined {
-  const matches = Object.values(store.read()).filter((result) => result.product?.id === productId);
-  return matches.find((result) => result.verdict === 'authentic') ?? matches[0];
+  const matches = Object.values(store.read()).filter((result) => result.product?.id === productId).map(upgradeResult);
+  return matches.find((result) => result.verdict === 'registered') ?? matches[0];
 }

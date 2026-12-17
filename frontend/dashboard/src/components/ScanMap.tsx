@@ -13,7 +13,7 @@ function token(name: string, fallback: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 }
 
-/** Scan pins on OpenStreetMap: green for genuine, red for could not verify. */
+/** Scan pins on OpenStreetMap: green for matched, red for not confirmed. */
 export default function ScanMap({ points, short = false, showAccuracy = false }: { points: MapPoint[]; short?: boolean; showAccuracy?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const signature = points.map((p) => `${p.lat},${p.lng},${p.genuine ? 1 : 0},${p.accuracy_m ?? ''}`).join('|');
@@ -41,7 +41,7 @@ export default function ScanMap({ points, short = false, showAccuracy = false }:
       return L.circleMarker([p.lat, p.lng], { radius: 7, color: '#ffffff', weight: 2, fillColor: color, fillOpacity: 0.95 }).bindPopup(
         [
           `<b>${escapeHtml(p.serial ?? 'Label')}</b>`,
-          p.genuine ? 'Genuine' : 'Could not verify',
+          p.genuine ? 'Matched' : 'Not confirmed',
           p.created_at ? escapeHtml(formatDateTime(p.created_at)) : '',
           escapeHtml(formatCoords(p.lat, p.lng, p.accuracy_m)),
         ]

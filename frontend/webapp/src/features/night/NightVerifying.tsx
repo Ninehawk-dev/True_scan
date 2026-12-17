@@ -11,7 +11,7 @@ import { hide, say, scan } from './verdictMark';
 
 /** Plain lines, slow enough to read, so the screen never looks stopped. */
 const LINES = [
-  { at: 0, text: 'Checking authenticity' },
+  { at: 0, text: 'Checking this code' },
   { at: 4000, text: 'Still checking' },
   { at: 7000, text: 'Almost there' },
 ];
@@ -19,7 +19,7 @@ const SLOW_AT = 10_000;
 
 /** The wait, in the night materials: the shopper's own photo with the check running over it. */
 export function NightVerifying() {
-  useDocumentTitle('Checking authenticity');
+  useDocumentTitle('Checking this code');
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const { state, verify, verifyPhoto } = useVerification();
@@ -36,7 +36,7 @@ export function NightVerifying() {
   // The mark lives above the router, so the result screen continues this exact
   // motion instead of starting its own.
   useEffect(() => {
-    scan('Checking authenticity', 'This only takes a moment');
+    scan('Checking this code', 'This only takes a moment');
     return () => {
       // The result screen takes it over; anything else leaves the flow.
       if (!keepMark.current) hide();

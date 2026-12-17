@@ -10,6 +10,7 @@ import { initialVerifyState, useVerification, verifyReducer } from './useVerific
 const resultFor = (code: string): VerificationResult => ({
   code,
   verdict: 'not_found',
+  state: 'not_registered',
   firstScan: false,
   scanCount: 0,
   flags: [],
@@ -75,7 +76,7 @@ describe('useVerification', () => {
   }
 
   it.each([
-    ['TS-4XK9-2210-QW', 'authentic'],
+    ['TS-4XK9-2210-QW', 'registered'],
     ['TS-7QH2-8841-ZP', 'suspicious'],
     ['TS-0000-0000-00', 'not_found'],
   ])('%s → done with verdict %s', async (code, verdict) => {

@@ -35,7 +35,7 @@ export function NightProductDetails() {
   };
 
   const scanned = resultForProduct(id);
-  const verified = scanned?.verdict === 'authentic';
+  const verified = scanned?.verdict === 'registered';
   // The serial of the unit this device scanned. Absent when the page is opened without a scan.
   const serial = scanned?.code;
   const product = state.status === 'success' ? state.data : null;
@@ -97,7 +97,7 @@ export function NightProductDetails() {
               {verified && (
                 <span className="night-pill">
                   <SweepMark size={16} />
-                  Verified
+                  Registered
                 </span>
               )}
             </div>

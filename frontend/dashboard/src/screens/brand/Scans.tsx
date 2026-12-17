@@ -237,7 +237,7 @@ export default function Scans() {
         <input id="scans-search" aria-label="Search serial or product" placeholder="Search serial or product" value={search} onChange={(e) => setSearch(e.target.value)} />
         <select id="scans-result" aria-label="Result" value={result} onChange={(e) => setResult(e.target.value)}>
           <option value="all">All results</option>
-          <option value="genuine">Genuine</option>
+          <option value="genuine">Matched</option>
           <option value="not_verified">Could not verify</option>
         </select>
         <select id="scans-location" aria-label="Location" value={location} onChange={(e) => setLocation(e.target.value)}>

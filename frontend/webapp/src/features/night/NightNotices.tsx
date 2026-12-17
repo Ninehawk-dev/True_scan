@@ -9,16 +9,13 @@ const BAND = {
   withdrawal: 'night-band-warn',
 } as const;
 
-/** A notice outranks the verdict, while still saying plainly that the code itself is genuine. */
+/** A notice outranks the result on screen. It says what the brand says, and does not vouch for the code. */
 export function NightRecall({ recall }: { recall: Recall }) {
   return (
     <section className={`night-band ${BAND[recall.severity]}`} aria-label="Recall notice">
       <p className="tagline">{recall.severity === 'withdrawal' ? 'Withdrawn' : 'Recall'}</p>
       <h1>{recall.headline}</h1>
-      <p>
-        <span className="ok">✓ The code is genuine</span>{' '}
-        <span>— {recall.verifiedLine.replace(/^The code is genuine — /, '')}</span>
-      </p>
+      <p>{recall.verifiedLine}</p>
       <p>{recall.reason}</p>
       <p>
         <b>What to do:</b> {recall.action}
@@ -53,7 +50,7 @@ export function NightRecall({ recall }: { recall: Recall }) {
   );
 }
 
-/** An expired pack is told like a recall: the code is real, the product is out of date. */
+/** An expired pack is told like a recall: the product is out of date. */
 export function NightExpired({
   expiry,
   state,
@@ -65,12 +62,7 @@ export function NightExpired({
     <section className="night-band night-band-bad" aria-label="Expiry warning">
       <p className="tagline">Expired</p>
       <h1>Don't use this product</h1>
-      <p>
-        <span className="ok">✓ The code is genuine</span>{' '}
-        <span>
-          — but this pack expired in {formatMonthYear(expiry)}, {expiredFor(state.months)}.
-        </span>
-      </p>
+      <p>This pack expired in {formatMonthYear(expiry)}, {expiredFor(state.months)}.</p>
       <p>
         <b>What to do:</b> don't use it, and tell the shop you bought it from.
       </p>

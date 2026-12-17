@@ -23,7 +23,7 @@ const HEADINGS: Record<QrResult['state'], string> = {
 };
 
 const EXPLAIN: Record<QrResult['state'], string> = {
-  registered: 'TrueScan issued this label. A QR code on its own can be copied, so this does not prove the pack is genuine.',
+  registered: 'TrueScan issued this label. A QR code on its own can be copied, so this does not prove the pack is original.',
   withdrawn: 'This label was withdrawn or never released for sale. A pack carrying it should not have reached a shop.',
   flagged: 'This label has been flagged for unusual activity. Check the pack with your camera and contact the brand if it does not pass.',
   not_registered: 'This QR code is not one TrueScan issued. It may be a copy or a mistake.',
@@ -105,7 +105,7 @@ export function QrPage() {
   return (
     <>
       <TopBar title="Label check" />
-      {recall.state.status === 'found' ? <RecallNotice recall={recall.state.recall} codeVerified={false} /> : null}
+      {recall.state.status === 'found' ? <RecallNotice recall={recall.state.recall} /> : null}
       {recall.state.status === 'failed' ? <RecallCheckFailed onRetry={recall.retry} /> : null}
       <div className="flex flex-1 flex-col gap-4 px-[18px] pb-4 pt-[18px]">
         <section aria-labelledby="qr-heading" className="flex flex-col gap-2">

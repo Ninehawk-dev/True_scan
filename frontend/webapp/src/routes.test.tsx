@@ -7,11 +7,11 @@ import { renderApp } from './test/renderApp';
 
 // [path, screen heading, active tab — null where spec §3 has no tab bar]
 const CASES: Array<[string, string, string | null]> = [
-  ['/', 'Is your product genuine?', 'Home'],
+  ['/', 'Check your product', 'Home'],
   ['/scan', 'Scan product code', 'Scan'],
   ['/scan/manual', 'Enter code manually', null],
-  ['/verify/TS-4XK9-2210-QW', 'Checking authenticity', null],
-  ['/result/TS-4XK9-2210-QW', 'Genuine', 'More'],
+  ['/verify/TS-4XK9-2210-QW', 'Checking this code', null],
+  ['/result/TS-4XK9-2210-QW', 'Registered', 'More'],
   ['/product/aurora-vitamin-c-serum', 'Product details', 'More'],
   ['/product/aurora-vitamin-c-serum/journey', 'Trace journey', 'More'],
   ['/history', 'Scan history', 'History'],
@@ -40,6 +40,6 @@ describe('route table (spec §3)', () => {
 
   it('sends unknown paths home', async () => {
     renderApp('/does-not-exist');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Is your product genuine?' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Check your product' })).toBeInTheDocument();
   });
 });

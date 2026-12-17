@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { Chip } from '../components/ui/Chip';
 import type { ScanRecord } from '../lib/types';
+import { isRegisteredVerdict } from '../lib/verdict';
 import { HistoryItem } from './HistoryItem';
 
-type Filter = 'all' | 'genuine' | 'flagged';
+type Filter = 'all' | 'registered' | 'unconfirmed';
 
 const FILTERS: Array<{ id: Filter; label: string }> = [
   { id: 'all', label: 'All' },
-  { id: 'genuine', label: 'Genuine' },
-  { id: 'flagged', label: 'Flagged' },
+  { id: 'registered', label: 'Registered' },
+  { id: 'unconfirmed', label: 'Not confirmed' },
 ];
 
 interface HistoryListProps {
@@ -19,7 +20,7 @@ interface HistoryListProps {
 export function HistoryList({ records, onOpen }: HistoryListProps) {
   const [filter, setFilter] = useState<Filter>('all');
   const visible = records.filter(
-    (record) => filter === 'all' || (filter === 'genuine') === (record.verdict === 'authentic'),
+    (record) => filter === 'all' || (filter === 'registered') === isRegisteredVerdict(record.verdict),
   );
 
   return (
@@ -39,7 +40,7 @@ export function HistoryList({ records, onOpen }: HistoryListProps) {
         </ul>
       ) : (
         <p className="py-8 text-center text-[0.84rem] text-muted">
-          {filter === 'genuine' ? 'No genuine scans yet.' : 'No flagged scans.'}
+          {filter === 'registered' ? 'No registered scans yet.' : 'No scans that could not be confirmed.'}
         </p>
       )}
     </>

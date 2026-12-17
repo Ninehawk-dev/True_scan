@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useRecall } from '../../hooks/useRecall';
 import { useStorefront } from '../../hooks/useStorefront';
 import { expiryState } from '../../lib/expiry';
-import { formatDate, formatMonthYear } from '../../lib/format';
+import { formatDate, formatMonthYear, formatTimes } from '../../lib/format';
 import type { VerificationResult } from '../../lib/types';
 import { SweepMark } from './marks';
 import { NightExpired, NightExpiringSoon, NightRecall, NightRecallFailed } from './NightNotices';
@@ -11,8 +11,11 @@ import { NightOffer, NightStorefront } from './NightStorefront';
 import { useNightShell } from './useNightShell';
 import { useVerdictLanding } from './useVerdictLanding';
 
-/** The genuine result, in the calibrated demo's materials. Same data and same rules as the live screen. */
-export function NightGenuine({ result }: { result: VerificationResult }) {
+/**
+ * The registered result: the code is on the brand's list, was declared printed, and the print matched.
+ * It never says the pack is genuine: a code and a print can both be copied, so the screen says what is known.
+ */
+export function NightRegistered({ result }: { result: VerificationResult }) {
   const navigate = useNavigate();
   const { product } = result;
   const badge = useRef<HTMLSpanElement>(null);
@@ -35,8 +38,8 @@ export function NightGenuine({ result }: { result: VerificationResult }) {
   // The wait's mark finishes here: it strikes, then collapses into the badge.
   const { landing } = useVerdictLanding(
     'ok',
-    'Genuine',
-    `Checked against ${product?.brand ?? 'the brand'}'s registry`,
+    'Registered',
+    `Registered by ${product?.brand ?? 'the brand'}`,
     badge,
   );
 
@@ -56,10 +59,18 @@ export function NightGenuine({ result }: { result: VerificationResult }) {
           <span className="night-mark-slot" ref={badge}>
             <SweepMark size={76} />
           </span>
-          <h1>Genuine</h1>
+          <h1>Registered</h1>
           <p className="night-sub">
-            Verified just now{result.firstScan ? ' · first scan of this code' : ''}
+            {result.firstScan ? 'First check of this code' : `This code has been checked ${formatTimes(result.scanCount)}`}
           </p>
+          <p className="night-note">
+            This code is on {product?.brand ?? 'the brand'}'s list and the print matched. That does not prove the pack itself is original.
+          </p>
+          {result.manyChecks && (
+            <p className="night-note" role="status">
+              This code has been checked many times. If you didn't expect that, be careful and ask the seller where the pack came from.
+            </p>
+          )}
         </div>
       )}
 

@@ -2,8 +2,9 @@
 
 A QR code can be copied by anyone with a phone, so this page never says "genuine". It says what the platform
 knows about the label the QR names: that it was issued, for which product and batch, whether it has been
-withdrawn, and how often it has been checked. The stronger check is the camera scan of the SecureCode pattern,
-which a copy cannot reproduce; the shopper app offers it next to this answer.
+withdrawn, and how often it has been checked. The camera scan of the SecureCode pattern is a further check
+that a QR alone cannot give; the shopper app offers it next to this answer. How well it separates an original
+from a copy is still being measured, so nothing here claims it does.
 
 Public, like a scan: auth.py lets POST /api/q/* through without a sign-in and limits it per address. The checks are kept in their own collection
 (`qr_scans`) and do not feed the pattern-verdict statistics, which would otherwise read every QR look as a
