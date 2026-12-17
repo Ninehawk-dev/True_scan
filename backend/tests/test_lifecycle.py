@@ -169,12 +169,40 @@ def test_unaccounted_and_rejected_codes_do_not_verify(world, db):
                 mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
             return world.client.post("/api/verify", files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
 
-    good, bad = scan("AC0001"), scan("AC0002")
-    assert good.status_code == 200 and good.json()["verdict"] == "AUTHENTIC"
+    good, bad, undeclared = scan("AC0001"), scan("AC0002"), scan("AC0003")
+    assert good.status_code == 200 and good.json()["verdict"] == "AUTHENTIC" and good.json()["state"] == "registered"
     assert db.patterns.find_one({"serial_number": "AC0001"})["status"] == codes.IN_MARKET        # first scan moved it on
     assert codes.job_counts(job["id"])["printed_ok"] == 1                                         # ...and the books still say printed
-    assert bad.status_code == 200 and bad.json()["verdict"] == "SUSPICIOUS"
-    assert bad.json()["decided_by"] == "code status REJECTED" and bad.json()["offer"] is None
+    assert bad.status_code == 200 and bad.json()["verdict"] == "SUSPICIOUS" and bad.json()["state"] == "withdrawn"
+    assert bad.json()["offer"] is None
+    # Downloaded but never declared printed: a good-looking pattern is still not enough.
+    assert undeclared.json()["verdict"] == "SUSPICIOUS" and undeclared.json()["state"] == "not_active"
+    assert undeclared.json()["offer"] is None
+    assert db.verifications.find_one({"pattern_id": rows["AC0003"]["id"]})["decided_by"] == "code status RELEASED"
+    # The public answer carries facts only.
+    for answer in (good.json(), bad.json(), undeclared.json()):
+        for leaked in ("scores", "weights", "seed_recovered", "decided_by", "confidence", "engine_verdict", "dm_diagnostic"):
+            assert leaked not in answer
+
+
+def test_a_retake_request_is_not_recorded_as_a_scan(world, db):
+    import app as app_module
+    from unittest import mock
+    _, _, press, _, _, vendor_admin, job = _setup(world, quantity=5)
+    world.client.post(f"/api/vendor/jobs/{job['id']}/accept", headers=vendor_admin, json={"press_id": press})
+    world.client.get(f"/api/vendor/jobs/{job['id']}/files/0", headers=vendor_admin)
+    _declare(world.client, vendor_admin, job["id"], "AC0001", "AC0001", "printed_ok")
+    row = db.patterns.find_one({"serial_number": "AC0001"})
+    fake = {"verdict": "AUTHENTIC", "confidence": 0.9, "scores": {"moire": .9, "color": .9, "correlation": .9, "gradient": .9},
+            "weights": {}, "seed_recovered": codes.seed_of(row), "aligned_filename": "a.png", "roi_filename": "r.png",
+            "dm_diagnostic": {}, "retake_requested": True, "retake_reasons": ["is_low_light"]}
+    with mock.patch.object(app_module, "verify_pattern", return_value=fake), \
+            mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+        answer = world.client.post("/api/verify", files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
+    assert answer.status_code == 200
+    assert answer.json() == {"retake_requested": True, "retake_reasons": ["is_low_light"]}
+    assert db.verifications.count_documents({}) == 0
+    assert db.patterns.find_one({"serial_number": "AC0001"})["status"] == codes.PRINTED_OK
 
 
 def test_qr_needs_the_verification_address(world, monkeypatch):

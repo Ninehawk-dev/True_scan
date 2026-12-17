@@ -20,9 +20,11 @@ import config
 import dm_color_config
 import cdp_engine
 import codes
+import crypto
 import migration
 import observability
 import published_model
+import scan_result
 from database import (
     init_db, get_db, get_next_id, is_db_available,
     upload_to_cloudinary, destroy_cloudinary, download_from_cloudinary,
@@ -1047,6 +1049,15 @@ async def run_verify(
             "capture_file":  cap_name,
         })
 
+    if result.get("retake_requested"):
+        # A poor photo is not a scan: nothing is recorded, no code changes status, and the shopper
+        # is only asked to try again.
+        try:
+            os.remove(cap_path)
+        except OSError:
+            pass
+        return {"retake_requested": True, "retake_reasons": result.get("retake_reasons", [])}
+
     # Look up which registered pattern matches this seed
     seed = result.get("seed_recovered")
     p = codes.find_by_seed(seed) if seed is not None else None
@@ -1060,14 +1071,14 @@ async def run_verify(
     except Exception:
         pass
 
-    verdict = judged.get("verdict") or result["verdict"]
-    decided_by = judged.get("using", "engine thresholds")
-    if p and p.get("status") in codes.DEACTIVATED:
-        # A label whose code was rejected, voided, returned or never accounted for must not pass,
-        # however good its pattern looks: it should never have reached a shopper. The shopper app
-        # shows SUSPICIOUS as "could not verify"; the real reason is kept for the brand.
-        verdict = "SUSPICIOUS"
-        decided_by = f"code status {p['status']}"
+    # The pattern score (the engine's, or a published model's) can only lower the result: the code's
+    # own status decides whether a positive answer is possible at all (see scan_result.decide).
+    score_verdict = judged.get("verdict") or result["verdict"]
+    prior_scans = (db.verifications.count_documents({"pattern_id": p["id"], "retake_requested": {"$ne": True}})
+                   if p else 0)
+    outcome = scan_result.decide(p, score_verdict, prior_scans)
+    verdict = outcome["verdict"]
+    decided_by = outcome["decided_by"] or judged.get("using", "engine thresholds")
 
     vid = get_next_id("verifications")
     doc = {
@@ -1076,7 +1087,8 @@ async def run_verify(
         "brand_id":       p.get("brand_id") if p else None,
         "location":       location,
         "location_status": location_status,
-        "seed_recovered": seed,
+        # The seed itself is never stored in the clear; its keyed hash finds the same code.
+        "seed_hash":      crypto.blind_index("seed", str(seed)) if seed is not None else None,
         "captured_url":   captured_cloud["secure_url"],
         "aligned_url":    aligned_cloud["secure_url"] if aligned_cloud else None,
         "roi_filename":   result.get("roi_filename"),
@@ -1100,15 +1112,16 @@ async def run_verify(
         "score_correlation": result["scores"]["correlation"],
         "score_gradient":    result["scores"]["gradient"],
         "dm_diagnostic":     _safe_diag(result.get("dm_diagnostic")),
-        "retake_requested":  result.get("retake_requested", False),
-        "retake_reasons":    result.get("retake_reasons", []),
+        "retake_requested":  False,
+        "retake_reasons":    [],
+        "state":             outcome["state"],
         "print_size_mm":     print_size_mm,
         "notes":             notes,
         "created_at":        datetime.utcnow(),
     }
     db.verifications.insert_one(doc)
-    if p and p.get("status") == codes.PRINTED_OK:
-        # The first scan proves this label reached a shopper.
+    if p and p.get("status") == codes.PRINTED_OK and outcome["state"] == scan_result.REGISTERED:
+        # The first matching scan shows this label reached a shopper.
         db.patterns.update_one({"id": p["id"], "status": codes.PRINTED_OK},
                                {"$set": {"status": codes.IN_MARKET, "first_scanned_at": doc["created_at"]}})
 
@@ -1117,35 +1130,27 @@ async def run_verify(
     except OSError:
         pass
 
+    # The public answer carries facts only. Scores, weights, the recovered seed and the reason the
+    # engine decided are kept for the brand and the platform, never sent to the person scanning:
+    # they would help someone tune a copy.
     return {
         "id":             vid,
+        "state":          outcome["state"],
+        "verdict":        doc["verdict"],
         "pattern_id":     doc["pattern_id"],
         "pattern_serial": p["serial_number"] if p else None,
         "pattern_label":  p["label"] if p else None,
         "product":        p.get("product") if p else None,
         # Includes this scan, so 1 means this is the first time the label was checked.
-        "scan_count":     db.verifications.count_documents({"pattern_id": p["id"]}) if p else 0,
+        "scan_count":     db.verifications.count_documents({"pattern_id": p["id"], "retake_requested": {"$ne": True}}) if p else 0,
+        "many_checks":    outcome["many_checks"],
         "brand_name":     brand_name_for(p),
-        # Offers only accompany genuine results, never "could not verify".
-        "offer":          active_offer_for(p) if doc["verdict"] == "AUTHENTIC" else None,
+        # Offers only accompany a registered result, never "could not confirm".
+        "offer":          active_offer_for(p) if outcome["state"] == scan_result.REGISTERED else None,
         "location_status": location_status,
-        "verdict":        doc["verdict"],
-        "confidence":     doc["confidence"],
-        "engine_verdict": doc["engine_verdict"],
-        "engine_confidence": doc["engine_confidence"],
-        "decided_by":     doc["decided_by"],
-        "scores":         result["scores"],
-        "weights":        result["weights"],
-        "seed_recovered": seed,
-        "dm_diagnostic":  doc["dm_diagnostic"],
-        "roi_filename":   doc["roi_filename"],
-        "aligned_filename": doc["aligned_filename"],
-        "print_size_mm":   doc["print_size_mm"],
-        "notes":           doc["notes"],
         "created_at":      doc["created_at"].isoformat(),
-        "capture_quality":   result.get("capture_quality"),
-        "retake_requested":  result.get("retake_requested", False),
-        "retake_reasons":    result.get("retake_reasons", []),
+        "retake_requested":  False,
+        "retake_reasons":    [],
     }
 
 
@@ -1207,7 +1212,7 @@ async def batch_verify(
             "captured_url": captured_cloud["secure_url"],
             "aligned_url": aligned_cloud["secure_url"] if aligned_cloud else None,
             "brand_id": p.get("brand_id"),
-            "seed_recovered": r.get("seed_recovered"),
+            "seed_hash": crypto.blind_index("seed", str(r.get("seed_recovered"))) if r.get("seed_recovered") is not None else None,
             "roi_filename": r.get("roi_filename"),
             "aligned_filename": r["aligned_filename"],
             "cloudinary_ids": {
@@ -1267,7 +1272,6 @@ def get_verification(vid: int):
         "markers_found": v.get("markers_found"),
         "alignment_method": v.get("alignment_method"),
         # New pipeline fields
-        "seed_recovered": v.get("seed_recovered"),
         "dm_diagnostic":  v.get("dm_diagnostic", {}),
         "roi_filename":   v.get("roi_filename"),
         "reference_filename": v.get("reference_filename"),

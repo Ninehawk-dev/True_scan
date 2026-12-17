@@ -102,4 +102,7 @@ def test_batch_verify_scores_each_capture_and_checks_the_label(client, db, monke
     assert "different label" in results[1]["error"]
     assert results[2]["error"] == "no code found"
     assert db.verifications.count_documents({}) == 1
-    assert db.verifications.find_one({})["seed_recovered"] == 777
+    row = db.verifications.find_one({})
+    assert "seed_recovered" not in row
+    import crypto
+    assert row["seed_hash"] == crypto.blind_index("seed", "777")
