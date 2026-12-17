@@ -185,6 +185,75 @@ def test_unaccounted_and_rejected_codes_do_not_verify(world, db):
             assert leaked not in answer
 
 
+def _own_print_job(world, quantity=5):
+    """A job the brand prints itself (no vendor), with its first file downloaded."""
+    brand = world.brand()
+    admin = world.account("brand_admin", brand_id=brand)
+    job = world.job(admin, world.artwork(brand), quantity=quantity).json()
+    assert job["status"] == "draft" and job["vendor_id"] is None
+    assert world.client.get(f"/api/brand/print-jobs/{job['id']}/files/0", headers=admin).status_code == 200
+    return admin, job
+
+
+def _brand_declare(world, admin, jid, first, last, outcome="printed_ok", reason=None):
+    return world.client.post(f"/api/brand/print-jobs/{jid}/declarations", headers=admin,
+                             json={"from_serial": first, "to_serial": last, "outcome": outcome, "reason": reason})
+
+
+def test_a_brand_can_declare_its_own_labels_printed(world, db):
+    admin, job = _own_print_job(world)
+    assert {r["status"] for r in db.patterns.find({"print_job_id": job["id"]})} <= {codes.RELEASED, codes.ALLOCATED}
+    answer = _brand_declare(world, admin, job["id"], "AC0001", "AC0003")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["counts"]["printed_ok"] == 3
+    assert db.patterns.find_one({"serial_number": "AC0002"})["status"] == codes.PRINTED_OK
+    assert db.audit_events.count_documents({"action": "printjob.declare"}) == 1
+
+
+def test_a_brand_label_cannot_be_declared_twice_or_before_its_file_is_downloaded(world, db):
+    admin, job = _own_print_job(world, quantity=30)               # per_file is 25: the second file is not downloaded
+    assert _brand_declare(world, admin, job["id"], "AC0001", "AC0002").status_code == 200
+    assert _brand_declare(world, admin, job["id"], "AC0002", "AC0002").status_code == 409
+    early = _brand_declare(world, admin, job["id"], "AC0026", "AC0027")
+    assert early.status_code == 409 and "Download the print file" in early.json()["detail"]
+
+
+def test_a_brand_cannot_declare_a_job_it_gave_to_a_vendor(world, db):
+    brand, vendor = world.brand(), world.vendor()
+    world.engage(brand, vendor)
+    admin = world.account("brand_admin", brand_id=brand)
+    job = world.job(admin, world.artwork(brand), quantity=5, vendor_id=vendor).json()
+    answer = _brand_declare(world, admin, job["id"], "AC0001", "AC0001")
+    assert answer.status_code == 409 and "vendor declares" in answer.json()["detail"]
+
+
+def test_only_a_brand_admin_declares_and_only_on_its_own_jobs(world, db):
+    admin, job = _own_print_job(world)
+    member = world.account("brand_member", brand_id=db.print_jobs.find_one({"id": job["id"]})["brand_id"], permissions=["labels"])
+    assert _brand_declare(world, member, job["id"], "AC0001", "AC0001").status_code == 403
+    other = world.account("brand_admin", brand_id=world.brand("Other"))
+    assert _brand_declare(world, other, job["id"], "AC0001", "AC0001").status_code == 404
+
+
+def test_a_declared_brand_label_then_passes_a_scan(world, db):
+    import app as app_module
+    from unittest import mock
+    admin, job = _own_print_job(world)
+    row = db.patterns.find_one({"serial_number": "AC0001"})
+    fake = {"verdict": "AUTHENTIC", "confidence": 0.9, "scores": {"moire": .9, "color": .9, "correlation": .9, "gradient": .9},
+            "weights": {}, "seed_recovered": codes.seed_of(row), "aligned_filename": "a.png", "roi_filename": "r.png", "dm_diagnostic": {}}
+
+    def scan():
+        with mock.patch.object(app_module, "verify_pattern", return_value=fake), \
+                mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+            return world.client.post("/api/verify", files={"captured": ("c.jpg", b"jpeg", "image/jpeg")}).json()
+
+    assert scan()["state"] == "not_active"
+    _brand_declare(world, admin, job["id"], "AC0001", "AC0001")
+    answer = scan()
+    assert answer["state"] == "registered" and answer["scan_count"] == 2
+
+
 def test_a_retake_request_is_not_recorded_as_a_scan(world, db):
     import app as app_module
     from unittest import mock

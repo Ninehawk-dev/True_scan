@@ -1,4 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
+import DeclareLabels from '../../components/DeclareLabels';
 import { CountTiles, DeclarationLog, StatusChip } from '../../components/JobAccounting';
 import JobStepper from '../../components/JobStepper';
 import { DownloadLog, PrintFiles } from '../../components/PrintFiles';
@@ -8,7 +9,7 @@ import { errorText } from '../../lib/api';
 import { formatDate, formatDateTime, formatNumber } from '../../lib/format';
 import { useBrandApi, useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
-import type { PrintJob } from '../../lib/types';
+import type { JobCounts, PrintJob } from '../../lib/types';
 
 export default function BrandJob() {
   const { id } = useParams();
@@ -30,6 +31,8 @@ export default function BrandJob() {
 
   const j = job.data;
   const closed = j?.status === 'closed';
+  // A job with no vendor is printed by the brand itself, so the brand is the one who declares it.
+  const ownLabels = j !== null && j !== undefined && j.vendor_id === null;
   // Once a vendor has accepted, the job stays with them: reassigning would strand their records.
   const canReassign = isBrandAdmin && (j?.status === 'draft' || j?.status === 'offered');
   return (
@@ -85,8 +88,23 @@ export default function BrandJob() {
                 <button type="button" className="link-btn" onClick={job.reload}>
                   Refresh counts
                 </button>{' '}
-                · Updated as {j.vendor_name ?? 'the vendor'} declares what was printed.
+                · {ownLabels ? 'Updated as you declare what was printed.' : `Updated as ${j.vendor_name ?? 'the vendor'} declares what was printed.`}
               </p>
+            </div>
+          ) : null}
+          {ownLabels && !j.legacy && !closed ? (
+            <div style={{ marginBottom: 14 }}>
+              {isBrandAdmin ? (
+                <DeclareLabels
+                  job={j}
+                  allowed={['printed_ok', 'rejected', 'voided', 'unused_returned']}
+                  send={(body) => api.post<{ counts: JobCounts }>(`/api/brand/print-jobs/${jobId}/declarations`, body)}
+                  onDone={job.reload}
+                  footnote="You are printing these labels yourself, so you say what was printed. A label's code only becomes active once you declare it printed OK, and until then a scan of it will not pass. Download the print file first. Declaring is permanent and logged."
+                />
+              ) : (
+                <p className="notice warn">Only a brand admin can declare these labels printed. Until they do, a scan of them will not pass.</p>
+              )}
             </div>
           ) : null}
           <div className="grid split">

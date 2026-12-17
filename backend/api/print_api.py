@@ -26,7 +26,7 @@ from artwork import (MAX_ARTWORK_BYTES, MIN_GUTTER_MM, MIN_MARGIN_MM, MIN_QR_MM,
                      build_print_pdf, build_sheet_pdf, describe_pdf, footprint_mm, sheet_defaults, sheet_layout,
                      validate_placement)
 from auth import current_account
-from api.brand_api import _label_tools, brand_scope
+from api.brand_api import _label_tools, brand_scope, require_brand_admin
 from database import download_raw_file, get_db, get_next_id, reserve_ids, upload_raw_file
 
 router = APIRouter()
@@ -853,6 +853,13 @@ def declare_range(jid: int, body: DeclarationBody, request: Request):
     _not_legacy(job)
     if job["status"] not in OPEN_STATUSES:
         raise HTTPException(409, "Accept the job first" if job["status"] == "offered" else "This job is closed")
+    return _declare(job, account, body, request)
+
+
+def _declare(job: dict, account: dict, body: "DeclarationBody", request: Request) -> dict:
+    """Record what happened to a run of a job's labels. The caller has already checked who may do this and
+    that the job is open for it; this checks the labels themselves."""
+    jid = job["id"]
     if body.outcome in ("rejected", "voided") and not (body.reason and len(body.reason) >= 3):
         raise HTTPException(422, "Say why these labels were rejected or voided")
 
@@ -887,6 +894,23 @@ def declare_range(jid: int, body: DeclarationBody, request: Request):
                  after={"outcome": body.outcome, "from": body.from_serial, "to": body.to_serial, "units": len(ids),
                         "reason": body.reason, "reference": body.reference})
     return {"declaration": {**declaration, "at": _iso(now)}, "counts": codes.job_counts(jid)}
+
+
+@router.post("/api/brand/print-jobs/{jid}/declarations")
+def brand_declare_range(jid: int, body: DeclarationBody, request: Request, brand_id: Optional[int] = Query(None)):
+    """A brand that prints its own labels (a job with no vendor) says what happened to them.
+    Until a label is declared printed OK its code is not active, so a scan of it cannot pass.
+
+    A job given to a vendor is declared by that vendor: the brand can't mark someone else's work."""
+    scope = require_brand_admin(request, brand_id)
+    mfa.require_step_up(request)
+    job = _brand_job(scope, jid)
+    _not_legacy(job)
+    if job.get("vendor_id") is not None:
+        raise HTTPException(409, "This job was given to a printing vendor, so the vendor declares what was printed")
+    if job["status"] not in ("draft", "in_progress"):
+        raise HTTPException(409, "This job is closed")
+    return _declare(job, current_account(request), body, request)
 
 
 class CloseBody(BaseModel):
