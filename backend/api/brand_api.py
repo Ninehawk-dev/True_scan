@@ -250,6 +250,23 @@ def list_scans(request: Request, brand_id: Optional[int] = Query(None),
     return {"total": len(rows), "scans": rows[offset:offset + limit]}
 
 
+@router.get("/api/brand/qr-checks")
+def list_qr_checks(request: Request, brand_id: Optional[int] = Query(None),
+                   limit: int = Query(20, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """People who opened the printed QR address. Kept apart from the camera scans above: a QR look is not a
+    pattern verdict, so it never counts as genuine or not verified."""
+    scope = brand_scope(request, "scans", brand_id)
+    db = get_db()
+    patterns = _brand_patterns(scope)
+    checks = sorted(db.qr_scans.find({"brand_id": scope}, {"_id": 0}), key=lambda c: c["created_at"], reverse=True)
+    return {"total": len(checks), "checks": [{
+        "id": c["id"], "created_at": _iso(c["created_at"]), "state": c.get("state", "registered"),
+        "serial": (patterns.get(c.get("pattern_id")) or {}).get("serial_number"),
+        "product": _product_name(patterns.get(c.get("pattern_id"))) if c.get("pattern_id") in patterns else None,
+        "location": c.get("location"), "location_status": c.get("location_status", "unknown"),
+    } for c in checks[offset:offset + limit]]}
+
+
 @router.get("/api/brand/scans/{vid}")
 def scan_detail(vid: int, request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "scans", brand_id)

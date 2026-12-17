@@ -245,6 +245,17 @@ export interface ScanRow {
   location_status: string;
 }
 
+/** Someone opened the printed QR address. Not a camera scan, so it has no verdict. */
+export interface QrCheckRow {
+  id: number;
+  created_at: string;
+  state: 'registered' | 'withdrawn' | 'flagged';
+  serial: string | null;
+  product: string | null;
+  location: ScanLocation | null;
+  location_status: string;
+}
+
 export interface ScanDetail extends ScanRow {
   scores: Record<'moire' | 'color' | 'correlation' | 'gradient', number | null>;
   photo_url: string | null;

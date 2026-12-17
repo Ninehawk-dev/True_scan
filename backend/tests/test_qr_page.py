@@ -68,3 +68,22 @@ def test_one_address_cannot_hammer_the_page(world, db):
     codes_seen = [_check(world, token).status_code for _ in range(auth._QR_CHECK_LIMIT + 2)]
     assert codes_seen[: auth._QR_CHECK_LIMIT] == [200] * auth._QR_CHECK_LIMIT
     assert codes_seen[auth._QR_CHECK_LIMIT :] == [429, 429]
+
+
+def test_the_brand_sees_its_own_qr_looks_apart_from_camera_scans(world, db):
+    admin, pattern, token = _label(world, db)
+    _check(world, token, lat=22.719568, lng=75.857727, accuracy_m=9, location_status="shared")
+    _check(world, token, location_status="declined")
+    out = world.client.get("/api/brand/qr-checks", headers=admin).json()
+    assert out["total"] == 2
+    newest, oldest = out["checks"]
+    assert newest["serial"] == "AC0001" and newest["state"] == "registered" and newest["location_status"] == "declined"
+    assert oldest["location"] == {"lat": 22.719568, "lng": 75.857727, "accuracy_m": 9}
+    assert world.client.get("/api/brand/scans", headers=admin).json()["total"] == 0
+
+
+def test_another_brand_cannot_see_those_qr_looks(world, db):
+    _, _, token = _label(world, db)
+    _check(world, token)
+    other = world.account("brand_admin", brand_id=world.brand("Other"))
+    assert world.client.get("/api/brand/qr-checks", headers=other).json() == {"total": 0, "checks": []}

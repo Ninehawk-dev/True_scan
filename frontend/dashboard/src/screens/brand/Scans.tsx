@@ -5,13 +5,19 @@ import { Chip, Empty, ErrorNote, Loading, PageHead, VerdictChip, useToast } from
 import { errorText, saveBlob } from '../../lib/api';
 import { formatConfidence, formatCoords, formatDateTime, formatNumber, formatShortDateTime, toCsv, todayIso, verdictLabel } from '../../lib/format';
 import { useBrandApi, useLoad } from '../../lib/hooks';
-import type { ScanDetail, ScanRow } from '../../lib/types';
+import type { QrCheckRow, ScanDetail, ScanRow } from '../../lib/types';
 
 const PAGE = 50;
 
 type ScanPage = { total: number; scans: ScanRow[] };
 
-function locationText(row: ScanRow): string {
+const QR_STATE: Record<QrCheckRow['state'], { label: string; tone: 'neutral' | 'warn' | 'bad' }> = {
+  registered: { label: 'Registered', tone: 'neutral' },
+  flagged: { label: 'Flagged', tone: 'warn' },
+  withdrawn: { label: 'Withdrawn', tone: 'bad' },
+};
+
+function locationText(row: Pick<ScanRow, 'location' | 'location_status'>): string {
   if (row.location) return formatCoords(row.location.lat, row.location.lng, row.location.accuracy_m);
   if (row.location_status === 'declined' || row.location_status === 'denied') return 'Shopper said no';
   if (row.location_status === 'timeout') return 'Phone gave no position';
@@ -76,6 +82,51 @@ function Detail({ id, onClose }: { id: number; onClose(): void }) {
           ) : null}
         </div>
       ) : null}
+    </section>
+  );
+}
+
+/** People who opened the printed QR address. Shown apart from the camera scans: a QR look has no verdict. */
+function QrChecks() {
+  const api = useBrandApi();
+  const checks = useLoad((signal) => api.get<{ total: number; checks: QrCheckRow[] }>('/api/brand/qr-checks', { limit: 20 }, signal), [api]);
+  const data = checks.data;
+  if (checks.error) return <ErrorNote message={checks.error} onRetry={checks.reload} />;
+  if (!data) return checks.loading ? <Loading /> : null;
+  return (
+    <section className="panel scroll" aria-labelledby="qr-checks-title">
+      <header>
+        <h3 id="qr-checks-title">{`Label page checks (${formatNumber(data.total)})`}</h3>
+        <span className="muted">People who opened the printed QR address. This is not the camera check, so it is not counted in the results above.</span>
+      </header>
+      {data.checks.length === 0 ? (
+        <Empty>Nobody has opened a printed QR address yet.</Empty>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Label</th>
+              <th>Page showed</th>
+              <th>Location</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.checks.map((c) => (
+              <tr key={c.id}>
+                <td>{formatShortDateTime(c.created_at)}</td>
+                <td className="mono">{c.serial ?? '—'}</td>
+                <td>
+                  <Chip tone={QR_STATE[c.state]?.tone ?? 'neutral'}>{QR_STATE[c.state]?.label ?? c.state}</Chip>
+                </td>
+                <td className={c.location ? 'mono' : 'muted'}>
+                  {c.location ? locationText(c) : <Chip tone={['declined', 'denied', 'timeout'].includes(c.location_status) ? 'warn' : 'neutral'}>{locationText(c)}</Chip>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }
@@ -253,6 +304,7 @@ export default function Scans() {
         </div>
         {selected ? <Detail id={selected} onClose={() => select(null)} /> : null}
       </div>
+      <QrChecks />
     </>
   );
 }
