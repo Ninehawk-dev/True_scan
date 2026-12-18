@@ -110,8 +110,29 @@ def generate_frequency_modulated_grating(width, height, base_freq, mod_freq, mod
     return ((grating + 1) / 2 * 255).astype(np.uint8)
 
 
+def _rng(seed, domain=0):
+    """The random stream for one part of a pattern.
+
+    seed is either a classic label's integer seed, which gives RandomState(seed + domain) exactly as
+    before (domains: 0 for the block pattern, 1000 for the colour shifts, 2000 for the grating), or a
+    colour-matrix label's eight 32-bit words (matrix_code.pattern_words, adapter A1), which give
+    RandomState(words + [domain]) so all 256 bits of the seed are used."""
+    if isinstance(seed, tuple):
+        if len(seed) != 8 or not all(isinstance(w, int) and 0 <= w < 2 ** 32 for w in seed):
+            raise ValueError("a matrix pattern seed is eight 32-bit words")
+        return np.random.RandomState(list(seed) + [domain])
+    return np.random.RandomState(seed + domain)
+
+
+def _seed_text(seed):
+    """A short printable form of either kind of seed, for logs and file names."""
+    if isinstance(seed, tuple):
+        return "m" + "".join(f"{w:08x}" for w in seed[:2])
+    return str(seed)
+
+
 def generate_prng_macro_pattern(width, height, seed, block_size=16):
-    rng = np.random.RandomState(seed)
+    rng = _rng(seed, 0)
     blocks_x = math.ceil(width / block_size)
     blocks_y = math.ceil(height / block_size)
     block_values = rng.randint(0, 256, size=(blocks_y, blocks_x)).astype(np.uint8)
@@ -120,7 +141,7 @@ def generate_prng_macro_pattern(width, height, seed, block_size=16):
 
 
 def add_rgb_perturbations(pattern_gray, seed=42, intensity=25, block_size=16):
-    rng = np.random.RandomState(seed + 1000)
+    rng = _rng(seed, 1000)
     h, w = pattern_gray.shape
     pattern_rgb = cv2.cvtColor(pattern_gray, cv2.COLOR_GRAY2RGB)
     blocks_x = (w + block_size - 1) // block_size
@@ -912,7 +933,7 @@ def generate_pattern(output_dir, seed=None, serial_number="SN-0001", pattern_siz
 
     w = h = pattern_size
 
-    grating_rng = np.random.RandomState(seed=seed + 2000)
+    grating_rng = _rng(seed, 2000)
     base_freq = 8 + grating_rng.random() * 6
     mod_freq = 1.5 + grating_rng.random() * 2.5
     mod_depth = MOD_DEPTH_MIN + grating_rng.random() * MOD_DEPTH_RANGE
@@ -928,7 +949,7 @@ def generate_pattern(output_dir, seed=None, serial_number="SN-0001", pattern_siz
     canvas = pattern_rgb
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"phone_cdp_{timestamp}_{seed}.png"
+    filename = f"phone_cdp_{timestamp}_{_seed_text(seed)}.png"
     filepath = os.path.join(output_dir, filename)
     cv2.imwrite(filepath, cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR))
 
@@ -3287,12 +3308,12 @@ def regenerate_reference(seed, block_size=BLOCK_SIZE, pattern_size=None, mod_dep
         (reference_rgb: np.ndarray H x W x 3 uint8,
          reference_gray: np.ndarray H x W uint8)
     """
-    print(f"[REGEN] Regenerating reference for seed={seed} (0x{seed:08x}) "
+    print(f"[REGEN] Regenerating reference for seed={_seed_text(seed)} "
           f"block_size={block_size} ...")
 
     w, h = (pattern_size, pattern_size) if pattern_size else PATTERN_SIZE
 
-    grating_rng = np.random.RandomState(seed=seed + 2000)
+    grating_rng = _rng(seed, 2000)
     base_freq   = 8   + grating_rng.random() * 6
     mod_freq    = 1.5 + grating_rng.random() * 2.5
     mod_depth   = MOD_DEPTH_MIN + grating_rng.random() * MOD_DEPTH_RANGE
