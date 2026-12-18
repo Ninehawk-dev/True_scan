@@ -21,6 +21,7 @@ import audit
 import authz
 import codes
 import config
+import matrix_keys
 import mfa
 from artwork import (MAX_ARTWORK_BYTES, MIN_GUTTER_MM, MIN_MARGIN_MM, MIN_QR_MM, PAPERS, PATTERN_SIZES_MM, PROOF_TOKEN, QUIET_MM,
                      build_print_pdf, build_sheet_pdf, describe_pdf, footprint_mm, sheet_defaults, sheet_layout,
@@ -311,6 +312,9 @@ class PrintJobBody(BaseModel):
     product: dict
     vendor_id: Optional[int] = None
     due_on: Optional[date] = None
+    # "NH-C1" prints red/green/blue grids instead of the two Data Matrix codes, with the pattern drawn
+    # from a keyed seed. Test-only until the print and copy tests pass: platform staff only.
+    label_format: Literal["classic", "NH-C1"] = "classic"
 
 
 def _serials(body: PrintJobBody) -> list[str]:
@@ -533,6 +537,11 @@ def create_print_job(body: PrintJobBody, request: Request, brand_id: Optional[in
         first = problems[0]
         raise HTTPException(first.status, first.detail)
     doc, vendor, product = found["doc"], found["vendor"], found["product"]
+    if body.label_format == matrix_keys.FORMAT:
+        if current_account(request)["role"] != "godmode":
+            raise HTTPException(403, "Colour-matrix labels are still being tested; only platform staff can make them")
+        if not matrix_keys.configured():
+            raise HTTPException(503, "Colour-matrix labels need MATRIX_KEYS on the server")
 
     serials = _serials(body)
     now = datetime.utcnow()
@@ -542,7 +551,7 @@ def create_print_job(body: PrintJobBody, request: Request, brand_id: Optional[in
                 "image_url": None, "cloudinary_public_id": None,
                 "notes": f"Print job {job_id}", "product": product, "brand_id": scope, "print_job_id": job_id,
                 "vendor_id": vendor["id"] if vendor else None, "status": codes.ALLOCATED, "created_at": now}
-               for pid, identity, serial in zip(ids, codes.new_codes(scope, body.quantity), serials)]
+               for pid, identity, serial in zip(ids, codes.new_codes(scope, body.quantity, body.label_format), serials)]
     try:
         codes.insert_many(records)
     except RuntimeError as exc:
@@ -551,7 +560,7 @@ def create_print_job(body: PrintJobBody, request: Request, brand_id: Optional[in
     job = {"id": job_id, "brand_id": scope, "name": body.name, "config_id": body.config_id, "config_name": doc["name"],
            "quantity": body.quantity, "per_file": body.per_file, "product": product, "serials": serials, "pattern_ids": ids,
            "vendor_id": vendor["id"] if vendor else None, "vendor_name": vendor["name"] if vendor else None,
-           "press_id": None, "press_name": None, "legacy": False,
+           "press_id": None, "press_name": None, "legacy": False, "label_format": body.label_format,
            "due_on": body.due_on.isoformat() if body.due_on else None,
            "status": "offered" if vendor else "draft", "downloads": [], "declarations": [],
            "created_at": now, "created_by": who}

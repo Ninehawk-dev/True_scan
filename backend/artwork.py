@@ -19,6 +19,8 @@ from reportlab.pdfgen import canvas as rl_canvas
 
 import config
 import dm_color_config
+import matrix_keys
+import matrix_label
 import seam_band
 from cdp_engine import calculate_auth_block_layout, generate_cropped_dm, generate_pattern, split_seed_for_dm
 
@@ -329,6 +331,40 @@ def draw_secure_code(c: rl_canvas.Canvas, seed: int, pattern_png: str, left_pt: 
     draw_dm(rot, rx, ry, rw, rh, (right_dm_mods[1], right_dm_mods[0]), "right")
 
 
+def draw_matrix_code(c: rl_canvas.Canvas, grids, pattern_png: str, left_pt: float, bottom_pt: float, size_mm: float) -> None:
+    """Draw one colour-matrix SecureCode (NH-C1) with its bottom-left corner at (left_pt, bottom_pt):
+    the pattern, and both grid blocks as solid-ink vector rects (see matrix_label)."""
+    scale = (size_mm * mm) / matrix_label.PATTERN_PX
+    auth = matrix_label.AUTH_PX
+    px, py, pw, ph = matrix_label.PATTERN_RECT
+    c.drawImage(ImageReader(pattern_png), left_pt + px * scale, bottom_pt + (auth - py - ph) * scale,
+                width=pw * scale, height=ph * scale)
+    size = matrix_label.MODULE_PX
+    inks = {(x, y): ink for x, y, ink in matrix_label.modules(*grids)}
+    # Neighbours in a row with the same ink are drawn as one rect: no hairline seams between them.
+    for y in sorted({y for _, y in inks}):
+        row = sorted(x for x, yy in inks if yy == y)
+        start = prev = row[0]
+        for x in row[1:] + [None]:
+            if x is not None and x == prev + size and inks[(x, y)] == inks[(start, y)]:
+                prev = x
+                continue
+            c.setFillColorCMYK(*matrix_label.CMYK[inks[(start, y)]])
+            c.rect(left_pt + start * scale, bottom_pt + (auth - y - size) * scale,
+                   (prev - start + size) * scale, size * scale, stroke=0, fill=1)
+            if x is not None:
+                start = prev = x
+
+
+def draw_code(c: rl_canvas.Canvas, pattern: dict, pattern_png: str, left_pt: float, bottom_pt: float, size_mm: float) -> None:
+    """Draw a label's SecureCode in whichever form the label was issued: classic or colour matrix."""
+    if matrix_keys.is_matrix(pattern):
+        draw_matrix_code(c, matrix_keys.grids(int(pattern["seed"]), pattern["matrix_key_version"]),
+                         pattern_png, left_pt, bottom_pt, size_mm)
+    else:
+        draw_secure_code(c, pattern["seed"], pattern_png, left_pt, bottom_pt, size_mm)
+
+
 def _overlay_page(page: PageObject, placement: dict, pattern: dict, pattern_png: str) -> PageObject:
     """A transparent page, the same size as `page`, carrying one SecureCode at the placement."""
     media_w, media_h = float(page.mediabox.width), float(page.mediabox.height)
@@ -347,7 +383,7 @@ def _overlay_page(page: PageObject, placement: dict, pattern: dict, pattern_png:
     if backing:
         c.setFillColorCMYK(0, 0, 0, 0)  # paper white: knocks out the artwork under the code
         c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
-    draw_secure_code(c, pattern["seed"], pattern_png, -code_pt / 2, -code_pt / 2, size_mm)
+    draw_code(c, pattern, pattern_png, -code_pt / 2, -code_pt / 2, size_mm)
     c.restoreState()
 
     qr = placement.get("qr")
@@ -374,8 +410,11 @@ def _overlay_page(page: PageObject, placement: dict, pattern: dict, pattern_png:
 
 
 def _pattern_png(workdir: str, pattern: dict) -> str:
-    """Rebuild a label's pattern image from its seed (the image is deterministic, so it isn't stored)."""
-    result = generate_pattern(output_dir=workdir, seed=pattern["seed"], serial_number=pattern.get("serial_number", ""),
+    """Rebuild a label's pattern image from its seed (the image is deterministic, so it isn't stored).
+    A colour-matrix label's pattern comes from its keyed matrix seed, not from the label ID."""
+    seed = (matrix_keys.pattern_seed(int(pattern["seed"]), pattern["matrix_key_version"])
+            if matrix_keys.is_matrix(pattern) else pattern["seed"])
+    result = generate_pattern(output_dir=workdir, seed=seed, serial_number=pattern.get("serial_number", ""),
                               pattern_size=pattern.get("pattern_size", 512), block_size=pattern.get("block_size", 16))
     return result["filepath"]
 
@@ -444,7 +483,7 @@ def build_sheet_pdf(artwork_path: str, placement: dict, sheet: dict, patterns: I
                 if backing:
                     c.setFillColorCMYK(0, 0, 0, 0)
                     c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
-                draw_secure_code(c, pattern["seed"], png, -code_pt / 2, -code_pt / 2, size_mm)
+                draw_code(c, pattern, png, -code_pt / 2, -code_pt / 2, size_mm)
                 c.restoreState()
                 if placement.get("qr"):
                     qr = placement["qr"]

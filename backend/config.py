@@ -111,6 +111,13 @@ def verify_address_is_test() -> bool:
 # label already printed unreadable, so leave it unset to keep the built-in key.
 CDP_FEISTEL_KEY = os.environ.get("CDP_FEISTEL_KEY", "").strip()
 
+# Keys for colour-matrix labels, newest last: "1:<base64 of 32 bytes>,2:<...>". The version (1-15) is
+# printed in every label's grids, so the server picks the right key before it knows anything else.
+# The pattern of such a label is drawn from a seed made under this key: without it nobody can draw
+# the pattern again, and losing it makes those labels unverifiable. Unset in production: no colour-
+# matrix labels can be made (classic labels are unaffected).
+MATRIX_KEYS = os.environ.get("MATRIX_KEYS", "").strip()
+
 # Where audit anchors are appended (see audit.py). A WORM bucket replaces this later.
 AUDIT_ANCHOR_FILE = os.environ.get("AUDIT_ANCHOR_FILE", os.path.join(DATA_DIR, "audit_anchors.log"))
 
@@ -128,21 +135,33 @@ def _dev_keys() -> dict:
     import json
     import secrets
     path = os.path.join(DATA_DIR, "dev_keys.json")
+    keys = {}
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    keys = {"master": base64.b64encode(secrets.token_bytes(32)).decode(),
-            "lookup": "v1:" + base64.b64encode(secrets.token_bytes(32)).decode()}
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(keys, f)
+            keys = json.load(f)
+    missing = {"master": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
+               "lookup": lambda: "v1:" + base64.b64encode(secrets.token_bytes(32)).decode(),
+               "matrix": lambda: "1:" + base64.b64encode(secrets.token_bytes(32)).decode()}
+    added = False
+    for name, make in missing.items():
+        if name not in keys:
+            keys[name] = make()
+            added = True
+    if added:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(keys, f)
     return keys
 
 
 def validate() -> list[str]:
     """Check the environment at startup. Returns warnings; raises RuntimeError in production
     when something the server cannot run safely without is missing."""
-    global TRUESCAN_MASTER_KEY, LOOKUP_HMAC_KEYS
+    global TRUESCAN_MASTER_KEY, LOOKUP_HMAC_KEYS, MATRIX_KEYS
     problems, warnings_ = [], []
+    if not IS_PRODUCTION and not MATRIX_KEYS:
+        MATRIX_KEYS = _dev_keys()["matrix"]
+    elif IS_PRODUCTION and not MATRIX_KEYS:
+        warnings_.append("MATRIX_KEYS is not set: colour-matrix labels can't be made or verified")
     if IS_PRODUCTION:
         if not MONGODB_URI:
             problems.append("MONGODB_URI is not set")

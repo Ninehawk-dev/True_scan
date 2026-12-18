@@ -93,15 +93,35 @@ def protect(brand_id: Optional[int], seed: int, token: Optional[str] = None) -> 
     return fields
 
 
-def new_codes(brand_id: Optional[int], count: int) -> list[dict]:
+def new_codes(brand_id: Optional[int], count: int, label_format: str = "classic") -> list[dict]:
     """`count` fresh identities, ready to merge into pattern records. Each dict holds the stored
-    fields plus the generation settings; none carries the readable seed or token."""
+    fields plus the generation settings; none carries the readable seed or token.
+
+    For a colour-matrix label ("NH-C1") the 31-bit seed is the label ID printed in the grids, and the
+    pattern is drawn from the keyed matrix seed instead; the record keeps the key version and a keyed
+    hash of that seed, so a scan can check it rebuilt the same one."""
+    import matrix_keys
+    version = matrix_keys.current_version() if label_format == matrix_keys.FORMAT else None
     out = []
     for seed in _unused_seeds(count):
-        out.append({**protect(brand_id, seed, new_token()),
-                    "pattern_size": DEFAULT_PATTERN_SIZE, "block_size": DEFAULT_BLOCK_SIZE,
-                    "engine_version": engine_version()})
+        record = {**protect(brand_id, seed, new_token()),
+                  "pattern_size": DEFAULT_PATTERN_SIZE, "block_size": DEFAULT_BLOCK_SIZE,
+                  "engine_version": engine_version()}
+        if version is not None:
+            record.update(label_format=matrix_keys.FORMAT, matrix_key_version=version,
+                          matrix_seed_hash=matrix_seed_hash(matrix_keys.seed_for(seed, version)))
+        out.append(record)
     return out
+
+
+def matrix_seed_hash(matrix_seed: bytes) -> str:
+    return crypto.blind_index("matrix", matrix_seed.hex())
+
+
+def matrix_seed_matches(pattern: dict, matrix_seed: bytes) -> bool:
+    """Whether a rebuilt matrix seed is the one this record was issued with."""
+    stored = pattern.get("matrix_seed_hash")
+    return bool(stored) and stored in crypto.blind_indexes("matrix", matrix_seed.hex())
 
 
 # ── Reading codes ─────────────────────────────────────────────────────────

@@ -18,6 +18,7 @@ os.environ["DEV_DB"] = ""
 os.environ["TRUSTED_PROXY_HOPS"] = "0"
 os.environ["TRUESCAN_MASTER_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
 os.environ["LOOKUP_HMAC_KEYS"] = "v1:" + base64.b64encode(secrets.token_bytes(32)).decode()
+os.environ["MATRIX_KEYS"] = "1:" + base64.b64encode(secrets.token_bytes(32)).decode()
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -54,6 +55,7 @@ def db(tmp_path):
     """A fresh database with the app's indexes, and fresh keys."""
     config.TRUESCAN_MASTER_KEY = base64.b64encode(secrets.token_bytes(32)).decode()
     config.LOOKUP_HMAC_KEYS = "v1:" + base64.b64encode(secrets.token_bytes(32)).decode()
+    config.MATRIX_KEYS = "1:" + base64.b64encode(secrets.token_bytes(32)).decode()
     config.AUDIT_ANCHOR_FILE = str(tmp_path / "anchors.log")
     crypto.reset()
     audit.set_exporter(None)

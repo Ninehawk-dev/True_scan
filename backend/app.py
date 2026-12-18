@@ -21,6 +21,7 @@ import dm_color_config
 import cdp_engine
 import codes
 import crypto
+import matrix_keys
 import migration
 import observability
 import published_model
@@ -237,13 +238,22 @@ def create_pattern(data: PatternCreate):
     }
 
 
+def _classic_only(p: dict) -> None:
+    """The old single-label designs draw Data Matrix codes; a colour-matrix label has none."""
+    if matrix_keys.is_matrix(p):
+        raise HTTPException(409, "This is a colour-matrix label: use its label run file, or the pattern + grids PNG or PDF")
+
+
 def pattern_image_url(p: dict) -> str:
     """The label's pattern image. Bulk print-job labels are created without one; the image is
-    deterministic from the seed, so it is generated and stored the first time it's needed."""
+    deterministic from the seed, so it is generated and stored the first time it's needed.
+    A colour-matrix label's pattern comes from its keyed matrix seed."""
     if p.get("image_url"):
         return p["image_url"]
+    seed = (matrix_keys.pattern_seed(codes.seed_of(p), p["matrix_key_version"])
+            if matrix_keys.is_matrix(p) else codes.seed_of(p))
     result = generate_pattern(
-        output_dir=config.PATTERNS_DIR, seed=codes.seed_of(p),
+        output_dir=config.PATTERNS_DIR, seed=seed,
         serial_number=p.get("serial_number", ""), pattern_size=p.get("pattern_size", 512),
         block_size=p.get("block_size", 16))
     try:
@@ -358,6 +368,7 @@ def download_pattern_label_pdf(
     if not p:
         raise HTTPException(404, "Pattern not found")
 
+    _classic_only(p)
     # Render the label PNG background in-process, without OpenCV Auth Block.
     tmp_label_name, extra, tmp_img_name = _render_label_png_file(p, 512, pdf_mode=True)
     qr_x1, qr_y1, qr_w_found, qr_h_found, layout_px = extra
@@ -775,6 +786,7 @@ def download_pattern_label_png(
     if not p:
         raise HTTPException(404, "Pattern not found")
 
+    _classic_only(p)
     out_path = _render_label_png_file(p, size_px)
     png_filename = f"{p['serial_number']}_label.png"
     return FileResponse(out_path, media_type="image/png",
@@ -813,6 +825,19 @@ def download_pattern_auth_block_png(
         pass
     if pat_bgr is None:
         raise HTTPException(500, "Failed to load pattern image")
+    if matrix_keys.is_matrix(p):
+        import matrix_label
+        block = matrix_label.render_auth_block(*matrix_keys.grids(codes.seed_of(p), p["matrix_key_version"]),
+                                               cv2.cvtColor(pat_bgr, cv2.COLOR_BGR2RGB))
+        side = round(matrix_label.AUTH_PX * size_px / matrix_label.PATTERN_PX)
+        if side != block.shape[0]:
+            block = cv2.resize(block, (side, side), interpolation=cv2.INTER_AREA if side < block.shape[0] else cv2.INTER_NEAREST)
+        tmp_out = tempfile.NamedTemporaryFile(suffix=".png", delete=False, dir=config.DATA_DIR)
+        tmp_out.close()
+        from PIL import Image as PILImage
+        PILImage.fromarray(block).save(tmp_out.name, dpi=(300, 300))
+        return FileResponse(tmp_out.name, media_type="image/png",
+                            filename=f"{p['serial_number']}_pattern_grids.png")
     pat_bgr = cv2.resize(pat_bgr, (size_px, size_px), interpolation=cv2.INTER_AREA)
 
     quiet_px = int(0.5 * size_px / 7.5)
@@ -865,6 +890,23 @@ def download_pattern_auth_block_pdf(
     tmp_img = tempfile.NamedTemporaryFile(suffix=".png", delete=False, dir=config.DATA_DIR)
     tmp_img.close()
     download_from_cloudinary(pattern_image_url(p), tmp_img.name)
+
+    if matrix_keys.is_matrix(p):
+        import artwork
+        import matrix_label
+        block_pt = matrix_label.AUTH_PX * (size_mm * mm) / matrix_label.PATTERN_PX
+        tmp_pdf = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False, dir=config.DATA_DIR)
+        tmp_pdf.close()
+        c = canvas.Canvas(tmp_pdf.name, pagesize=A4)
+        artwork.draw_matrix_code(c, matrix_keys.grids(codes.seed_of(p), p["matrix_key_version"]), tmp_img.name,
+                                 (A4[0] - block_pt) / 2, (A4[1] - block_pt) / 2, size_mm)
+        c.save()
+        try:
+            os.remove(tmp_img.name)
+        except OSError:
+            pass
+        return FileResponse(tmp_pdf.name, media_type="application/pdf",
+                            filename=f"{p['serial_number']}_pattern_grids_{size_mm}mm.pdf")
 
     share_a, share_b = split_seed_for_dm(codes.seed_of(p))
     top_dm_img, top_dm_mods = generate_cropped_dm(share_a)
