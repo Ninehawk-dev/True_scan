@@ -56,6 +56,18 @@ def test_layout_matches_the_engineering_guide_fixtures():
         "738f0e4c9c056e860234dd19cf0c8d205533ac733509eac5ee585e0eccf1ff7f"
 
 
+def test_colour_profile_uses_the_guide_tables_under_its_own_name():
+    # NH-C1 crosses exactly where the guide's NH-T1 does; only the name in the bytes differs.
+    a1, a2 = [[-1, 1], [0, -1]], [[0, -1], [1, 1]]
+    assert intersections(a1, a2, matrix_core.NH_C1) == intersections(a1, a2, NH_T1_FIXTURE)
+    assert serialize(a1, a2, matrix_core.NH_C1) == b"NH-C1" + serialize(a1, a2, NH_T1_FIXTURE)[5:]
+    # Red on the top wall meets green on the right wall (both depth 1); two reds never meet.
+    assert intersections([[matrix_core.RED]], [[matrix_core.GREEN]], matrix_core.NH_C1) == ((0, 0, 0, 1),)
+    assert intersections([[matrix_core.RED]], [[matrix_core.RED]], matrix_core.NH_C1) == ()
+    seed = derive_seed(a1, a2, KEY, matrix_core.NH_C1)
+    assert seed == hmac.new(KEY, serialize(a1, a2, matrix_core.NH_C1), hashlib.sha256).digest()
+
+
 def test_same_points_but_different_grids_give_different_seeds():
     # Dark meets dark and light meets light: neither pair crosses, so both have no points.
     dark, light = ([[1, 1]], [[1, 1]]), ([[0, 0]], [[0, 0]])

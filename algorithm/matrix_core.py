@@ -71,6 +71,18 @@ NH_B1 = Profile(
     depth2={0: 2, 1: 1},
 )
 
+# Colour profile for the printed R/G/B grids: red = -1, green = 0, blue = +1. The depth tables are the
+# engineering guide's (red meets green, green meets blue, blue meets red). Named NH-C1, not NH-T1,
+# because the seed is a keyed HMAC rather than the guide's plain SHA-256 test digest.
+RED, GREEN, BLUE = -1, 0, 1
+NH_C1 = Profile(
+    name="NH-C1",
+    values=(RED, GREEN, BLUE),
+    codes={RED: 0x00, GREEN: 0x01, BLUE: 0x02},
+    depth1={RED: 1, GREEN: 2, BLUE: 3},
+    depth2={RED: 3, GREEN: 1, BLUE: 2},
+)
+
 
 def validate_grids(m1: Grid, m2: Grid, profile: Profile = NH_B1) -> tuple[int, int, int]:
     """Check both grids and return (Y, X, Z). Raises ValueError on anything that isn't a clean grid."""
