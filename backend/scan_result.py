@@ -43,3 +43,10 @@ def decide(pattern: Optional[dict], engine_verdict: str, prior_scans: int = 0) -
     if engine_verdict == "AUTHENTIC":
         return {"state": REGISTERED, "verdict": "AUTHENTIC", "decided_by": None, "many_checks": many}
     return {"state": NOT_CONFIRMED, "verdict": engine_verdict, "decided_by": None, "many_checks": many}
+
+
+def colour_missing() -> dict:
+    """A colour-matrix label whose grids show no colour, as a black-and-white copy would. The label
+    can't be read, so no code is named, and the shopper is told the scan could not be confirmed."""
+    return {"state": NOT_CONFIRMED, "verdict": "SUSPICIOUS",
+            "decided_by": "colour grids carry no colour", "many_checks": False}

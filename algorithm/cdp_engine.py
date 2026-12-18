@@ -792,7 +792,11 @@ def align_crop_by_dm_corners(image, raw_results, debug=None):
 
     print(f"[STEP2B] _order OK: top area={_quad_area(top_quad):.0f}px²  "
           f"right area={_quad_area(right_quad):.0f}px²")
+    _log_local_axes(top, right, ur, ud)
+    return align_crop_from_quads(image, top_quad, right_quad, debug=debug)
 
+
+def _log_local_axes(top, right, ur, ud):
     # ── [STEP2B-LOCAL] Diagnostic: does the global axis assign corners the same  ──
     # ── way as each DM's own local orientation?  Pure logging — no logic change. ──
     def _corner_indices_under(q, ur_ax, ud_ax):
@@ -850,6 +854,17 @@ def align_crop_by_dm_corners(image, raw_results, debug=None):
               "  ".join(f"{_SLOT[s]}=({_lo[s][0]:.0f},{_lo[s][1]:.0f})"
                         for s in range(4)))
     # ── end [STEP2B-LOCAL] ────────────────────────────────────────────────────────
+
+
+def align_crop_from_quads(image, top_quad, right_quad, debug=None):
+    """Warp the photo straight to the canonical PATTERN_SIZE crop from the two code blocks' corners.
+
+    top_quad / right_quad: 4 x 2 image points each, ordered TL, TR, BR, BL in the label's own frame.
+    Both classic Data Matrix labels and colour-matrix labels put their blocks at the same canonical
+    places, so one homography serves both. Returns (crop_bgr, True) or (None, False)."""
+    out_w, out_h = PATTERN_SIZE
+    top_quad = np.float32(top_quad)
+    right_quad = np.float32(right_quad)
 
     # Canonical DM corners expressed in the PATTERN frame ([0,PATTERN_SIZE]).
     def _to_pat(X, Y):
@@ -2428,6 +2443,12 @@ def _default_pattern_lookup(seed):
 # The server sets this to a function (seed -> pattern record or None).
 PATTERN_LOOKUP = _default_pattern_lookup
 
+# Colour-matrix labels (NH-C1). The engine never reads keys or config itself; the server sets:
+#   MATRIX_KEY_LOOKUP(version) -> key bytes or None
+#   MATRIX_SEED_CHECK(pattern record, 32-byte seed) -> True when the record's stored seed hash matches
+MATRIX_KEY_LOOKUP = lambda version: None  # noqa: E731
+MATRIX_SEED_CHECK = None
+
 # Standard RFC 4648 Base32 alphabet  (uppercase A-Z  +  digits 2-7)
 _B32_ALPHA: str = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
 _B32_IDX: dict = {c: i for i, c in enumerate(_B32_ALPHA)}
@@ -3332,6 +3353,106 @@ def regenerate_reference(seed, block_size=BLOCK_SIZE, pattern_size=None, mod_dep
     return pattern_rgb, reference_gray
 
 
+def _matrix_answer(status, ts, uploads_dir, info, aligned=None, detection=None, retake=False):
+    """An early answer for a colour-matrix photo that stops before the pattern is scored.
+
+    Grids unreadable -> a retake; colours missing or the grids not matching any issued label ->
+    not registered / not confirmed (decided by the server from matrix.status). Never a match."""
+    aligned_filename = None
+    if aligned is not None:
+        aligned_filename = f"aligned_{ts}.png"
+        cv2.imwrite(os.path.join(uploads_dir, aligned_filename), aligned)
+    return {
+        "verdict":            "SUSPICIOUS" if retake else "COUNTERFEIT",
+        "confidence":         0.0,
+        "seed_recovered":     None,
+        "scores":             {"moire": 0.0, "color": 0.0, "correlation": 0.0, "gradient": 0.0},
+        "weights":            {"moire": WEIGHT_MOIRE, "color": WEIGHT_COLOR,
+                               "correlation": WEIGHT_CORRELATION, "gradient": WEIGHT_GRADIENT},
+        "dm_diagnostic":      {},
+        "label_format":       "NH-C1",
+        "matrix":             dict(info, status=status),
+        "roi_filename":       None,
+        "reference_filename": None,
+        "aligned_filename":   aligned_filename,
+        "detection_filename": detection,
+        "align_method":       "matrix_corners" if aligned is not None else None,
+        "retake_requested":   retake,
+        "retake_reasons":     ["grid_unreadable"] if retake else [],
+    }
+
+
+def _matrix_front(captured_bgr, ts, uploads_dir):
+    """Step 1 for colour-matrix labels: read the grids, align by their corners, check the issue.
+
+    Returns None when the photo holds no colour grids (the classic reader takes over), a finished
+    answer dict under "answer", or the pieces the shared scoring steps need."""
+    import matrix_code
+    import matrix_reader
+
+    try:
+        read = matrix_reader.read_grids(captured_bgr)
+    except matrix_code.MatrixReadError as exc:
+        if exc.reason == "not_found":
+            return None
+        print(f"[MATRIX] grids found but {exc.reason}: {exc.detail}")
+        return {"answer": _matrix_answer(exc.reason, ts, uploads_dir, {"detail": exc.detail})}
+
+    info = {"px_per_cell": round(read.px_per_cell, 2), "weak": len(read.weak), "unread": read.unread,
+            "pilot_mismatch": read.pilot_mismatch, "corner_error": round(read.corner_error, 3),
+            "chroma_separation": round(read.chroma_separation, 3)}
+    print(f"[MATRIX] grids read: {info}")
+
+    dbg_align = {}
+    aligned, ok = align_crop_from_quads(captured_bgr, read.top_quad, read.right_quad, debug=dbg_align)
+    detection = f"detection_{ts}.png"
+    try:
+        cv2.imwrite(os.path.join(uploads_dir, detection), _draw_alignment_overlay(captured_bgr, dbg_align))
+    except Exception as _e:
+        print(f"[MATRIX] detection overlay failed ({_e})")
+        detection = None
+    if not ok:
+        return {"answer": _matrix_answer("align_failed", ts, uploads_dir, info, detection=detection, retake=True)}
+
+    def stop(status, retake=False):
+        return {"answer": _matrix_answer(status, ts, uploads_dir, info, aligned, detection, retake)}
+
+    try:
+        decoded = matrix_code.decode_grids(read.m1, read.m2, MATRIX_KEY_LOOKUP, read.weak)
+    except matrix_code.MatrixReadError as exc:
+        print(f"[MATRIX] decode: {exc.reason} {exc.detail}")
+        return stop(exc.reason, retake=exc.reason == "uncorrectable")
+    info.update(corrected=decoded.corrected, erasures=decoded.erasures, cells_wrong=decoded.cells_wrong,
+                key_version=decoded.key_version)
+
+    pattern = PATTERN_LOOKUP(decoded.label_id)
+    if not pattern:
+        answer = stop("unknown_id")
+        answer["answer"]["seed_recovered"] = decoded.label_id     # the server finds nothing either
+        return answer
+    if pattern.get("label_format") != "NH-C1":
+        return stop("format_mismatch")
+    if int(pattern.get("matrix_key_version") or 0) != decoded.key_version:
+        return stop("key_mismatch")
+    key = MATRIX_KEY_LOOKUP(decoded.key_version)
+    seed_bytes = matrix_code.matrix_seed(decoded.m1, decoded.m2, key)
+    if MATRIX_SEED_CHECK is not None and not MATRIX_SEED_CHECK(pattern, seed_bytes):
+        return stop("seed_mismatch")
+
+    info["status"] = "ok"
+    info["points"] = [list(p) for p in matrix_code.points(decoded.m1, decoded.m2)]
+    return {
+        "label_id":     decoded.label_id,
+        "ref_seed":     matrix_code.pattern_words(seed_bytes),
+        "block_size":   int(pattern.get("block_size", BLOCK_SIZE)),
+        "pattern_size": int(pattern["pattern_size"]) if pattern.get("pattern_size") else None,
+        "aligned":      aligned,
+        "dbg_align":    dbg_align,
+        "detection":    detection,
+        "info":         info,
+    }
+
+
 def verify_pattern(captured_path, uploads_dir="uploads"):
     """
     New verify_pattern (Step 4).
@@ -3394,126 +3515,165 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
         }
     print(f"[VERIFY] Shape: {captured_bgr.shape}")
 
-    # Step 1 - Seed recovery from DMs on the full image
-    print("[VERIFY] === STEP 1: DM Detection & Seed Recovery ===")
-    seed, dm_diagnostic = extract_seed_from_image(captured_bgr)
+    # Step 0 - Colour-matrix labels (NH-C1): their grids are read first. A photo with no colour grids
+    # (every classic label) goes on to the Data Matrix steps below exactly as before.
+    _mx = _matrix_front(captured_bgr, ts, uploads_dir)
+    if _mx is not None and "answer" in _mx:
+        return _mx["answer"]
 
-    if seed is None:
-        print(f"[VERIFY] Seed recovery failed: {dm_diagnostic.get('failure_reason')}")
-        return {
-            "verdict":       "UNABLE_TO_VERIFY",
-            "error":         "DM decode failed",
-            "dm_diagnostic": dm_diagnostic,
-        }
+    if _mx is None:
+        # Step 1 - Seed recovery from DMs on the full image
+        print("[VERIFY] === STEP 1: DM Detection & Seed Recovery ===")
+        seed, dm_diagnostic = extract_seed_from_image(captured_bgr)
 
-    # Step 1b - Resolve the block_size this seed was generated with.
-    # The DataMatrix payload only encodes the seed, not block_size, but the
-    # reference MUST be regenerated at the same block_size used at generation
-    # time (otherwise the PRNG/color field is a different random pattern — see
-    # regenerate_reference). Look it up in the DB by seed; fall back to the
-    # BLOCK_SIZE default only when no matching pattern is registered.
-    block_size = BLOCK_SIZE
-    pattern_size = None
-    try:
-        _p = PATTERN_LOOKUP(seed)
-        if _p:
-            block_size   = int(_p.get("block_size", BLOCK_SIZE))
-            pattern_size = int(_p["pattern_size"]) if _p.get("pattern_size") else None
-            print(f"[VERIFY] Pattern params from DB: block_size={block_size}, "
-                  f"pattern_size={pattern_size}")
-        else:
-            print(f"[VERIFY] No registered pattern for seed={seed}; "
-                  f"using default block_size={block_size}")
-    except Exception as _e:
-        print(f"[VERIFY] block_size lookup failed ({_e}); using default block_size={block_size}")
+        if seed is None:
+            print(f"[VERIFY] Seed recovery failed: {dm_diagnostic.get('failure_reason')}")
+            return {
+                "verdict":       "UNABLE_TO_VERIFY",
+                "error":         "DM decode failed",
+                "dm_diagnostic": dm_diagnostic,
+            }
 
-    # Step 2 - Pattern ROI via detect_and_crop_pattern.
-    # Pass the DM decode results from Step 1 directly so the cropper does NOT
-    # need to run a second decode pass on the flattened label.  With smaller
-    # 8x18 symbols the second decode frequently fails on the warped image even
-    # when Step 1 succeeded on the full-resolution frame.
-    print("[VERIFY] === STEP 2: Pattern ROI Extraction (card-flatten + DM geometry) ===")
-    crop_result = detect_and_crop_pattern(
-        captured_bgr,
-        dm_results_raw=dm_diagnostic.get("raw_results"),
-        dm_shrink_used=dm_diagnostic.get("shrink_used", 1),
-        seed=seed,
-        debug_image_name=os.path.splitext(os.path.basename(captured_path))[0],
-        block_size=block_size,
-    )
+        # Step 1b - Resolve the block_size this seed was generated with.
+        # The DataMatrix payload only encodes the seed, not block_size, but the
+        # reference MUST be regenerated at the same block_size used at generation
+        # time (otherwise the PRNG/color field is a different random pattern — see
+        # regenerate_reference). Look it up in the DB by seed; fall back to the
+        # BLOCK_SIZE default only when no matching pattern is registered.
+        block_size = BLOCK_SIZE
+        pattern_size = None
+        try:
+            _p = PATTERN_LOOKUP(seed)
+            if _p:
+                block_size   = int(_p.get("block_size", BLOCK_SIZE))
+                pattern_size = int(_p["pattern_size"]) if _p.get("pattern_size") else None
+                print(f"[VERIFY] Pattern params from DB: block_size={block_size}, "
+                      f"pattern_size={pattern_size}")
+            else:
+                print(f"[VERIFY] No registered pattern for seed={seed}; "
+                      f"using default block_size={block_size}")
+        except Exception as _e:
+            print(f"[VERIFY] block_size lookup failed ({_e}); using default block_size={block_size}")
 
-    roi_bgr = crop_result[0] if crop_result[2] else None
-    if roi_bgr is None:
-        print("[VERIFY] ROI extraction failed.")
-        return {
-            "verdict":       "UNABLE_TO_VERIFY",
-            "error":         "Pattern ROI extraction failed — could not locate/decode DMs after label flattening",
-            "dm_diagnostic": dm_diagnostic,
-        }
-
-    # Step 2b - ALIGN-THEN-CROP via the two DataMatrix codes' EXACT corners.
-    # The rough crop above uses only the 2 DM centers (a similarity transform) and
-    # cannot undo perspective warp. libdmtx gives each DM's precise perspective
-    # corners (fit2raw); their 8 corners -> one homography that warps the full
-    # photo straight to the canonical pattern (alignment + crop in one resampling).
-    # Falls back to the DM rough crop if either DM can't be cornered.
-    print("[VERIFY] === STEP 2b: Align-then-Crop via DM corners ===")
-    print("[VERIFY] Step 2b reusing Step 1 zxing-cpp corners (no re-decode)")
-    aligned_roi, fid_ok, dbg_align = None, False, {}
-    try:
-        aligned_roi, fid_ok = align_crop_by_dm_corners(
-            captured_bgr, dm_diagnostic["raw_results"], debug=dbg_align
+        # Step 2 - Pattern ROI via detect_and_crop_pattern.
+        # Pass the DM decode results from Step 1 directly so the cropper does NOT
+        # need to run a second decode pass on the flattened label.  With smaller
+        # 8x18 symbols the second decode frequently fails on the warped image even
+        # when Step 1 succeeded on the full-resolution frame.
+        print("[VERIFY] === STEP 2: Pattern ROI Extraction (card-flatten + DM geometry) ===")
+        crop_result = detect_and_crop_pattern(
+            captured_bgr,
+            dm_results_raw=dm_diagnostic.get("raw_results"),
+            dm_shrink_used=dm_diagnostic.get("shrink_used", 1),
+            seed=seed,
+            debug_image_name=os.path.splitext(os.path.basename(captured_path))[0],
+            block_size=block_size,
         )
-    except Exception as _e:
-        print(f"[VERIFY] DM-corner align error ({_e}) -> Layer 3 fallback")
-        aligned_roi, fid_ok = None, False
-    _step2b_layer3_fallback = False
-    _skip_fine_align = False
-    _fa_applied = False
-    _fa_n  = 0
-    _fa_dx = 0.0
-    _fa_dy = 0.0
-    _fa_debug = {}   # always defined; populated by Step 2c or by overlay re-detection
-    if fid_ok:
-        rough_crop_512 = aligned_roi
-        # Step 2b+: crop-space correction homography from fiducial detections in the
-        # rough crop.  Applied as a second warp on the 512×512 crop (not on the
-        # camera image), so extrapolation instability from DM-corner mixing is avoided.
-        print("[VERIFY] === STEP 2b+: Refine homography with fiducial correspondences ===")
-        _H_rough = dbg_align.get('H')
-        _src_dm  = dbg_align.get('src')
-        _dst_dm  = dbg_align.get('dst')
+
+        roi_bgr = crop_result[0] if crop_result[2] else None
+        if roi_bgr is None:
+            print("[VERIFY] ROI extraction failed.")
+            return {
+                "verdict":       "UNABLE_TO_VERIFY",
+                "error":         "Pattern ROI extraction failed — could not locate/decode DMs after label flattening",
+                "dm_diagnostic": dm_diagnostic,
+            }
+
+        # Step 2b - ALIGN-THEN-CROP via the two DataMatrix codes' EXACT corners.
+        # The rough crop above uses only the 2 DM centers (a similarity transform) and
+        # cannot undo perspective warp. libdmtx gives each DM's precise perspective
+        # corners (fit2raw); their 8 corners -> one homography that warps the full
+        # photo straight to the canonical pattern (alignment + crop in one resampling).
+        # Falls back to the DM rough crop if either DM can't be cornered.
+        print("[VERIFY] === STEP 2b: Align-then-Crop via DM corners ===")
+        print("[VERIFY] Step 2b reusing Step 1 zxing-cpp corners (no re-decode)")
+        aligned_roi, fid_ok, dbg_align = None, False, {}
+        try:
+            aligned_roi, fid_ok = align_crop_by_dm_corners(
+                captured_bgr, dm_diagnostic["raw_results"], debug=dbg_align
+            )
+        except Exception as _e:
+            print(f"[VERIFY] DM-corner align error ({_e}) -> Layer 3 fallback")
+            aligned_roi, fid_ok = None, False
+        _step2b_layer3_fallback = False
+        _skip_fine_align = False
+        _fa_applied = False
+        _fa_n  = 0
+        _fa_dx = 0.0
+        _fa_dy = 0.0
+        _fa_debug = {}   # always defined; populated by Step 2c or by overlay re-detection
+        if fid_ok:
+            rough_crop_512 = aligned_roi
+            # Step 2b+: crop-space correction homography from fiducial detections in the
+            # rough crop.  Applied as a second warp on the 512×512 crop (not on the
+            # camera image), so extrapolation instability from DM-corner mixing is avoided.
+            print("[VERIFY] === STEP 2b+: Refine homography with fiducial correspondences ===")
+            _H_rough = dbg_align.get('H')
+            _src_dm  = dbg_align.get('src')
+            _dst_dm  = dbg_align.get('dst')
+            if _H_rough is not None and _src_dm is not None:
+                _refined, _ref_ok, _fa_n, _fa_dbg_ref = _refine_homography_with_fiducials(
+                    captured_bgr, _H_rough, _src_dm, _dst_dm, rough_crop_512)
+                if _ref_ok and _refined is not None:
+                    roi_bgr = _refined
+                    _fa_applied = True
+                    _skip_fine_align = True
+                    print(f"[STEP2B+] applied crop-space correction ({_fa_n} fiducials)")
+                else:
+                    roi_bgr = rough_crop_512
+            else:
+                roi_bgr = rough_crop_512
+            print("[VERIFY] Step 2b: align-then-crop via exact DM corners (8-point homography)")
+        else:
+            _step2b_layer3_fallback = True
+            roi_bgr = crop_result[0]          # revert to Layer 3 crop
+            stage = dbg_align.get("stage", "unknown")
+            if stage == "order_degenerate":
+                print("[VERIFY] Step 2b: corner ordering ambiguous/degenerate, falling back to Layer 3 crop")
+            else:
+                print(f"[VERIFY] Step 2b: align failed ({stage}), falling back to Layer 3 crop")
+
+        # Annotated "Detection & Alignment" overlay for the UI: the full photo with the
+        # detected DM corners and the derived pattern region drawn on it.
+        detection_filename = f"detection_{ts}.png"
+        try:
+            overlay = _draw_alignment_overlay(captured_bgr, dbg_align)
+            cv2.imwrite(os.path.join(uploads_dir, detection_filename), overlay)
+        except Exception as _e:
+            print(f"[VERIFY] detection overlay failed ({_e})")
+            detection_filename = None
+
+    else:
+        seed = _mx["label_id"]
+        dm_diagnostic = {}
+        block_size = _mx["block_size"]
+        pattern_size = _mx["pattern_size"]
+        dbg_align = _mx["dbg_align"]
+        detection_filename = _mx["detection"]
+        fid_ok = True
+        _step2b_layer3_fallback = False
+        _skip_fine_align = False
+        _fa_applied = False
+        _fa_n = 0
+        _fa_dx = 0.0
+        _fa_dy = 0.0
+        _fa_debug = {}
+        roi_bgr = _mx["aligned"]
+        _H_rough, _src_dm, _dst_dm = dbg_align.get("H"), dbg_align.get("src"), dbg_align.get("dst")
         if _H_rough is not None and _src_dm is not None:
-            _refined, _ref_ok, _fa_n, _fa_dbg_ref = _refine_homography_with_fiducials(
-                captured_bgr, _H_rough, _src_dm, _dst_dm, rough_crop_512)
+            _refined, _ref_ok, _fa_n, _ = _refine_homography_with_fiducials(
+                captured_bgr, _H_rough, _src_dm, _dst_dm, roi_bgr)
             if _ref_ok and _refined is not None:
                 roi_bgr = _refined
                 _fa_applied = True
                 _skip_fine_align = True
-                print(f"[STEP2B+] applied crop-space correction ({_fa_n} fiducials)")
-            else:
-                roi_bgr = rough_crop_512
-        else:
-            roi_bgr = rough_crop_512
-        print("[VERIFY] Step 2b: align-then-crop via exact DM corners (8-point homography)")
-    else:
-        _step2b_layer3_fallback = True
-        roi_bgr = crop_result[0]          # revert to Layer 3 crop
-        stage = dbg_align.get("stage", "unknown")
-        if stage == "order_degenerate":
-            print("[VERIFY] Step 2b: corner ordering ambiguous/degenerate, falling back to Layer 3 crop")
-        else:
-            print(f"[VERIFY] Step 2b: align failed ({stage}), falling back to Layer 3 crop")
-
-    # Annotated "Detection & Alignment" overlay for the UI: the full photo with the
-    # detected DM corners and the derived pattern region drawn on it.
-    detection_filename = f"detection_{ts}.png"
-    try:
-        overlay = _draw_alignment_overlay(captured_bgr, dbg_align)
-        cv2.imwrite(os.path.join(uploads_dir, detection_filename), overlay)
-    except Exception as _e:
-        print(f"[VERIFY] detection overlay failed ({_e})")
-        detection_filename = None
+        # The pattern region as it sits in the photo, for the "Cropped pattern" debug image.
+        _pq = cv2.perspectiveTransform(
+            np.float32([[0, 0], [PATTERN_SIZE[0], 0], [PATTERN_SIZE[0], PATTERN_SIZE[1]],
+                        [0, PATTERN_SIZE[1]]]).reshape(-1, 1, 2), np.linalg.inv(_H_rough)).reshape(-1, 2)
+        _x0, _y0 = _pq.min(axis=0)
+        _x1, _y1 = _pq.max(axis=0)
+        crop_result = (None, (float(_x0), float(_y0), float(_x1 - _x0), float(_y1 - _y0)), False)
 
     # Raw, un-rectified crop of the pattern region straight from the photo, kept
     # for the "Cropped pattern" debug image. This is the pattern AS CAPTURED
@@ -3535,7 +3695,7 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
     # Step 3 - Regenerate reference at the SAME block_size used at generation
     print("[VERIFY] === STEP 3: Reference Regeneration ===")
     reference_rgb, reference_gray = regenerate_reference(
-        seed, block_size=block_size, pattern_size=pattern_size)
+        _mx["ref_seed"] if _mx is not None else seed, block_size=block_size, pattern_size=pattern_size)
     reference_bgr = cv2.cvtColor(reference_rgb, cv2.COLOR_RGB2BGR)
 
     # Deferred Step 2b outcome log — NCC is only computable now that reference exists
@@ -3735,12 +3895,15 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
             "gradient":    WEIGHT_GRADIENT,
         },
         "dm_diagnostic":      dm_diagnostic,
+        "label_format":       "NH-C1" if _mx is not None else "classic",
+        "matrix":             _mx["info"] if _mx is not None else None,
         "roi_filename":       roi_filename,
         "reference_filename": reference_filename,
         "aligned_filename":   aligned_filename,
         "detection_filename": detection_filename,
         "fiducial_filename":  fiducial_filename,
-        "align_method":       "dm_corners" if fid_ok else "rough_crop",
+        "align_method":       ("matrix_corners" if _mx is not None else
+                               "dm_corners" if fid_ok else "rough_crop"),
         "fine_align_applied": _fa_applied,
         "fine_align_n":       _fa_n,
         "fine_align_dx":      _fa_dx,

@@ -48,6 +48,9 @@ app = FastAPI(title="PhoneCDP", version="1.0.0")
 
 # Seeds are stored encrypted, so the engine finds a label's saved settings through codes.py.
 cdp_engine.PATTERN_LOOKUP = codes.find_by_seed
+# Colour-matrix labels: the engine gets keys and the stored-seed check from here, never from config.
+cdp_engine.MATRIX_KEY_LOOKUP = matrix_keys.key
+cdp_engine.MATRIX_SEED_CHECK = codes.matrix_seed_matches
 
 # Sign-in: everything except the shopper webapp's endpoints needs an account.
 # Installed before CORS so CORS wraps it and a 401 still carries CORS headers.
@@ -1079,9 +1082,15 @@ async def run_verify(
     # DMs → seed → pattern-only ROI → regenerated reference
     result = verify_pattern(cap_path, uploads_dir=config.UPLOADS_DIR)
 
+    # A colour-matrix photo whose grids stopped the check early (no colour, or grids that match no
+    # issued label) has no pattern score for a model to judge.
+    matrix = result.get("matrix") or None
+    matrix_stopped = bool(matrix) and matrix.get("status") != "ok"
+
     # A calibration model decides only when one has been deliberately published. With none,
     # judged["verdict"] is None and the engine's own thresholds stand, exactly as before.
-    judged = published_model.judge(result)
+    judged = ({"verdict": None, "score": None, "using": "colour grids", "version": None} if matrix_stopped
+              else published_model.judge(result))
 
     if result.get("verdict") == "UNABLE_TO_VERIFY":
         # Keep the capture on failure (under uploads/) so it can be inspected.
@@ -1106,19 +1115,23 @@ async def run_verify(
 
     # Upload captured + aligned to Cloudinary / local store
     captured_cloud = upload_to_cloudinary(cap_path, folder="phonecdp/captures")
-    aligned_path = os.path.join(config.UPLOADS_DIR, result["aligned_filename"])
     aligned_cloud = None
-    try:
-        aligned_cloud = upload_to_cloudinary(aligned_path, folder="phonecdp/aligned")
-    except Exception:
-        pass
+    if result.get("aligned_filename"):
+        try:
+            aligned_path = os.path.join(config.UPLOADS_DIR, result["aligned_filename"])
+            aligned_cloud = upload_to_cloudinary(aligned_path, folder="phonecdp/aligned")
+        except Exception:
+            pass
 
     # The pattern score (the engine's, or a published model's) can only lower the result: the code's
     # own status decides whether a positive answer is possible at all (see scan_result.decide).
     score_verdict = judged.get("verdict") or result["verdict"]
     prior_scans = (db.verifications.count_documents({"pattern_id": p["id"], "retake_requested": {"$ne": True}})
                    if p else 0)
-    outcome = scan_result.decide(p, score_verdict, prior_scans)
+    if matrix_stopped and matrix.get("status") == "colour_missing":
+        outcome = scan_result.colour_missing()
+    else:
+        outcome = scan_result.decide(p, score_verdict, prior_scans)
     verdict = outcome["verdict"]
     decided_by = outcome["decided_by"] or judged.get("using", "engine thresholds")
 
@@ -1134,7 +1147,10 @@ async def run_verify(
         "captured_url":   captured_cloud["secure_url"],
         "aligned_url":    aligned_cloud["secure_url"] if aligned_cloud else None,
         "roi_filename":   result.get("roi_filename"),
-        "aligned_filename": result["aligned_filename"],
+        "aligned_filename": result.get("aligned_filename"),
+        "label_format":   result.get("label_format", "classic"),
+        # How the colour grids read (staff only): cells, repairs, and why a check stopped early.
+        "matrix":         ({k: v for k, v in matrix.items() if k != "points"} if matrix else None),
         "reference_filename": result.get("reference_filename"),
         "detection_filename": result.get("detection_filename"),
         "align_method":   result.get("align_method"),
@@ -1189,6 +1205,11 @@ async def run_verify(
         "brand_name":     brand_name_for(p),
         # Offers only accompany a registered result, never "could not confirm".
         "offer":          active_offer_for(p) if outcome["state"] == scan_result.REGISTERED else None,
+        # Colour-matrix labels only, and only on a registered result: the crossing points of the two
+        # grids as [x, y, z, d] for the shopper's 3D view. They come from the printed grid colours,
+        # which anyone holding the label can see, so they reveal nothing secret.
+        "shape":          (matrix.get("points") if matrix and outcome["state"] == scan_result.REGISTERED
+                           and matrix.get("status") == "ok" else None),
         "location_status": location_status,
         "created_at":      doc["created_at"].isoformat(),
         "retake_requested":  False,

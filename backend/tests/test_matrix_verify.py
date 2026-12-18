@@ -1,0 +1,163 @@
+"""Checking a colour-matrix label (NH-C1) photo: the engine's matrix path and the scan answer."""
+import os
+from unittest import mock
+
+import cv2
+import numpy as np
+import pytest
+
+import app as app_module
+import cdp_engine
+import codes
+import matrix_keys
+import matrix_label
+import scan_result
+
+
+def _run(world, db, quantity=1):
+    brand = world.brand()
+    cfg = world.artwork(brand)
+    staff = world.account("godmode")
+    job = world.job(staff, cfg, brand_id=brand, quantity=quantity, label_format="NH-C1").json()
+    rows = list(db.patterns.find({"print_job_id": job["id"]}))
+    for row in rows:
+        db.patterns.update_one({"id": row["id"]}, {"$set": {"status": codes.PRINTED_OK}})
+    return [db.patterns.find_one({"id": r["id"]}) for r in rows]
+
+
+def _label_photo(row, tmp_path, name="photo.png", grey=False, angle=12.0):
+    label_id = codes.seed_of(row)
+    m1, m2 = matrix_keys.grids(label_id, row["matrix_key_version"])
+    pattern_rgb, _ = cdp_engine.regenerate_reference(
+        matrix_keys.pattern_seed(label_id, row["matrix_key_version"]),
+        block_size=int(row.get("block_size", cdp_engine.BLOCK_SIZE)),
+        pattern_size=int(row["pattern_size"]) if row.get("pattern_size") else None)
+    img = cv2.cvtColor(matrix_label.render_auth_block(m1, m2, pattern_rgb, margin_px=80), cv2.COLOR_RGB2BGR)
+    h = img.shape[0]
+    rot = cv2.getRotationMatrix2D((h / 2, h / 2), angle, 1.4)
+    rot[:, 2] += 0.2 * h
+    photo = cv2.warpAffine(img, rot, (int(1.4 * h), int(1.4 * h)), flags=cv2.INTER_CUBIC, borderValue=(240, 240, 240))
+    if grey:
+        photo = cv2.cvtColor(cv2.cvtColor(photo, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    path = str(tmp_path / name)
+    cv2.imwrite(path, photo)
+    return path
+
+
+# ── Engine ───────────────────────────────────────────────────────────────────
+
+def test_a_colour_matrix_photo_is_checked_by_its_grids(world, db, tmp_path):
+    row = _run(world, db)[0]
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    assert result["label_format"] == "NH-C1" and result["align_method"] == "matrix_corners"
+    assert result["seed_recovered"] == codes.seed_of(row)
+    assert result["matrix"]["status"] == "ok" and result["matrix"]["key_version"] == 1
+    assert result["matrix"]["points"] and all(len(p) == 4 for p in result["matrix"]["points"])
+    assert result["verdict"] == "AUTHENTIC", result["scores"]
+    assert os.path.exists(tmp_path / result["aligned_filename"])
+
+
+def test_a_black_and_white_copy_stops_at_the_grids(world, db, tmp_path):
+    row = _run(world, db)[0]
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path, grey=True), uploads_dir=str(tmp_path))
+    assert result["matrix"]["status"] == "colour_missing"
+    assert result["seed_recovered"] is None and result["verdict"] != "AUTHENTIC"
+
+
+def test_grids_that_do_not_match_the_stored_seed_name_no_code(world, db, tmp_path):
+    row = _run(world, db)[0]
+    db.patterns.update_one({"id": row["id"]}, {"$set": {"matrix_seed_hash": "not-this-one"}})
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    assert result["matrix"]["status"] == "seed_mismatch" and result["seed_recovered"] is None
+
+
+def test_grids_made_under_another_key_are_refused(world, db, tmp_path, monkeypatch):
+    row = _run(world, db)[0]
+    path = _label_photo(row, tmp_path)
+    monkeypatch.setattr(cdp_engine, "MATRIX_KEY_LOOKUP", lambda version: bytes(32))
+    result = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    assert result["matrix"]["status"] == "bad_tag" and result["seed_recovered"] is None
+
+
+def test_a_photo_without_colour_grids_goes_the_classic_way(tmp_path):
+    path = str(tmp_path / "blank.png")
+    cv2.imwrite(path, np.full((600, 600, 3), 235, np.uint8))
+    result = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    assert result["verdict"] == "UNABLE_TO_VERIFY" and "matrix" not in result
+
+
+# ── Scan answer ──────────────────────────────────────────────────────────────
+
+def _scan(world, result):
+    with mock.patch.object(app_module, "verify_pattern", return_value=result), \
+            mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+        return world.client.post("/api/verify", files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
+
+
+def _engine(seed, verdict="AUTHENTIC", matrix=None, label_format="NH-C1"):
+    return {"verdict": verdict, "confidence": 0.9, "scores": {"moire": .9, "color": .9, "correlation": .9, "gradient": .9},
+            "weights": {}, "seed_recovered": seed, "aligned_filename": "a.png", "roi_filename": "r.png",
+            "dm_diagnostic": {}, "label_format": label_format, "matrix": matrix}
+
+
+POINTS = [[1, 0, 3, 2], [4, 2, 7, 5]]
+
+
+def test_a_registered_colour_label_carries_its_3d_shape(world, db):
+    row = _run(world, db)[0]
+    answer = _scan(world, _engine(codes.seed_of(row), matrix={"status": "ok", "points": POINTS, "weak": 2}))
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["state"] == "registered" and body["shape"] == POINTS
+    stored = db.verifications.find_one({"id": body["id"]})
+    assert stored["label_format"] == "NH-C1" and stored["matrix"] == {"status": "ok", "weak": 2}
+    assert "matrix" not in body                                   # read details stay with staff
+
+
+def test_no_shape_unless_registered(world, db):
+    row = _run(world, db)[0]
+    weak = _scan(world, _engine(codes.seed_of(row), verdict="SUSPICIOUS", matrix={"status": "ok", "points": POINTS}))
+    assert weak.json()["state"] == "not_confirmed" and weak.json()["shape"] is None
+    db.patterns.update_one({"id": row["id"]}, {"$set": {"status": codes.PENDING[0]}})
+    pending = _scan(world, _engine(codes.seed_of(row), matrix={"status": "ok", "points": POINTS}))
+    assert pending.json()["state"] == "not_active" and pending.json()["shape"] is None
+
+
+def test_missing_colour_reads_as_not_confirmed_and_names_no_code(world, db):
+    result = _engine(None, verdict="COUNTERFEIT", matrix={"status": "colour_missing"})
+    result["aligned_filename"] = None
+    body = _scan(world, result).json()
+    assert body["state"] == scan_result.NOT_CONFIRMED and body["pattern_id"] is None and body["shape"] is None
+    assert "genuine" not in str(body).lower()
+
+
+@pytest.mark.parametrize("status", ["bad_tag", "unknown_key", "seed_mismatch", "format_mismatch"])
+def test_grids_that_match_no_issued_label_read_as_not_registered(world, db, status):
+    body = _scan(world, _engine(None, verdict="COUNTERFEIT", matrix={"status": status})).json()
+    assert body["state"] == scan_result.NOT_REGISTERED and body["shape"] is None
+
+
+def test_unreadable_grids_ask_for_a_retake(world, db):
+    result = _engine(None, verdict="SUSPICIOUS", matrix={"status": "uncorrectable"})
+    result.update(retake_requested=True, retake_reasons=["grid_unreadable"], aligned_filename=None)
+    body = _scan(world, result).json()
+    assert body == {"retake_requested": True, "retake_reasons": ["grid_unreadable"]}
+    assert db.verifications.count_documents({}) == 0
+
+
+def test_classic_labels_never_carry_a_shape(world, db):
+    row = _run(world, db)[0]
+    body = _scan(world, _engine(codes.seed_of(row), matrix=None, label_format="classic")).json()
+    assert body["shape"] is None
+
+
+def test_end_to_end_a_photo_of_a_colour_label(world, db, tmp_path):
+    row = _run(world, db)[0]
+    with open(_label_photo(row, tmp_path, angle=-25), "rb") as f:
+        data = f.read()
+    with mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+        answer = world.client.post("/api/verify", files={"captured": ("c.png", data, "image/png")})
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert body["state"] == "registered" and body["pattern_id"] == row["id"]
+    assert body["shape"] and all(len(p) == 4 for p in body["shape"])
