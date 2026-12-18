@@ -161,3 +161,46 @@ def test_end_to_end_a_photo_of_a_colour_label(world, db, tmp_path):
     body = answer.json()
     assert body["state"] == "registered" and body["pattern_id"] == row["id"]
     assert body["shape"] and all(len(p) == 4 for p in body["shape"])
+
+
+# ── Calibration bench ────────────────────────────────────────────────────────
+
+def _bench(world, monkeypatch, result, path="/api/calibration/scans", data=None):
+    from api import calibration_api
+    import config
+    monkeypatch.setattr(config, "CALIBRATION_PASSCODE", "pw")
+    with mock.patch.object(calibration_api, "verify_pattern", return_value=result), \
+            mock.patch.object(calibration_api, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+        return world.client.post(path, headers={"x-calibration-passcode": "pw"}, data=data or {},
+                                  files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
+
+
+def test_the_bench_keeps_each_grid_read_and_its_accuracy(world, db, monkeypatch):
+    row = _run(world, db)[0]
+    confusion = {"R": {"R": 59, "G": 1, "B": 0, "none": 0}, "G": {"R": 0, "G": 60, "B": 0, "none": 0},
+                 "B": {"R": 0, "G": 0, "B": 59, "none": 1}}
+    grids = {"status": "ok", "points": POINTS, "cells_wrong": 2, "confusion": confusion}
+    answer = _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix=grids), data={"truth": "original"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["grids"]["cells_wrong"] == 2 and "points" not in answer.json()["grids"]
+    assert db.calibration_scans.count_documents({}) == 1
+    kept = db.calibration_grid_reads.find_one({})
+    assert kept["truth"] == "original" and kept["grids"]["confusion"] == confusion
+
+
+def test_grids_that_stop_the_check_never_join_the_calibration_data(world, db, monkeypatch):
+    result = _engine(None, verdict="COUNTERFEIT", matrix={"status": "colour_missing"})
+    answer = _bench(world, monkeypatch, result, data={"truth": "counterfeit"})
+    assert answer.status_code == 422 and "no colour" in answer.json()["detail"]
+    assert db.calibration_scans.count_documents({}) == 0
+    assert db.calibration_grid_reads.find_one({})["grids"]["status"] == "colour_missing"
+
+
+def test_the_demo_scan_words_colour_labels_like_a_live_scan(world, db, monkeypatch):
+    row = _run(world, db)[0]
+    good = _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix={"status": "ok", "points": POINTS}),
+                  path="/api/calibration/verify").json()
+    assert good["state"] == "registered" and good["shape"] == POINTS
+    grey = _bench(world, monkeypatch, _engine(None, verdict="COUNTERFEIT", matrix={"status": "colour_missing"}),
+                  path="/api/calibration/verify").json()
+    assert grey["state"] == "not_confirmed" and grey["shape"] is None and grey["pattern_id"] is None

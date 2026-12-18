@@ -3424,6 +3424,13 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         return stop(exc.reason, retake=exc.reason == "uncorrectable")
     info.update(corrected=decoded.corrected, erasures=decoded.erasures, cells_wrong=decoded.cells_wrong,
                 key_version=decoded.key_version)
+    # Read accuracy against the issued grids: issued colour -> what the photo showed, data cells only.
+    names = {-1: "R", 0: "G", 1: "B", None: "none"}
+    confusion = {i: {r: 0 for r in ("R", "G", "B", "none")} for i in ("R", "G", "B")}
+    for got, want in ((read.m1, decoded.m1), (read.m2, decoded.m2)):
+        for r, c in matrix_code.DATA_CELLS:
+            confusion[names[want[r][c]]][names[got[r][c]]] += 1
+    info["confusion"] = confusion
 
     pattern = PATTERN_LOOKUP(decoded.label_id)
     if not pattern:

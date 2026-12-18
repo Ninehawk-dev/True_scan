@@ -79,6 +79,34 @@ def summary(request: Request, limit: int = Query(20, ge=1, le=100)):
     return {"model": _model_out(_model()), "total": len(scans), "scans": [_scan_out(s) for s in scans[:limit]]}
 
 
+_GRID_MESSAGES = {
+    "colour_missing": "The colour grids show no colour (a black-and-white copy?).",
+    "uncorrectable": "The colour grids were found but couldn't be read. Hold steady, move a little closer and try again.",
+    "align_failed": "The colour grids were found but couldn't be lined up. Try again with the whole label in view.",
+}
+
+
+def _grid_read(result: dict, truth: str, note: str):
+    """How a colour-matrix label's grids read on this test scan (None for classic labels).
+
+    Every read is kept in calibration_grid_reads, so read accuracy can be measured per phone and
+    light. A scan whose grids stopped the check (no colour, unreadable, or not matching an issued
+    label) has no pattern score, so it never joins the calibration data: it is refused with a
+    plain reason after it is recorded."""
+    matrix = result.get("matrix")
+    if not matrix:
+        return None
+    grids = {k: v for k, v in matrix.items() if k != "points"}
+    get_db().calibration_grid_reads.insert_one({
+        "id": get_next_id("calibration_grid_reads"), "truth": truth, "note": note.strip() or None,
+        "grids": grids, "created_at": datetime.utcnow()})
+    status = grids.get("status")
+    if status != "ok":
+        reason = _GRID_MESSAGES.get(status, "The colour grids don't match any issued label.")
+        raise HTTPException(422, f"{reason} Recorded as a grid read; not added to calibration.")
+    return grids
+
+
 @router.post("/api/calibration/scans")
 async def add_scan(request: Request, captured: UploadFile = File(...),
                    truth: Literal["original", "counterfeit"] = Form(...),
@@ -96,6 +124,7 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
         result = verify_pattern(tmp.name, uploads_dir=config.UPLOADS_DIR)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
+        grids = _grid_read(result, truth, note)
         scores = {key: result["scores"].get(key) for key in calibration.SCORE_KEYS}
         seed = result.get("seed_recovered")
         pattern = codes.find_by_seed(seed, {"_id": 0, "serial_number": 1}) if seed is not None else None
@@ -108,14 +137,14 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
                 "texture": _texture_of(result),
                 "engine_verdict": result.get("verdict"), "confidence": result.get("confidence"), "scores": scores,
                 "serial": (pattern or {}).get("serial_number"), "seed": seed, "photo_url": photo_url,
-                "created_at": datetime.utcnow()}
+                "grids": grids, "created_at": datetime.utcnow()}
         before = _model()
         judged = (calibration.apply(before, scores, scan["confidence"], scan["texture"])
                   if before.get("ready") else {"verdict": None, "using": "none"})
         scan["calibrated_verdict"] = judged["verdict"]
         get_db().calibration_scans.insert_one(dict(scan))
         model = _refit()
-        return {"scan": _scan_out(scan),
+        return {"scan": _scan_out(scan), "grids": grids,
                 "engine": {"verdict": scan["engine_verdict"], "confidence": scan["confidence"], "correct": (scan["engine_verdict"] == "AUTHENTIC") == (truth == "original")},
                 "calibrated": {**judged, "correct": None if judged["verdict"] is None else (judged["verdict"] == "AUTHENTIC") == (truth == "original")},
                 "model": _model_out(model)}
@@ -152,6 +181,7 @@ async def check_scan(request: Request, captured: UploadFile = File(...)):
         result = verify_pattern(tmp.name, uploads_dir=config.UPLOADS_DIR)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
+        _grid_read(result, "unlabelled check", "")
         scores = {key: result["scores"].get(key) for key in calibration.SCORE_KEYS}
         seed = result.get("seed_recovered")
         pattern = codes.find_by_seed(seed, {"_id": 0, "serial_number": 1}) if seed is not None else None
@@ -231,12 +261,18 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
         seed = result.get("seed_recovered")
         db = get_db()
         pattern = codes.find_by_seed(seed, {"_id": 0}) if seed is not None else None
-        judged = calibration.apply(_model(), scores, result.get("confidence"), _texture_of(result))
+        matrix = result.get("matrix") or None
+        matrix_stopped = bool(matrix) and matrix.get("status") != "ok"
+        judged = ({"verdict": None, "using": "colour grids"} if matrix_stopped
+                  else calibration.apply(_model(), scores, result.get("confidence"), _texture_of(result)))
         verdict = judged["verdict"] or result.get("verdict")
         # `verdict` stays the pattern's own answer (the seal bench reads it). `state` is what the shopper
         # screens word their result from, decided the same way as a live scan: the code's status first.
         prior = db.verifications.count_documents({"pattern_id": pattern["id"], "retake_requested": {"$ne": True}}) if pattern else 0
-        outcome = scan_result.decide(pattern, verdict, prior)
+        if matrix_stopped and matrix.get("status") == "colour_missing":
+            outcome = scan_result.colour_missing()
+        else:
+            outcome = scan_result.decide(pattern, verdict, prior)
         return {
             "id": 0,
             "state": outcome["state"],
@@ -248,6 +284,9 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
             "scan_count": db.verifications.count_documents({"pattern_id": pattern["id"]}) if pattern else 0,
             "brand_name": brand_name_for(pattern),
             "offer": active_offer_for(pattern) if outcome["state"] == scan_result.REGISTERED else None,
+            # As on a live scan: a registered colour-matrix label's crossing points, nothing otherwise.
+            "shape": (matrix.get("points") if matrix and matrix.get("status") == "ok"
+                      and outcome["state"] == scan_result.REGISTERED else None),
             "verdict": verdict,
             "confidence": judged.get("score") if judged.get("verdict") else result.get("confidence"),
             "engine_verdict": result.get("verdict"),
