@@ -4,6 +4,7 @@ import { prepareZXingModule, readBarcodes, type ReadResult } from 'zxing-wasm/re
 import zxingWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 import { Button } from '../components/ui/Button';
 import { assessCodes, guideHint, toStagePercent, type CodeGuide, type DetectedCode } from '../lib/codeGuide';
+import { assessColourGrids } from '../lib/colourGuide';
 import { cx } from '../lib/cx';
 import { ScanReticle } from './ScanReticle';
 
@@ -62,6 +63,26 @@ async function detectCodes(ctx: CanvasRenderingContext2D): Promise<DetectedCode[
       const { topLeft, topRight, bottomRight, bottomLeft } = result.position;
       return { text: result.text, corners: [topLeft, topRight, bottomRight, bottomLeft] };
     });
+}
+
+/** A colour-matrix photo is sent losslessly, at no more than this many pixels per grid cell. */
+const COLOUR_CELL_PX_MAX = 14;
+const LABEL_CELLS = 762 / 28;
+
+interface FrameAssessment {
+  guide: CodeGuide;
+  codes: DetectedCode[];
+  /** The SecureCode in view is a colour-matrix one (red/green/blue grids, no DataMatrix). */
+  colour: boolean;
+}
+
+/** Classic SecureCodes are found by their two DataMatrix codes; colour-matrix ones by their grids' colours. */
+async function assessFrame(ctx: CanvasRenderingContext2D, cropPx: number): Promise<FrameAssessment> {
+  const codes = await detectCodes(ctx).catch(() => []);
+  const guide = assessCodes(codes, DECODE_PX, cropPx);
+  if (guide.kind !== 'none') return { guide, codes, colour: false };
+  const colourGuide = assessColourGrids(ctx.getImageData(0, 0, DECODE_PX, DECODE_PX).data, DECODE_PX, cropPx);
+  return { guide: colourGuide, codes, colour: colourGuide.kind !== 'none' };
 }
 
 interface FrameReading {
@@ -183,7 +204,8 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     };
   }, []);
 
-  const capture = useCallback(async () => {
+  /** `manual`: the shopper tapped the shutter, so the photo is sent even if the SecureCode wasn't recognised. */
+  const capture = useCallback(async (manual: boolean) => {
     const video = videoRef.current;
     if (!video || !video.videoWidth) return;
     aimingRef.current = false;
@@ -219,18 +241,36 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       return;
     }
 
-    // Don't upload a frame the engine can't read: the codes must still be in it.
+    // Don't auto-upload a frame the engine can't read: the SecureCode must still be in it.
+    // A tap on the shutter is the shopper's call, so that photo always goes.
     decode.ctx.drawImage(full, 0, 0, DECODE_PX, DECODE_PX);
+    let colour = false;
+    let codePx = 0;
     if (decoderRef.current === 'ready') {
-      const guide = assessCodes(await detectCodes(decode.ctx).catch(() => []), DECODE_PX, side);
-      if (guide.kind !== 'ok') {
+      const seen = await assessFrame(decode.ctx, side);
+      colour = seen.colour;
+      if (seen.guide.kind !== 'none' && seen.guide.kind !== 'partial') codePx = seen.guide.codePx;
+      if (!manual && seen.guide.kind !== 'ok') {
         setHint('Moved too soon — hold still until the photo is taken');
         resumeRef.current();
         return;
       }
     }
 
-    const photo = await new Promise<Blob | null>((resolve) => full.toBlob(resolve, 'image/jpeg', 0.95));
+    // Colour grids go losslessly: JPEG halves colour detail, which is what the grid cells are read by.
+    let out = full;
+    if (colour && codePx > 0) {
+      const scale = Math.min(1, COLOUR_CELL_PX_MAX / (codePx / LABEL_CELLS));
+      if (scale < 1) {
+        out = document.createElement('canvas');
+        out.width = Math.round(full.width * scale);
+        out.height = Math.round(full.height * scale);
+        out.getContext('2d')?.drawImage(full, 0, 0, out.width, out.height);
+      }
+    }
+    const photo = await new Promise<Blob | null>((resolve) =>
+      colour ? out.toBlob(resolve, 'image/png') : out.toBlob(resolve, 'image/jpeg', 0.95),
+    );
     if (!photo) {
       setHint("This phone couldn't save the photo — try again");
       resumeRef.current();
@@ -278,12 +318,12 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           detecting = true;
           lastDetectAt = now;
           decode.ctx.drawImage(video, sx, sy, side, side, 0, 0, DECODE_PX, DECODE_PX);
-          detectCodes(decode.ctx)
-            .then((found) => {
+          assessFrame(decode.ctx, side)
+            .then((seen) => {
               if (cancelled) return;
-              guide = assessCodes(found, DECODE_PX, side);
+              guide = seen.guide;
               guideAt = performance.now();
-              setCodes(found);
+              setCodes(seen.codes);
             })
             .catch(() => undefined)
             .finally(() => {
@@ -310,7 +350,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         if (nextHint !== shownHint) setHint((shownHint = nextHint));
         if (nextProgress !== shownProgress) setProgress((shownProgress = nextProgress));
         if (autoCapture && held >= LOCK_MS && now - startedAt >= WARM_UP_MS) {
-          void capture();
+          void capture(false);
           return;
         }
       }
@@ -453,7 +493,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         </button>
         <button
           type="button"
-          onClick={() => void capture()}
+          onClick={() => void capture(true)}
           disabled={status.kind !== 'aiming'}
           aria-label="Take photo now"
           className={cx(TOOL_BUTTON, 'h-[58px] w-[58px] border-2 border-ink')}
@@ -485,7 +525,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       <p className="mt-2 text-center text-[0.76rem] text-muted">
         {decoder === 'failed'
           ? 'Auto-capture is unavailable here. Fit the SecureCode in the frame and tap the shutter.'
-          : 'Fit the whole SecureCode inside the frame. It captures automatically once both codes are clear and close enough.'}
+          : 'Fit the whole SecureCode inside the frame. It captures automatically once it is clear and close enough, or tap the shutter.'}
       </p>
     </div>
   );
