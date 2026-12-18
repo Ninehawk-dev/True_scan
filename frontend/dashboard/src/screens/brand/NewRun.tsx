@@ -151,6 +151,9 @@ export default function NewRun() {
   const [shelfDays, setShelfDays] = useState<number | null>(null);
   const expiryTouched = useRef(false);
   const [run, setRun] = useState<Run>(blankRun);
+  // Colour-matrix labels are still being tested: only platform staff see the choice.
+  const isStaff = account?.role === 'godmode';
+  const [labelFormat, setLabelFormat] = useState<'classic' | 'NH-C1'>('classic');
   const [tried, setTried] = useState<{ 1: boolean; 2: boolean }>({ 1: false, 2: false });
   const [serverProblems, setServerProblems] = useState<{ field: string; message: string }[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -400,6 +403,7 @@ export default function NewRun() {
         product: productPayload(product),
         vendor_id: run.vendor,
         due_on: run.due || null,
+        label_format: isStaff ? labelFormat : 'classic',
       });
       // The labels exist now: a preview that fails must not hide that.
       let bytes: ArrayBuffer | null = null;
@@ -640,6 +644,16 @@ export default function NewRun() {
                          onChange={(e) => editRun({ name: e.target.value, nameTouched: true })} />
                 </div>
               </div>
+              {isStaff ? (
+                <div className="field">
+                  <label htmlFor="run-format">Label type</label>
+                  <select id="run-format" value={labelFormat} onChange={(e) => setLabelFormat(e.target.value === 'NH-C1' ? 'NH-C1' : 'classic')}>
+                    <option value="classic">Classic (two Data Matrix codes)</option>
+                    <option value="NH-C1">Colour matrix NH-C1 (test only)</option>
+                  </select>
+                  <span className="hint">Colour matrix prints red, green and blue grids. Platform staff only, until the print and copy tests pass.</span>
+                </div>
+              ) : null}
             </div>
           </details>
           {tried[2] && batchProblem ? <p className="notice error" role="alert">{batchProblem}</p> : null}
