@@ -6,6 +6,7 @@ import { expiryState } from '../../lib/expiry';
 import { formatDate, formatMonthYear, formatTimes } from '../../lib/format';
 import type { VerificationResult } from '../../lib/types';
 import { SweepMark } from './marks';
+import { MatrixShape } from './MatrixShape';
 import { NightExpired, NightExpiringSoon, NightRecall, NightRecallFailed } from './NightNotices';
 import { NightOffer, NightStorefront } from './NightStorefront';
 import { useNightShell } from './useNightShell';
@@ -84,6 +85,8 @@ export function NightRegistered({ result }: { result: VerificationResult }) {
             </h2>
           </div>
         )}
+
+        {result.shape && result.shape.length > 0 && <MatrixShape shape={result.shape} />}
 
         {specs.length > 0 && (
           <dl className="night-grid">

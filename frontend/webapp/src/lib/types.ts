@@ -71,7 +71,12 @@ export interface VerificationResult {
   product?: Product;
   /** A brand promotion; only ever on registered results. */
   offer?: Offer;
+  /** Colour-matrix labels only, and only on registered results: where the label's two grids meet. */
+  shape?: ShapePoint[];
 }
+
+/** One crossing of a colour-matrix label's grids: column of the top grid, shared row, column of the right grid, depth 1-3. */
+export type ShapePoint = [x: number, y: number, z: number, d: number];
 
 export interface JourneyEvent {
   /** ISO date or date-time. */

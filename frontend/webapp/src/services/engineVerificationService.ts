@@ -1,6 +1,6 @@
 import { preparePhoto } from '../lib/preparePhoto';
 import { createStore } from '../lib/storage';
-import type { Offer, Product, ResultState, ScanRecord, VerificationResult } from '../lib/types';
+import type { Offer, Product, ResultState, ScanRecord, ShapePoint, VerificationResult } from '../lib/types';
 import type { HistoryStore, VerificationService } from './verificationService';
 
 interface EngineServiceOptions {
@@ -122,8 +122,32 @@ export function toVerificationResult(raw: unknown): VerificationResult {
     product: toProduct(patternId, raw.product),
   };
   const state = toState(raw.state);
-  if (state === 'registered') return { ...base, verdict: 'registered', state, flags: [], offer: toOffer(raw.offer) };
+  if (state === 'registered') {
+    return { ...base, verdict: 'registered', state, flags: [], offer: toOffer(raw.offer), shape: toShape(raw.shape) };
+  }
   return { ...base, verdict: 'suspicious', state, flags: [] };
+}
+
+const SHAPE_LIMITS = [16, 6, 16, 4] as const;
+const MAX_SHAPE_POINTS = 1536;
+
+/** The grids' crossing points from the server, kept only if every one is a small whole-number quadruple. */
+export function toShape(raw: unknown): ShapePoint[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_SHAPE_POINTS) return undefined;
+  const points: ShapePoint[] = [];
+  for (const item of raw) {
+    if (!Array.isArray(item) || item.length !== 4) return undefined;
+    const values: number[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      const v: unknown = item[i];
+      const limit = SHAPE_LIMITS[i] ?? 0;
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v >= limit) return undefined;
+      values.push(v);
+    }
+    const [x = 0, y = 0, z = 0, d = 0] = values;
+    points.push([x, y, z, d]);
+  }
+  return points;
 }
 
 const STATES: readonly ResultState[] = ['registered', 'not_confirmed', 'not_active', 'withdrawn', 'not_registered'];
