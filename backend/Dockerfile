@@ -21,6 +21,8 @@ COPY algorithm/ /app/algorithm/
 COPY backend/ /app/backend/
 # config.py also adds ../algorithm to the path; this keeps other entry points working too.
 ENV PYTHONPATH=/app/backend:/app/algorithm
+# Engine progress lines ([MATRIX], [VERIFY], [QUALITY]) reach `docker logs` as they happen.
+ENV PYTHONUNBUFFERED=1
 
 RUN mkdir -p patterns uploads data
 

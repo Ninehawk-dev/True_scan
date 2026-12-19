@@ -8,6 +8,7 @@ import numpy as np
 import cv2
 from datetime import datetime
 import os
+import time
 from config import BORDER_CELL_SIZE
 import dm_color_config
 import math
@@ -94,6 +95,10 @@ WEIGHT_GRADIENT = 0.15
 # Thresholds — calibrate after testing genuine vs counterfeit prints
 THRESHOLD_AUTHENTIC = 0.65
 THRESHOLD_SUSPICIOUS = 0.45
+
+# Classic Data Matrix sweeps stop after this long, so one unreadable photo can't hold the server.
+DM_SWEEP_BUDGET_S = 8.0
+PYLIBDMTX_BUDGET_S = 6.0
 
 
 # ==========================================================================
@@ -2987,9 +2992,13 @@ def decode_dm_zxing(image_bgr):
     ]
 
     best_partial = []   # largest non-empty result set seen without a valid pair
+    deadline = time.monotonic() + DM_SWEEP_BUDGET_S
 
     for prep_name, prep_img in variants:
         for bin_name, binarizer in binarizers:
+            if time.monotonic() >= deadline:
+                print(f"[ZXING] Time budget ({DM_SWEEP_BUDGET_S:.0f} s) spent — sweep stopped")
+                return best_partial, False
             try:
                 barcodes = zxingcpp.read_barcodes(
                     prep_img,
@@ -3023,21 +3032,25 @@ def decode_dm_zxing(image_bgr):
     return best_partial, False
 
 
-def _decode_dm_corners_pylibdmtx(gray, shrink=1):
+def _decode_dm_corners_pylibdmtx(gray, shrink=1, timeout_ms=None):
     """Decode DataMatrix codes using libdmtx fit2raw to get exact perspective
     corners in full-image y-down pixel coordinates.
     Used only by the pylibdmtx fallback in _pylibdmtx_sweep().
+    timeout_ms bounds the region search, the way pylibdmtx.decode(timeout=) does.
     Returns list of (text, corners_cv) with corners float32 (4,2)."""
     from ctypes import cast, string_at
     from pylibdmtx import pylibdmtx as P
     from pylibdmtx.wrapper import DmtxVector2, dmtxMatrix3VMultiplyBy, c_ubyte_p
     h_full = gray.shape[0]
+    dmtx_timeout = None
+    if timeout_ms:
+        dmtx_timeout = P.dmtxTimeAdd(P.dmtxTimeNow(), int(timeout_ms))
     pixels, width, height, bpp = P._pixel_data(gray)
     out = []
     with P._image(cast(pixels, c_ubyte_p), width, height, P._PACK_ORDER[bpp]) as img:
         with P._decoder(img, shrink) as decoder:
             while True:
-                with P._region(decoder, None) as region:
+                with P._region(decoder, dmtx_timeout) as region:
                     if not region:
                         break
                     with P._decoded_matrix_region(decoder, region, P.DmtxUndefined) as msg:
@@ -3074,9 +3087,14 @@ def _pylibdmtx_sweep(image_bgr):
     best_level_count = 0
     best_level_results = []
 
+    deadline = time.monotonic() + PYLIBDMTX_BUDGET_S
     for sh in (1, 2, 3, 4):
+        remaining_ms = (deadline - time.monotonic()) * 1000
+        if remaining_ms <= 0:
+            print(f"[PYLIBDMTX] Time budget ({PYLIBDMTX_BUDGET_S:.0f} s) spent — sweep stopped")
+            break
         try:
-            pairs = _decode_dm_corners_pylibdmtx(gray, shrink=sh)
+            pairs = _decode_dm_corners_pylibdmtx(gray, shrink=sh, timeout_ms=remaining_ms)
         except Exception as _e:
             print(f"[PYLIBDMTX] shrink={sh}: error — {_e}")
             continue
@@ -3396,7 +3414,10 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         if exc.reason == "not_found":
             return None
         print(f"[MATRIX] grids found but {exc.reason}: {exc.detail}")
-        return {"answer": _matrix_answer(exc.reason, ts, uploads_dir, {"detail": exc.detail})}
+        # Grids that are there but unreadable ask for another photo; they never go to the classic
+        # Data Matrix reader, which can't read them and would only spend minutes trying.
+        return {"answer": _matrix_answer(exc.reason, ts, uploads_dir, {"detail": exc.detail},
+                                         retake=exc.reason == "grids_unreadable")}
 
     info = {"px_per_cell": round(read.px_per_cell, 2), "weak": len(read.weak), "unread": read.unread,
             "pilot_mismatch": read.pilot_mismatch, "corner_error": round(read.corner_error, 3),
@@ -3421,7 +3442,12 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         decoded = matrix_code.decode_grids(read.m1, read.m2, MATRIX_KEY_LOOKUP, read.weak)
     except matrix_code.MatrixReadError as exc:
         print(f"[MATRIX] decode: {exc.reason} {exc.detail}")
-        return stop(exc.reason, retake=exc.reason == "uncorrectable")
+        # No colour at all and no code: a black-and-white copy. Weak colour (a dull print, dim light):
+        # a misread is far likelier than a forged code, so ask for another photo.
+        if read.chroma_separation < matrix_reader.MIN_CHROMA_SEPARATION:
+            return stop("colour_missing")
+        weak_colour = read.chroma_separation < matrix_reader.LOW_CHROMA_SEPARATION
+        return stop(exc.reason, retake=exc.reason == "uncorrectable" or weak_colour)
     info.update(corrected=decoded.corrected, erasures=decoded.erasures, cells_wrong=decoded.cells_wrong,
                 key_version=decoded.key_version)
     # Read accuracy against the issued grids: issued colour -> what the photo showed, data cells only.
@@ -3750,6 +3776,9 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
         _tq = np.array(_top_quad, dtype=np.float64)
         _dm_width_px = float(np.linalg.norm(_tq[1] - _tq[0]))
     capture_quality = assess_capture_quality(captured_gray, dm_width=_dm_width_px)
+    if _mx is not None:
+        # Kept on the scan record, so the sharpness limit can be checked against colour-label photos.
+        _mx["info"]["laplacian_var"] = capture_quality["laplacian_var"]
     if capture_quality["hints"]:
         for _h in capture_quality["hints"]:
             print(f"[QUALITY] {_h}")

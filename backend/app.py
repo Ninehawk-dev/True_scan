@@ -31,6 +31,7 @@ from database import (
     upload_to_cloudinary, destroy_cloudinary, download_from_cloudinary,
 )
 from cdp_engine import generate_pattern, verify_pattern
+from engine_runner import run_engine
 from auth import ensure_sample_brand, install_auth, sample_brand_id
 from api.brand_api import active_offer_for, brand_name_for, clean_location, register_label_tools, router as brand_router
 from api.godmode_api import router as godmode_router
@@ -1080,7 +1081,7 @@ async def run_verify(
     cleanup_old_uploads()
 
     # DMs → seed → pattern-only ROI → regenerated reference
-    result = verify_pattern(cap_path, uploads_dir=config.UPLOADS_DIR)
+    result = await run_engine(verify_pattern, cap_path, uploads_dir=config.UPLOADS_DIR)
 
     # A colour-matrix photo whose grids stopped the check early (no colour, or grids that match no
     # issued label) has no pattern score for a model to judge.
@@ -1245,7 +1246,7 @@ async def batch_verify(
         with open(cap_path, "wb") as f:
             shutil.copyfileobj(cap.file, f)
 
-        r = verify_pattern(cap_path, uploads_dir=config.UPLOADS_DIR)
+        r = await run_engine(verify_pattern, cap_path, uploads_dir=config.UPLOADS_DIR)
         problem = None
         if r.get("verdict") in ("ERROR", "UNABLE_TO_VERIFY"):
             problem = r.get("error") or "Could not verify this capture"

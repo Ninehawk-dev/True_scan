@@ -138,6 +138,68 @@ def test_a_classic_style_code_is_not_taken_for_a_colour_grid():
     assert exc.value.reason == "not_found"
 
 
+def _dull_print(img, *, black=110.0, fade=0.8):
+    """What an office printer and a phone made of real labels: colours faded toward grey (halftone
+    dots on paper) and black lifted to under half the paper's brightness."""
+    out = img.astype(np.float32)
+    grey = out.mean(axis=2, keepdims=True)
+    out = grey + (1.0 - fade) * (out - grey)
+    out = black + out * (1.0 - black / 255.0)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def test_a_dull_print_with_grey_black_still_reads():
+    # Measured on real photos: the black border at 44-51% of the paper, pilot colours 0.06-0.14 apart.
+    lid = 8080
+    photo = _photo(_dull_print(_label(lid)), module_px=12, angle=8, persp=0.03, noise=4, jpeg=88)
+    read, decoded = _decode(photo)
+    assert decoded.label_id == lid
+    assert read.chroma_separation < matrix_reader.LOW_CHROMA_SEPARATION
+
+
+@pytest.mark.parametrize("fade", [0.88, 0.94])
+def test_faint_colour_is_never_called_a_copy(fade):
+    # A genuine but very faint print either still decodes or asks for another photo. It is never
+    # reported as a colourless copy, and never handed to the classic Data Matrix reader.
+    photo = _photo(_dull_print(_label(4040), fade=fade), module_px=12, angle=-6, noise=3, jpeg=88)
+    try:
+        read = matrix_reader.read_grids(photo)
+    except MatrixReadError as exc:
+        assert exc.reason == "grids_unreadable"
+    else:
+        assert read.chroma_separation >= matrix_reader.MIN_CHROMA_SEPARATION
+
+
+def test_a_colour_pair_that_cannot_be_read_asks_for_a_retake(monkeypatch):
+    # The real failure: both grids found in the label's layout, all red/green/blue ink, but a border
+    # that doesn't pass. That is a retake, never "no label here" (which sent it to the classic reader).
+    monkeypatch.setattr(matrix_reader, "BORDER_PASS", 1.01)
+    with pytest.raises(MatrixReadError) as exc:
+        matrix_reader.read_grids(_photo(_label(6060), module_px=8, angle=15))
+    assert exc.value.reason == "grids_unreadable"
+
+
+def test_a_classic_code_printed_in_many_dark_hues_is_left_alone():
+    # Classic labels colour each dark Data Matrix module with its own dark hue. About half the modules
+    # are bare paper and two edges are clocks, so the classic reader keeps them.
+    img = _label(13)
+    rng = np.random.default_rng(4)
+    m = matrix_label.MODULE_PX
+    hues = [(110, 20, 20), (20, 100, 20), (20, 20, 120), (90, 20, 100), (20, 90, 90)]
+    for x, y, ink in matrix_label.modules(*matrix_code.encode_grids(13, 1, KEY)):
+        paper = ink != "K" and rng.integers(0, 2)
+        img[60 + y:60 + y + m, 60 + x:60 + x + m] = (255, 255, 255) if paper else hues[int(rng.integers(0, 5))]
+    for x0, y0, w, h in (matrix_label.TOP_RECT, matrix_label.RIGHT_RECT):
+        for k in range(1, max(w, h) // m, 2):
+            if w > h:
+                img[60 + y0:60 + y0 + m, 60 + x0 + k * m:60 + x0 + (k + 1) * m] = 255
+            else:
+                img[60 + y0 + k * m:60 + y0 + (k + 1) * m, 60 + x0 + w - m:60 + x0 + w] = 255
+    with pytest.raises(MatrixReadError) as exc:
+        matrix_reader.read_grids(_photo(img, module_px=8))
+    assert exc.value.reason == "not_found"
+
+
 def test_no_label_is_not_found():
     for img in (np.full((600, 600, 3), 230, np.uint8),
                 np.random.default_rng(0).integers(0, 256, (600, 600, 3), dtype=np.uint8)):

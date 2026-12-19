@@ -6,10 +6,13 @@ Steps, each kept simple and each with a reason to fail out loud rather than gues
               smallest channel, so black, red, green and blue print all count as ink and white paper
               does not. Several thresholds are tried. The corners are then refined by fitting a line
               to each side of the outline.
-  2. check    Rectify each candidate to 18 x 8 modules. Keep it only if its one-module border reads
-              dark and colourless against the paper just outside it. A classic black/white Data Matrix
-              fails here (its clock edges alternate), so classic labels fall through to their own
-              reader untouched.
+  2. check    Rectify each candidate to 18 x 8 modules. A pair is read only if nearly every cell inside
+              the borders is ink (a Data Matrix is half bare paper, so classic labels fall through to
+              their own reader untouched), and its one-module border reads dark and colourless,
+              judged against the block's own darkest modules because phone exposure and halftone
+              print lift black well above any fixed level. A border side that alternates ink and
+              paper (a Data Matrix clock edge) fails. A pair that is all ink but can't be read is
+              reported as "grids_unreadable": a retake, never the classic reader.
   3. pair     The top block is horizontal and the right block vertical. In the label's own frame the
               right block lies right of and below the top block. The layout is a mirror image of itself
               along its diagonal, so the pair is told apart by handedness, which a photo keeps.
@@ -20,8 +23,9 @@ Steps, each kept simple and each with a reason to fail out loud rather than gues
               centre in a two-dimensional colour plane (brightness removed). The distance margin is the
               confidence: weak cells go to Reed-Solomon as erasures, and glare or far-off cells are left
               unread (None). Nothing is ever filled in as a default colour.
-  6. no colour  If the pilots barely differ in that colour plane (a black-and-white copy), the label
-              is reported as "colour_missing" rather than misread.
+  6. no colour  If the pilots hardly differ at all in that colour plane (a black-and-white copy), the
+              label is reported as "colour_missing" rather than misread. Weak but present colour (a dull
+              print) is read normally; the caller treats a failed read of weak colour as a retake.
 
 The reader knows no keys; matrix_code.decode_grids turns its cells into a label ID.
 The photo itself is never altered here; callers keep the original capture for the pattern check.
@@ -45,10 +49,15 @@ DETECT_MAX_PX = 1600                              # locate on a copy no larger t
 MIN_MODULE_PX = 2.0                               # smaller blocks are not looked at
 MAX_CANDIDATES = 10
 
-BORDER_DARK = 0.45                                # border grey below this share of paper white
-BORDER_GREY = 0.25                                # and channel spread below this share
-BORDER_PASS = 0.80                                # share of the 44 border modules that must pass
-MIN_CHROMA_SEPARATION = 0.12                      # pilot centres closer than this: no colour
+BORDER_GREY = 0.25                                # border channel spread below this share of white
+BORDER_PASS = 0.80                                # share of the 44 border modules that must read as black
+BORDER_CONTRAST = 0.35                            # border at least this share of white darker than paper
+CLOCK_CHANGES = 0.5                               # a side changing ink/paper this often is a clock edge
+MIN_CHROMA_SEPARATION = 0.03                      # an unreadable code with pilots closer than this: no colour
+LOW_CHROMA_SEPARATION = 0.12                      # below this the colours are weak: a failed read is a retake
+COLOUR_FLOOR = 0.05                               # interior chroma above this counts as coloured
+HUE_SHARE = 0.08                                  # a coloured grid shows each of the three hues this often
+MAX_PAPER_CELLS = 0.20                            # NH-C1 cells are all ink; a Data Matrix is about half paper
 WEAK_MARGIN = 0.25                                # (d2 - d1) / (d2 + d1) below this: erasure
 FAR_FACTOR = 0.75                                 # nearest centre farther than this x separation: unread
 GLARE_LEVEL = 0.85                                # normalised brightness above this with little colour
@@ -191,7 +200,8 @@ def _ordered(quad: np.ndarray, centre: np.ndarray, xhat: np.ndarray, yhat: np.nd
 
 def _rectify(bgr: np.ndarray, corners: np.ndarray, cols: int, rows: int):
     """Modules of a block, read from the photo: (medians rows x cols x 3, spread rows x cols,
-    paper white 3, border black 3, share of border modules that look like black ink)."""
+    paper white 3, border black 3, share of border modules that read as black ink, or 0 when the
+    border is too faint or has a clock edge)."""
     s = SAMPLE_PX
     width, height = cols * s, rows * s
     dst = np.float32([[s, s], [s + width, s], [s + width, s + height], [s, s + height]])
@@ -216,12 +226,23 @@ def _rectify(bgr: np.ndarray, corners: np.ndarray, cols: int, rows: int):
             spread[r, c] = patch.mean(axis=1).std()
     border = np.zeros((rows, cols), bool)
     border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
-    edge = med[border]
-    black = np.median(edge, axis=0)
+    black = np.median(med[border], axis=0)
     white_grey = max(float(white.mean()), 1.0)
-    dark = edge.mean(axis=1) < BORDER_DARK * white_grey
-    grey = (edge.max(axis=1) - edge.min(axis=1)) < BORDER_GREY * white_grey
-    return med, spread, white, black, float(np.mean(dark & grey))
+    # Dark is judged against this block's own darkest modules, not a fixed share of the paper: phone
+    # exposure and halftone print lift black to half the paper's brightness or more.
+    grey_level = med.mean(axis=2)
+    midpoint = (float(np.percentile(grey_level, 10)) + white_grey) / 2
+    ink = (grey_level < midpoint) & ((med.max(axis=2) - med.min(axis=2)) < BORDER_GREY * white_grey)
+    # The border must be clearly darker than the paper, not just the darkest part of a grey patch.
+    if white_grey - float(np.median(grey_level[border])) < BORDER_CONTRAST * white_grey:
+        return med, spread, white, black, 0.0
+    # A Data Matrix's two clock sides alternate ink and paper module by module. A solid border read a
+    # little off-register loses a run of modules at one end instead, which is not alternation.
+    for side in (ink[0, :], ink[-1, :], ink[:, 0], ink[:, -1]):
+        changes = int(np.count_nonzero(side[1:] != side[:-1]))
+        if changes >= CLOCK_CHANGES * (len(side) - 1):
+            return med, spread, white, black, 0.0
+    return med, spread, white, black, float(np.mean(ink[border]))
 
 
 # ── 5. Colour ─────────────────────────────────────────────────────────────────
@@ -237,6 +258,33 @@ def _normalise(med, white, black):
     return np.clip((med - black) / span, -0.2, 1.3)
 
 
+_HUE_CENTRES = np.radians([30.0, 150.0, 270.0])   # red, green, blue in the opponent plane
+
+
+def _grid_like(blocks) -> tuple[bool, bool]:
+    """(all ink, coloured) for a pair of blocks.
+
+    All ink: nearly every cell inside the borders is printed, as on an NH-C1 grid or a black-and-white
+    copy of one. A Data Matrix is about half bare paper, even a classic one printed in many dark hues,
+    and so is most of a copy-detection pattern. Coloured: all ink, and red, green and blue all show,
+    however faint. A code printed in one colour, or in grey, is not coloured."""
+    all_ink, coloured = True, True
+    for n, _, _ in blocks:
+        inner = n[1:-1, 1:-1]
+        pts = _plane(inner).reshape(-1, 2)
+        chroma = np.hypot(pts[:, 0], pts[:, 1])
+        paper = (inner.mean(axis=-1).ravel() > 0.75) & (chroma < 0.1)
+        if np.mean(paper) > MAX_PAPER_CELLS:
+            return False, False
+        hue = np.arctan2(pts[:, 1], pts[:, 0]) % (2 * np.pi)
+        lit = chroma > COLOUR_FLOOR
+        for centre in _HUE_CENTRES:
+            near = np.abs((hue - centre + np.pi) % (2 * np.pi) - np.pi) < np.pi / 3
+            if np.mean(lit & near) < HUE_SHARE:
+                coloured = False
+    return all_ink, coloured
+
+
 def _classify(blocks):
     """blocks: for the top and right grid, (normalised 8 x 18 x 3, spread 8 x 18, white-black span).
     Returns (grids, weak, unread, separation, pilot_mismatch) or raises colour_missing."""
@@ -250,11 +298,11 @@ def _classify(blocks):
             if not (bright[g][r, c] > GLARE_LEVEL and np.hypot(*planes[g][r, c]) < 0.1):
                 pilot_pts[colour].append(planes[g][r, c])
     if any(not pts for pts in pilot_pts.values()):
-        raise MatrixReadError("colour_missing", "pilot cells unreadable")
+        raise MatrixReadError("grids_unreadable", "pilot cells lost to glare")
     base = np.array([np.mean(pilot_pts[k], axis=0) for k in COLOURS])
     sep = min(float(np.hypot(*(base[i] - base[j]))) for i in range(3) for j in range(i + 1, 3))
-    if sep < MIN_CHROMA_SEPARATION:
-        raise MatrixReadError("colour_missing", f"pilot colours {sep:.3f} apart")
+    # Even faint colour is read: a dull print still carries its code, and the caller decides on
+    # "colour_missing" only once the code has failed to decode.
 
     grids, weak, unread, mismatch, seps = [], set(), 0, 0, []
     for g in range(2):
@@ -311,19 +359,24 @@ def _frame(top: _Candidate, right: _Candidate):
     return xhat, yhat
 
 
-def _read_pair(bgr, top: _Candidate, right: _Candidate, xhat, yhat) -> Optional[GridRead]:
+def _read_pair(bgr, top: _Candidate, right: _Candidate, xhat, yhat) -> tuple[Optional[GridRead], bool]:
+    """(the read, or None when the pair doesn't read as NH-C1 grids; whether its cells are coloured
+    NH-C1 ink). A pair that isn't all ink (a Data Matrix, part of a pattern) is never read."""
     top_q = _ordered(top.quad, top.centre, xhat, yhat)
     right_q = _ordered(right.quad, right.centre, xhat, yhat)
     t_med, t_sp, t_white, t_black, t_border = _rectify(bgr, top_q, BLOCK_COLS, BLOCK_ROWS)
     r_med, r_sp, r_white, r_black, r_border = _rectify(bgr, right_q, BLOCK_ROWS, BLOCK_COLS)
-    if t_border < BORDER_PASS or r_border < BORDER_PASS:
-        return None
-    if t_white.mean() < t_black.mean() + 40 or r_white.mean() < r_black.mean() + 40:
-        return None
     # The right block is printed turned 90 degrees clockwise: upright module (r, c) sits at (c, 7 - r).
     r_med, r_sp = np.rot90(r_med, k=1, axes=(0, 1)), np.rot90(r_sp, k=1, axes=(0, 1))
     blocks = [(_normalise(t_med, t_white, t_black), t_sp, t_white - t_black),
               (_normalise(r_med, r_white, r_black), r_sp, r_white - r_black)]
+    all_ink, coloured = _grid_like(blocks)
+    if not all_ink:
+        return None, False
+    if t_border < BORDER_PASS or r_border < BORDER_PASS:
+        return None, coloured
+    if t_white.mean() < t_black.mean() + 40 or r_white.mean() < r_black.mean() + 40:
+        return None, coloured
     (m1, m2), weak, unread, sep, mismatch = _classify(blocks)
 
     label_pts = np.concatenate([_TOP_CORNERS, _RIGHT_CORNERS])
@@ -335,18 +388,20 @@ def _read_pair(bgr, top: _Candidate, right: _Candidate, xhat, yhat) -> Optional[
     return GridRead(m1=m1, m2=m2, weak=weak, top_quad=top_q, right_quad=right_q, homography=hom,
                     corner_error=error, px_per_cell=module, chroma_separation=sep, unread=unread,
                     pilot_mismatch=mismatch,
-                    stats={"border": (t_border, r_border), "weak": len(weak), "unread": unread})
+                    stats={"border": (t_border, r_border), "weak": len(weak), "unread": unread}), coloured
 
 
 def read_grids(image_bgr: np.ndarray) -> GridRead:
-    """Find and read both grids. Raises MatrixReadError "not_found" when no grid pair is in the
-    photo (a classic label, or no label), or "colour_missing" when the grids are there but carry
-    no colour."""
+    """Find and read both grids. Raises MatrixReadError:
+      "not_found"        no grid pair in the photo (a classic label, or no label);
+      "grids_unreadable" an NH-C1 pair is there (red, green and blue cells) but can't be read: a retake;
+      "colour_missing"   the grids are there but carry no colour (a black-and-white copy)."""
     if image_bgr is None or image_bgr.ndim != 3 or image_bgr.shape[2] != 3:
         raise MatrixReadError("not_found", "not a colour image")
     found = sorted(_candidates(image_bgr), key=lambda c: -c.module_px)[:MAX_CANDIDATES]
     best: Optional[GridRead] = None
-    no_colour: Optional[MatrixReadError] = None
+    best_coloured = False
+    unreadable: Optional[MatrixReadError] = None
     for top in found:
         for right in found:
             if top is right:
@@ -355,17 +410,22 @@ def read_grids(image_bgr: np.ndarray) -> GridRead:
             if frame is None:
                 continue
             try:
-                read = _read_pair(image_bgr, top, right, *frame)
-            except MatrixReadError as exc:
-                no_colour = no_colour or exc
+                read, coloured = _read_pair(image_bgr, top, right, *frame)
+            except MatrixReadError as exc:             # pilots lost to glare
+                unreadable = unreadable or exc
                 continue
             if read is None:
+                if coloured:
+                    unreadable = unreadable or MatrixReadError("grids_unreadable", "grid borders unclear")
                 continue
             if best is None or (read.pilot_mismatch, read.unread + len(read.weak)) < \
                     (best.pilot_mismatch, best.unread + len(best.weak)):
-                best = read
+                best, best_coloured = read, coloured
     if best is not None and best.pilot_mismatch <= 3:
         return best
-    if no_colour is not None:
-        raise no_colour
+    if best is not None and best.chroma_separation < MIN_CHROMA_SEPARATION and not best_coloured:
+        raise MatrixReadError("colour_missing", f"pilot colours {best.chroma_separation:.3f} apart")
+    if best is not None or unreadable is not None:
+        # An all-ink pair with a solid border, in the label's layout, but its pilots don't read.
+        raise unreadable or MatrixReadError("grids_unreadable", "pilot cells misread")
     raise MatrixReadError("not_found", "no pair of colour grids found")

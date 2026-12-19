@@ -20,6 +20,7 @@ import calibration
 import config
 from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
+from engine_runner import run_engine
 import codes
 import scan_result
 from database import get_db, get_next_id, upload_to_cloudinary
@@ -83,7 +84,9 @@ _GRID_MESSAGES = {
     "colour_missing": "The colour grids show no colour (a black-and-white copy?).",
     "uncorrectable": "The colour grids were found but couldn't be read. Hold steady, move a little closer and try again.",
     "align_failed": "The colour grids were found but couldn't be lined up. Try again with the whole label in view.",
+    "grids_unreadable": "The colour grids were found but couldn't be read. Hold steady, add light and try again.",
 }
+_RETAKE_MESSAGE = "The colours were too weak to read the grids reliably. Add light, hold steady and try again."
 
 
 def _grid_read(result: dict, truth: str, note: str):
@@ -102,7 +105,8 @@ def _grid_read(result: dict, truth: str, note: str):
         "grids": grids, "created_at": datetime.utcnow()})
     status = grids.get("status")
     if status != "ok":
-        reason = _GRID_MESSAGES.get(status, "The colour grids don't match any issued label.")
+        reason = _GRID_MESSAGES.get(status) or (
+            _RETAKE_MESSAGE if result.get("retake_requested") else "The colour grids don't match any issued label.")
         raise HTTPException(422, f"{reason} Recorded as a grid read; not added to calibration.")
     return grids
 
@@ -121,7 +125,7 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
     tmp.write(data)
     tmp.close()
     try:
-        result = verify_pattern(tmp.name, uploads_dir=config.UPLOADS_DIR)
+        result = await run_engine(verify_pattern, tmp.name, uploads_dir=config.UPLOADS_DIR)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
         grids = _grid_read(result, truth, note)
@@ -178,7 +182,7 @@ async def check_scan(request: Request, captured: UploadFile = File(...)):
     tmp.write(data)
     tmp.close()
     try:
-        result = verify_pattern(tmp.name, uploads_dir=config.UPLOADS_DIR)
+        result = await run_engine(verify_pattern, tmp.name, uploads_dir=config.UPLOADS_DIR)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
         _grid_read(result, "unlabelled check", "")
@@ -254,7 +258,7 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
     tmp.write(data)
     tmp.close()
     try:
-        result = verify_pattern(tmp.name, uploads_dir=config.UPLOADS_DIR)
+        result = await run_engine(verify_pattern, tmp.name, uploads_dir=config.UPLOADS_DIR)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, detail={"error": result.get("error", "Verification failed")})
         scores = {key: result["scores"].get(key) for key in calibration.SCORE_KEYS}

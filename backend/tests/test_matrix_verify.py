@@ -79,6 +79,53 @@ def test_grids_made_under_another_key_are_refused(world, db, tmp_path, monkeypat
     assert result["matrix"]["status"] == "bad_tag" and result["seed_recovered"] is None
 
 
+def _no_classic_sweep(*_args, **_kwargs):
+    raise AssertionError("a colour-matrix photo must never reach the classic Data Matrix sweep")
+
+
+def test_unreadable_colour_grids_ask_for_a_retake_without_the_classic_sweep(world, db, tmp_path, monkeypatch):
+    import matrix_reader
+    row = _run(world, db)[0]
+    monkeypatch.setattr(matrix_reader, "BORDER_PASS", 1.01)          # the border never passes
+    monkeypatch.setattr(cdp_engine, "extract_seed_from_image", _no_classic_sweep)
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    assert result["retake_requested"] is True and result["matrix"]["status"] == "grids_unreadable"
+    assert result["seed_recovered"] is None
+
+
+def test_a_misread_of_weak_colour_is_a_retake_not_unregistered(world, db, tmp_path, monkeypatch):
+    import matrix_code
+    import matrix_reader
+    row = _run(world, db)[0]
+    path = _label_photo(row, tmp_path)
+
+    def bad_tag(*_args, **_kwargs):
+        raise matrix_code.MatrixReadError("bad_tag")
+    monkeypatch.setattr(matrix_code, "decode_grids", bad_tag)
+    strong = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    assert strong["matrix"]["status"] == "bad_tag" and not strong["retake_requested"]
+    monkeypatch.setattr(matrix_reader, "LOW_CHROMA_SEPARATION", 10.0)   # every colour counts as weak
+    weak = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    assert weak["retake_requested"] is True and weak["seed_recovered"] is None
+
+
+def test_the_classic_sweeps_stop_at_their_time_budget(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cdp_engine.zxingcpp, "read_barcodes", lambda *a, **k: calls.append("zxing") or [])
+    monkeypatch.setattr(cdp_engine, "_decode_dm_corners_pylibdmtx",
+                        lambda *a, **k: calls.append(("dmtx", k.get("timeout_ms"))) or [])
+    img = np.full((300, 300, 3), 235, np.uint8)
+    monkeypatch.setattr(cdp_engine, "DM_SWEEP_BUDGET_S", 0.0)
+    monkeypatch.setattr(cdp_engine, "PYLIBDMTX_BUDGET_S", 0.0)
+    assert cdp_engine.decode_dm_zxing(img) == ([], False)
+    assert cdp_engine._pylibdmtx_sweep(img) == ([], False)
+    assert calls == []
+    monkeypatch.setattr(cdp_engine, "PYLIBDMTX_BUDGET_S", 30.0)
+    cdp_engine._pylibdmtx_sweep(img)
+    timeouts = [t for name, t in (c for c in calls if isinstance(c, tuple))]
+    assert len(timeouts) == 4 and all(0 < t <= 30_000 for t in timeouts)
+
+
 def test_a_photo_without_colour_grids_goes_the_classic_way(tmp_path):
     path = str(tmp_path / "blank.png")
     cv2.imwrite(path, np.full((600, 600, 3), 235, np.uint8))
