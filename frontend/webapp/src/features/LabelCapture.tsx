@@ -1,20 +1,25 @@
 import { Camera, CameraOff, Flashlight, FlashlightOff, ImageUp, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/Button';
+import { runBracket, type BracketCamera, type Reading } from '../lib/bracket';
+import { noteCapture } from '../lib/captureNote';
 import {
   applyControl,
   cameraControls,
   choosePath,
   chooseZoom,
+  currentZoom,
+  setTorch,
   streamSize,
   takeStill,
   type CapturePath,
 } from '../lib/capturePath';
 import { assessCodes, guideHint, toStagePercent, type CodeGuide, type DetectedCode } from '../lib/codeGuide';
 import { createCodeReader, type CodeReader, type ReaderState } from '../lib/codeReader';
-import { assessColourGrids } from '../lib/colourGuide';
+import { assessColourGrids, locateColourLabel } from '../lib/colourGuide';
 import { cx } from '../lib/cx';
-import { prepareLabelPhoto, type PreparedPhoto, type Square } from '../lib/labelCrop';
+import { glareShare, prepareLabelPhoto, type PreparedPhoto, type Square } from '../lib/labelCrop';
+import { boxBrightness, labelSharpness } from '../lib/labelSharpness';
 import { retakesSoFar, TRIES_BEFORE_CAMERA_APP } from '../lib/retakes';
 import { ScanReticle } from './ScanReticle';
 
@@ -60,9 +65,16 @@ const CROP_SHARE = Math.min(RETICLE_SHARE * (1 + CROP_PADDING), 1);
 const TOOL_BUTTON =
   'grid h-[46px] w-[46px] place-items-center rounded-full border border-line-strong bg-panel text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-40';
 
+/** Looks per bracket reading, and the time between them. */
+const MEASURE_LOOKS = 3;
+const MEASURE_GAP_MS = 100;
+/** A colour label seen this recently counts as in view when the photo is taken. */
+const COLOUR_FRESH_MS = 1500;
+
 type CaptureStatus =
   | { kind: 'starting' }
   | { kind: 'aiming' }
+  | { kind: 'tuning' }
   | { kind: 'capturing' }
   | { kind: 'denied' }
   | { kind: 'unavailable'; reason: string };
@@ -214,6 +226,30 @@ async function settle(video: HTMLVideoElement, ctx: CanvasRenderingContext2D): P
   }
 }
 
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The colour label as the video shows it now: the sharpest of a few looks, or null when it isn't in view. */
+async function measureLabel(video: HTMLVideoElement, ctx: CanvasRenderingContext2D): Promise<Reading | null> {
+  let best: Reading | null = null;
+  for (let look = 0; look < MEASURE_LOOKS; look++) {
+    if (look > 0) await pause(MEASURE_GAP_MS);
+    const { sx, sy, side } = cropUnderReticle(video);
+    ctx.drawImage(video, sx, sy, side, side, 0, 0, DECODE_PX, DECODE_PX);
+    const { data } = ctx.getImageData(0, 0, DECODE_PX, DECODE_PX);
+    const found = locateColourLabel(data, DECODE_PX, side);
+    if (!found.box) continue;
+    const reading: Reading = {
+      sharpness: labelSharpness(data, DECODE_PX, found.box),
+      brightness: boxBrightness(data, DECODE_PX, found.box),
+      glare: glareShare(data, DECODE_PX, found.box),
+      cellPx: found.cellPx * (side / DECODE_PX),
+      share: Math.max(found.box.x1 - found.box.x0, found.box.y1 - found.box.y0) / DECODE_PX,
+    };
+    if (!best || reading.sharpness > best.sharpness) best = reading;
+  }
+  return best;
+}
+
 /**
  * A GPU-backed canvas (no willReadFrequently): drawing the camera frame into it and scaling it
  * down stays on the GPU, and only this small canvas is ever read back.
@@ -238,6 +274,9 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
   const streamRef = useRef<MediaStream | null>(null);
   const pathRef = useRef<CapturePath>(choosePath());
   const aimingRef = useRef(false);
+  const torchOnRef = useRef(false);
+  /** When a colour label was last seen in the live view. */
+  const colourSeenAtRef = useRef(-Infinity);
   const resumeRef = useRef<() => void>(() => undefined);
   const onCaptureRef = useRef(onCapture);
   const [status, setStatus] = useState<CaptureStatus>({ kind: 'starting' });
@@ -285,17 +324,53 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       const video = videoRef.current;
       if (!video || !video.videoWidth) return;
       aimingRef.current = false;
-      setStatus({ kind: 'capturing' });
       const track = streamRef.current?.getVideoTracks()[0];
+      const userTorch = torchOnRef.current;
+      let note = `path=${pathRef.current} ${manual ? 'tap' : 'auto'}`;
+      let usedTorch = userTorch;
+
+      // A colour label: try the other light and another zoom on the live video, keep the best, then
+      // take one photo under it. (A classic label is read by its DataMatrix codes and needs none of this.)
+      const tuneCtx = makeCanvas(DECODE_PX).ctx;
+      if (track && tuneCtx && performance.now() - colourSeenAtRef.current <= COLOUR_FRESH_MS) {
+        setStatus({ kind: 'tuning' });
+        const controls = cameraControls(track);
+        const camera: BracketCamera = {
+          measure: () => measureLabel(video, tuneCtx),
+          wait: pause,
+          setTorch: controls.torch ? (on) => setTorch(track, on) : undefined,
+          // A camera still keeps the zoom only as a crop of the same sensor, so zoom is tried on the frame path only.
+          setZoom: pathRef.current === 'frame' && controls.zoom ? (zoom) => applyControl(track, { zoom }) : undefined,
+        };
+        const chosen = await runBracket(camera, {
+          torch: userTorch,
+          zoom: currentZoom(track),
+          zoomMax: controls.zoom?.max,
+          zoomMin: controls.zoom?.min,
+        });
+        note += ` ${chosen.note}`;
+        usedTorch = chosen.torch;
+      }
+      setStatus({ kind: 'capturing' });
+      noteCapture(note);
+      // The torch the bracket chose is for this photo only; afterwards the shopper's own setting is back.
+      const restoreTorch = () => {
+        if (track && usedTorch !== userTorch) {
+          usedTorch = userTorch;
+          void setTorch(track, userTorch);
+        }
+      };
 
       // Path A: the camera's own still photo, cut to what was under the frame if no colour label is found.
       if (pathRef.current === 'still' && track) {
         const still = await takeStill(track);
         if (still) {
+          restoreTorch();
           send(await prepareLabelPhoto(still, { otherwise: reticleInStill(video) }));
           return;
         }
         // No still, or too slow: frames from now on, from the largest stream the camera gives.
+        noteCapture(`${note} still=failed`);
         pathRef.current = 'frame';
         const { width, height } = streamSize('frame');
         void applyControl(track, { width, height });
@@ -332,6 +407,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         }
         await new Promise((resolve) => setTimeout(resolve, 110));
       }
+      restoreTorch();
       if (!best) {
         send({ kind: 'retake', hint: 'Camera stalled — hold still and try again' });
         return;
@@ -357,6 +433,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     async (file: File) => {
       aimingRef.current = false;
       setStatus({ kind: 'capturing' });
+      noteCapture('path=app');
       send(await prepareLabelPhoto(file, { otherwise: 'whole' }));
     },
     [send],
@@ -412,6 +489,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
               if (cancelled) return;
               guide = seen.guide;
               guideAt = performance.now();
+              if (seen.colour && seen.guide.kind !== 'none') colourSeenAtRef.current = guideAt;
               const key = codesKey(seen.codes);
               if (key !== shownCodes) {
                 shownCodes = key;
@@ -518,6 +596,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     const constraint: MediaTrackConstraintSet & { torch: boolean } = { torch: !torchOn };
     try {
       await track.applyConstraints({ advanced: [constraint] });
+      torchOnRef.current = !torchOn;
       setTorchOn(!torchOn);
     } catch {
       setTorchAvailable(false);
@@ -525,6 +604,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
   };
 
   const blocked = status.kind === 'denied' || status.kind === 'unavailable';
+  const busy = status.kind === 'capturing' || status.kind === 'tuning';
   const toStage = (value: number) => toStagePercent(value, DECODE_PX, CROP_SHARE);
 
   return (
@@ -577,7 +657,13 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
               aria-live="polite"
               className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-4 pb-3 pt-8 text-center text-[0.8rem] font-medium text-white"
             >
-              {status.kind === 'starting' ? 'Starting camera…' : status.kind === 'capturing' ? 'Captured — checking…' : hint}
+              {status.kind === 'starting'
+                ? 'Starting camera…'
+                : status.kind === 'tuning'
+                  ? 'Finding the best light and zoom — hold still'
+                  : status.kind === 'capturing'
+                    ? 'Captured — checking…'
+                    : hint}
             </p>
           </>
         )}
@@ -622,7 +708,10 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = '';
-            if (file) onCaptureRef.current(file);
+            if (file) {
+              noteCapture('path=upload');
+              onCaptureRef.current(file);
+            }
           }}
         />
         <input
@@ -652,7 +741,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
               Still not clear? Your phone&apos;s own camera app can focus closer and use the flash. Take the photo there,
               holding the phone steady with the SecureCode filling most of the picture.
             </p>
-            <Button variant="primary" onClick={() => cameraAppRef.current?.click()} disabled={status.kind === 'capturing'}>
+            <Button variant="primary" onClick={() => cameraAppRef.current?.click()} disabled={busy}>
               <Smartphone size={18} aria-hidden="true" />
               Use the phone&apos;s camera
             </Button>
@@ -662,7 +751,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
             <button
               type="button"
               onClick={() => cameraAppRef.current?.click()}
-              disabled={status.kind === 'capturing'}
+              disabled={busy}
               className="text-[0.76rem] font-medium text-ink underline underline-offset-2 disabled:opacity-40"
             >
               Use the phone&apos;s camera app instead

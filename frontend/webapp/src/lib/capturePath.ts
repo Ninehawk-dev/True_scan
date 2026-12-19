@@ -3,7 +3,7 @@
  * the worst picture a phone camera makes, and its still photo the best (full sensor, real autofocus,
  * the maker's own processing), even on an old phone whose video stream is small.
  *
- * - still: ImageCapture.takePhoto(), where the browser has it (Android Chrome).
+ * - still: ImageCapture.takePhoto(), where the browser has it (Android Chrome; Safari from iOS 18.4).
  * - frame: the sharpest steady frame of a short burst, everywhere else (iPhone Safari). Camera zoom,
  *   where offered, lets the phone stay far enough back to focus.
  * The phone's own camera app (a file input) is the third way, offered by the scanner after retakes.
@@ -15,8 +15,26 @@ export type CapturePath = 'still' | 'frame';
 export const STILL_TIMEOUT_MS = 3000;
 const STILL_FAILED_KEY = 'scanner.stillFailed';
 
+interface PhotoRange {
+  min?: number;
+  max?: number;
+}
 interface PhotoGrabber {
-  takePhoto(): Promise<Blob>;
+  takePhoto(settings?: { imageWidth?: number; imageHeight?: number }): Promise<Blob>;
+  getPhotoCapabilities?: () => Promise<{ imageWidth?: PhotoRange; imageHeight?: PhotoRange }>;
+}
+
+/**
+ * Width of the still to ask for. Chrome otherwise takes the first size the camera lists, which is not
+ * always the largest; and a 50 MP still decodes to about 200 MB, more than a low-end phone can spare.
+ * About 12 MP is the sensor's own binned output on most phones and gives a 7.5 mm label 12+ px per cell.
+ */
+export const STILL_WIDTH = 4096;
+
+/** The still width to request from what the camera offers, or null to let the browser choose. */
+export function stillWidth(range: PhotoRange | undefined): number | null {
+  if (!range || typeof range.max !== 'number' || range.max <= 0) return null;
+  return Math.max(range.min ?? 0, Math.min(range.max, STILL_WIDTH));
 }
 type PhotoGrabberConstructor = new (track: MediaStreamTrack) => PhotoGrabber;
 
@@ -70,7 +88,15 @@ export async function takeStill(track: MediaStreamTrack, timeoutMs = STILL_TIMEO
     const timeout = new Promise<null>((resolve) => {
       timer = window.setTimeout(() => resolve(null), timeoutMs);
     });
-    const photo = await Promise.race([new Grabber(track).takePhoto(), timeout]);
+    const grabber = new Grabber(track);
+    const shoot = async (): Promise<Blob> => {
+      const caps = await grabber.getPhotoCapabilities?.().catch(() => undefined);
+      const width = stillWidth(caps?.imageWidth);
+      if (width === null) return grabber.takePhoto();
+      // A size the camera turns down is not worth losing the photo over.
+      return grabber.takePhoto({ imageWidth: width }).catch(() => grabber.takePhoto());
+    };
+    const photo = await Promise.race([shoot(), timeout]);
     if (photo && photo.size > 0) return photo;
   } catch {
     // Falls through to the frame path.
@@ -96,6 +122,17 @@ export async function applyControl(track: MediaStreamTrack, control: Record<stri
   } catch {
     return false;
   }
+}
+
+/** Switches the torch; false when the camera refuses. */
+export function setTorch(track: MediaStreamTrack, on: boolean): Promise<boolean> {
+  return applyControl(track, { torch: on });
+}
+
+/** The track's current zoom, or 1. */
+export function currentZoom(track: MediaStreamTrack): number {
+  const settings = (typeof track.getSettings === 'function' ? track.getSettings() : {}) as MediaTrackSettings & { zoom?: number };
+  return typeof settings.zoom === 'number' && settings.zoom > 0 ? settings.zoom : 1;
 }
 
 /**

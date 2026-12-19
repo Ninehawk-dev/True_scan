@@ -7,6 +7,7 @@ import {
   toVerificationResult,
 } from './engineVerificationService';
 import { RetakeError } from '../lib/retakes';
+import { noteCapture } from '../lib/captureNote';
 
 const BASE = 'https://engine.test/';
 const PRODUCT = {
@@ -66,6 +67,15 @@ describe('engine verification service', () => {
     expect(result.offer).toEqual({ id: '3', brandName: 'NINEHAWK', headline: '10% off', couponCode: 'GENUINE10', ctaUrl: 'https://shop.example', message: undefined });
     expect(toVerificationResult({ ...VERIFY, verdict: 'SUSPICIOUS', state: 'not_confirmed', offer }).offer).toBeUndefined();
     expect(toVerificationResult({ ...VERIFY, offer: { ...offer, cta_url: 'javascript:alert(1)' } }).offer?.ctaUrl).toBeUndefined();
+  });
+
+  it('sends how the camera took the photo with that photo only', async () => {
+    const { service, fetchImpl } = setup(() => json(VERIFY));
+    noteCapture('path=still auto torch=on(1.40)');
+    await service.verifyImage(new Blob(['jpeg']));
+    await service.verifyImage(new Blob(['jpeg']));
+    expect((fetchImpl.mock.calls[0]?.[1]?.body as FormData).get('notes')).toBe('path=still auto torch=on(1.40)');
+    expect((fetchImpl.mock.calls[1]?.[1]?.body as FormData).get('notes')).toBeNull();
   });
 
   it('marks a scan without location and counts offer events best-effort', async () => {

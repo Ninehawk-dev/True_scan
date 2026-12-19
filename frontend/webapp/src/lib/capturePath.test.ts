@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cameraControls, choosePath, chooseZoom, streamSize, takeStill } from './capturePath';
+import { cameraControls, choosePath, chooseZoom, STILL_WIDTH, stillWidth, streamSize, takeStill } from './capturePath';
 
 const track = (capabilities: Record<string, unknown> = {}) =>
   ({ getCapabilities: () => capabilities }) as unknown as MediaStreamTrack;
@@ -43,6 +43,43 @@ describe('choosing where the photo comes from', () => {
     stubGrabber(() => Promise.reject(new DOMException('no', 'UnknownError')));
     expect(await takeStill(track())).toBeNull();
     expect(choosePath()).toBe('frame');
+  });
+
+  it('asks for a still of about 12 MP, not whatever size the camera lists first', async () => {
+    const takePhoto = vi.fn((settings?: { imageWidth?: number }) =>
+      Promise.resolve(new Blob([String(settings?.imageWidth ?? 'default')])),
+    );
+    vi.stubGlobal(
+      'ImageCapture',
+      class {
+        takePhoto = takePhoto;
+        getPhotoCapabilities = () => Promise.resolve({ imageWidth: { min: 640, max: 8160 } });
+      },
+    );
+    await takeStill(track());
+    expect(takePhoto).toHaveBeenCalledWith({ imageWidth: STILL_WIDTH });
+  });
+
+  it('takes the default size when the camera refuses the one asked for', async () => {
+    const takePhoto = vi.fn((settings?: { imageWidth?: number }) =>
+      settings ? Promise.reject(new DOMException('size', 'OverconstrainedError')) : Promise.resolve(new Blob(['ok'])),
+    );
+    vi.stubGlobal(
+      'ImageCapture',
+      class {
+        takePhoto = takePhoto;
+        getPhotoCapabilities = () => Promise.resolve({ imageWidth: { min: 640, max: 4000 } });
+      },
+    );
+    expect(await takeStill(track())).not.toBeNull();
+    expect(takePhoto).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the still width inside what the camera offers', () => {
+    expect(stillWidth({ min: 640, max: 3000 })).toBe(3000);
+    expect(stillWidth({ min: 640, max: 9000 })).toBe(STILL_WIDTH);
+    expect(stillWidth({ min: 5000, max: 9000 })).toBe(5000);
+    expect(stillWidth(undefined)).toBeNull();
   });
 
   it('gives up on a still that takes too long', async () => {

@@ -1,3 +1,4 @@
+import { takeCaptureNote } from '../lib/captureNote';
 import { preparePhoto } from '../lib/preparePhoto';
 import { RetakeError } from '../lib/retakes';
 import { createStore } from '../lib/storage';
@@ -225,6 +226,8 @@ export function createEngineVerificationService({
       const form = new FormData();
       form.append('captured', await preparePhoto(photo), 'securecode.jpg');
       form.append('location_status', location?.status ?? 'unavailable');
+      const note = takeCaptureNote();
+      if (note) form.append('notes', note);
       if (location?.position) {
         form.append('lat', String(location.position.lat));
         form.append('lng', String(location.position.lng));
