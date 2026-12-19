@@ -2279,6 +2279,51 @@ def assess_capture_quality(gray_roi: np.ndarray, dm_width=None) -> dict:
     }
 
 
+# Colour-matrix labels: how blurred the scored pattern is, measured against its own reference.
+# The Laplacian limit above was set on classic captures and does not carry over: a colour label's
+# pattern is rectified up from a small crop, so even a sharp photo reads 3-60 there. Here the reference
+# is blurred step by step until it best matches the photo; the blur that fits is the photo's own blur,
+# in pattern blocks, whatever the phone or distance. A photo that matches no blur at all shows no
+# pattern (out of focus, or not where the grids say it is). Either way it is a retake, never a score:
+# on 2026-12-19 two such photos of genuine labels scored 0.18 and 0.27. Starting values, set on 16 real
+# photos of 7.5 mm prints that day; both numbers are kept on every scan so the bench can set them.
+MAX_PATTERN_BLUR_BLOCKS = 0.30   # fitted blur sigma / block size; sharp photos fit 0.15-0.25
+MIN_PATTERN_FIT = 0.50           # NCC with the best-fitting blurred reference; 0.70-0.94 when visible
+_FIT_MARGIN = 0.05               # share of the crop left out at each side (fiducials, crop edge)
+_FIT_SIDE = 256                  # the fit runs at this size; blur is reported in blocks, so size-free
+_FIT_MAX_BLOCKS = 0.9            # largest blur tried, in blocks
+
+
+def pattern_blur_fit(captured_gray: np.ndarray, reference_gray: np.ndarray, block_size: float) -> dict:
+    """Fit the scored pattern to its reference blurred by a Gaussian; return the blur and the fit."""
+    block = float(block_size) * _FIT_SIDE / reference_gray.shape[1]   # block size in fit pixels
+    size = (_FIT_SIDE, _FIT_SIDE)
+    cap = cv2.resize(captured_gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    ref = cv2.resize(reference_gray, size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    m = int(round(_FIT_SIDE * _FIT_MARGIN))
+    cap, ref = cap[m:-m, m:-m], ref[m:-m, m:-m]
+    cap = cap - cap.mean()
+    cap_norm = float(np.sqrt((cap * cap).sum())) + 1e-9
+
+    def fit_at(blocks: float) -> float:
+        sigma = blocks * block
+        r = ref if sigma < 0.05 else cv2.GaussianBlur(ref, (0, 0), sigma)
+        r = r - r.mean()
+        return float((cap * r).sum()) / (cap_norm * (float(np.sqrt((r * r).sum())) + 1e-9))
+
+    # Coarse steps of 0.1 block, then 0.025 around the best.
+    coarse = [(fit_at(b), b) for b in np.arange(0.0, _FIT_MAX_BLOCKS + 1e-6, 0.1)]
+    best_fit, best = max(coarse)
+    fine = [(fit_at(b), b) for b in np.arange(max(0.0, best - 0.075), best + 0.0751, 0.025)]
+    best_fit, blur_blocks = max(fine + [(best_fit, best)])
+    blur_blocks = float(blur_blocks)
+    return {
+        "pattern_fit": round(best_fit, 3),
+        "pattern_blur_blocks": round(blur_blocks, 3),
+        "pattern_unclear": best_fit < MIN_PATTERN_FIT or blur_blocks > MAX_PATTERN_BLUR_BLOCKS,
+    }
+
+
 # ==========================================================================
 # VERIFICATION — FULL PIPELINE
 # ==========================================================================
@@ -3777,8 +3822,20 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
         _dm_width_px = float(np.linalg.norm(_tq[1] - _tq[0]))
     capture_quality = assess_capture_quality(captured_gray, dm_width=_dm_width_px)
     if _mx is not None:
-        # Kept on the scan record, so the sharpness limit can be checked against colour-label photos.
+        # Colour labels: sharpness is judged against the pattern's own reference, not the Laplacian
+        # limit set on classic captures (see pattern_blur_fit). All three are kept on the scan record.
+        _fit = pattern_blur_fit(captured_gray, reference_gray, block_size)
+        _blur_hint = "Image appears blurry — hold the phone steady and ensure the label is in focus"
+        capture_quality["hints"] = [h for h in capture_quality["hints"] if h != _blur_hint]
+        if _fit["pattern_unclear"]:
+            capture_quality["hints"].append(_blur_hint)
+        capture_quality["is_blurry"] = _fit["pattern_unclear"]
+        capture_quality.update(_fit)
         _mx["info"]["laplacian_var"] = capture_quality["laplacian_var"]
+        _mx["info"]["pattern_fit"] = _fit["pattern_fit"]
+        _mx["info"]["pattern_blur_blocks"] = _fit["pattern_blur_blocks"]
+        print(f"[QUALITY] pattern fit={_fit['pattern_fit']:.3f}  "
+              f"blur={_fit['pattern_blur_blocks']:.3f} blocks  unclear={_fit['pattern_unclear']}")
     if capture_quality["hints"]:
         for _h in capture_quality["hints"]:
             print(f"[QUALITY] {_h}")

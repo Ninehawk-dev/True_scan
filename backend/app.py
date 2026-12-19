@@ -12,6 +12,7 @@ import shutil
 import csv
 import io
 import os
+import re
 import time
 import tempfile
 from datetime import date, datetime
@@ -1079,6 +1080,10 @@ async def run_verify(
         shutil.copyfileobj(captured.file, f)
 
     cleanup_old_uploads()
+    if notes:
+        # The scanner's account of how it took the photo (path, torch, zoom, cell size). It comes from the
+        # phone, so only plain characters reach the log.
+        print(f"[CAPTURE] {re.sub(r'[^A-Za-z0-9=().,:_ -]', '', notes)[:200]}")
 
     # DMs → seed → pattern-only ROI → regenerated reference
     result = await run_engine(verify_pattern, cap_path, uploads_dir=config.UPLOADS_DIR)

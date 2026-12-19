@@ -126,6 +126,48 @@ def test_the_classic_sweeps_stop_at_their_time_budget(monkeypatch):
     assert len(timeouts) == 4 and all(0 < t <= 30_000 for t in timeouts)
 
 
+def test_a_sharp_colour_photo_is_judged_sharp_by_its_own_pattern(world, db, tmp_path):
+    row = _run(world, db)[0]
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    quality = result["capture_quality"]
+    assert not quality["is_blurry"] and not result["retake_requested"]
+    assert quality["pattern_fit"] >= cdp_engine.MIN_PATTERN_FIT
+    assert quality["pattern_blur_blocks"] <= cdp_engine.MAX_PATTERN_BLUR_BLOCKS
+    assert result["matrix"]["pattern_blur_blocks"] == quality["pattern_blur_blocks"]
+
+
+def test_an_out_of_focus_colour_photo_is_a_retake_never_a_score(world, db, tmp_path):
+    row = _run(world, db)[0]
+    path = _label_photo(row, tmp_path)
+    img = cv2.imread(path)
+    # Out of focus: the grids still read (large cells), the fine pattern is gone.
+    cv2.imwrite(path, cv2.GaussianBlur(img, (0, 0), 9))
+    result = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    assert result["matrix"]["status"] == "ok"
+    assert result["capture_quality"]["is_blurry"] is True
+    assert result["retake_requested"] is True and "is_blurry" in result["retake_reasons"]
+
+
+@pytest.mark.parametrize("native", [220, 400])
+def test_the_pattern_blur_fit_measures_blur_in_blocks_whatever_the_size(native):
+    _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
+    # A sharp photo of the pattern `native` px wide, rectified up to 512 as the engine does.
+    small = cv2.resize(ref, (native, native), interpolation=cv2.INTER_AREA)
+    sharp = cv2.resize(small, (512, 512), interpolation=cv2.INTER_LINEAR)
+    fit = cdp_engine.pattern_blur_fit(sharp, ref, 16)
+    assert not fit["pattern_unclear"] and fit["pattern_fit"] > 0.8
+    # The same photo, blurred by half a block: a retake.
+    blurred = cv2.GaussianBlur(sharp, (0, 0), 8)
+    soft = cdp_engine.pattern_blur_fit(blurred, ref, 16)
+    assert soft["pattern_unclear"] and 0.4 <= soft["pattern_blur_blocks"] <= 0.7
+
+
+def test_a_photo_that_shows_no_pattern_is_unclear():
+    _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
+    noise = np.random.default_rng(1).integers(0, 255, (512, 512), dtype=np.uint8)
+    assert cdp_engine.pattern_blur_fit(noise, ref, 16)["pattern_unclear"] is True
+
+
 def test_a_photo_without_colour_grids_goes_the_classic_way(tmp_path):
     path = str(tmp_path / "blank.png")
     cv2.imwrite(path, np.full((600, 600, 3), 235, np.uint8))
