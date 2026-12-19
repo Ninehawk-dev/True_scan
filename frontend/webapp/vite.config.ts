@@ -10,6 +10,8 @@ export default defineConfig({
   plugins: [react(), basicSsl()],
   server: { host: true },
   preview: { host: true },
+  // The scanner's DataMatrix worker is a module worker (src/lib/codeWorker.ts).
+  worker: { format: 'es' },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],

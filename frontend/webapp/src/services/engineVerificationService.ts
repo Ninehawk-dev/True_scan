@@ -14,8 +14,11 @@ interface EngineServiceOptions {
 
 const NETWORK_MESSAGE = "Couldn't reach the verification service. Check your connection and try again.";
 const TIMEOUT_MESSAGE = 'The check is taking too long. Please try again.';
-/** A sleeping free-tier engine can take close to a minute to wake before it even starts verifying. */
-export const VERIFY_TIMEOUT_MS = 90_000;
+/**
+ * The engine stops its slowest search after a few seconds and checks one photo at a time, so even
+ * a check queued behind another answers well inside this.
+ */
+export const VERIFY_TIMEOUT_MS = 45_000;
 export const REQUEST_TIMEOUT_MS = 60_000;
 const SERVICE_MESSAGE = 'The verification service had a problem. Please try again in a moment.';
 const UNREADABLE_MESSAGE =

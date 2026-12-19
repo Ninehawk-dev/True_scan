@@ -1,26 +1,40 @@
 import { Camera, CameraOff, Flashlight, FlashlightOff, ImageUp } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { prepareZXingModule, readBarcodes, type ReadResult } from 'zxing-wasm/reader';
-import zxingWasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 import { Button } from '../components/ui/Button';
 import { assessCodes, guideHint, toStagePercent, type CodeGuide, type DetectedCode } from '../lib/codeGuide';
+import { createCodeReader, type CodeReader, type ReaderState } from '../lib/codeReader';
 import { assessColourGrids } from '../lib/colourGuide';
 import { cx } from '../lib/cx';
 import { ScanReticle } from './ScanReticle';
 
-// Capture only happens when both DataMatrix codes of the SecureCode are found at
-// a usable size (zxing-cpp, the engine's decoder family), and the frame is also
-// bright, steady and sharp for LOCK_MS. The sharpest frame of a burst is uploaded
-// after re-checking that the codes are still in it.
+// Capture only happens when the SecureCode is found at a usable size (a classic one by its two
+// DataMatrix codes, a colour-matrix one by its grids' colours), and the frame is also bright,
+// steady and sharp for LOCK_MS. The sharpest frame of a burst is uploaded after re-checking that
+// the SecureCode is still in it.
+//
+// The page is kept light for older phones: the video is scaled down on the GPU (canvases without
+// willReadFrequently, so a 4K frame is never copied to the CPU), only small buffers are read back,
+// the checks run about 10 times a second rather than on every animation frame, and zxing runs in
+// a Web Worker.
 const QUALITY = { brightMin: 55, brightMax: 235, overexposedMax: 0.1, sharpMin: 25, motionMax: 6 };
 /** Let exposure and focus settle, and give the shopper time to aim, before auto-capture. */
 const WARM_UP_MS = 1000;
 /** How long every check must pass without a break. Time, not frames: frame rates vary by phone. */
 const LOCK_MS = 800;
-/** How often to look for the codes, and how long a result counts as current. */
+/** How often the frame's light, sharpness and steadiness are checked. */
+const QUALITY_EVERY_MS = 100;
+/** Motion is measured per camera frame at this rate, whatever the time between checks. */
+const FRAME_MS = 1000 / 30;
+/** How often to look for the SecureCode, and how long a result counts as current. */
 const DETECT_EVERY_MS = 200;
 const DETECTION_FRESH_MS = 700;
-const BURST = 5;
+/**
+ * While colour grids are in view, the DataMatrix search runs on every n-th look only: a classic
+ * label's DataMatrix modules are printed in dark colours, so the colour guide alone could take one
+ * for colour grids. Found DataMatrix codes always win.
+ */
+const CLASSIC_CHECK_EVERY = 3;
+const BURST = 3;
 const ANALYSIS_PX = 180;
 const DECODE_PX = 640;
 /** The reticle covers this share of the square stage; the upload adds padding around it. */
@@ -38,31 +52,22 @@ type CaptureStatus =
   | { kind: 'denied' }
   | { kind: 'unavailable'; reason: string };
 
-type DecoderState = 'loading' | 'ready' | 'failed';
-
-// Served from this site rather than the library's default CDN.
-let decoderReady: Promise<unknown> | null = null;
-function loadDecoder(): Promise<unknown> {
-  decoderReady ??= prepareZXingModule({
-    overrides: { locateFile: (path: string, prefix: string) => (path.endsWith('.wasm') ? zxingWasmUrl : prefix + path) },
-    fireImmediately: true,
-  });
-  return decoderReady;
-}
-
-async function detectCodes(ctx: CanvasRenderingContext2D): Promise<DetectedCode[]> {
-  const image = ctx.getImageData(0, 0, DECODE_PX, DECODE_PX);
-  const results: ReadResult[] = await readBarcodes(image, {
-    formats: ['DataMatrix'],
-    tryHarder: true,
-    maxNumberOfSymbols: 4,
-  });
-  return results
-    .filter((result) => result.isValid)
-    .map((result) => {
-      const { topLeft, topRight, bottomRight, bottomLeft } = result.position;
-      return { text: result.text, corners: [topLeft, topRight, bottomRight, bottomLeft] };
-    });
+// One reader for the page's life: the worker and its wasm load once, not on every scan.
+let sharedReader: CodeReader | null = null;
+let readerState: ReaderState = 'loading';
+function codeReader(): CodeReader {
+  if (!sharedReader) {
+    sharedReader = createCodeReader();
+    sharedReader.ready.then(
+      () => {
+        readerState = 'ready';
+      },
+      () => {
+        readerState = 'failed';
+      },
+    );
+  }
+  return sharedReader;
 }
 
 /** A colour-matrix photo is sent losslessly, at no more than this many pixels per grid cell. */
@@ -76,13 +81,24 @@ interface FrameAssessment {
   colour: boolean;
 }
 
-/** Classic SecureCodes are found by their two DataMatrix codes; colour-matrix ones by their grids' colours. */
-async function assessFrame(ctx: CanvasRenderingContext2D, cropPx: number): Promise<FrameAssessment> {
-  const codes = await detectCodes(ctx).catch(() => []);
+/**
+ * Classic SecureCodes are found by their two DataMatrix codes; colour-matrix ones by their grids'
+ * colours. The colour guide runs first (cheap, on this thread); the DataMatrix search is skipped
+ * while colour grids are in view, unless `checkClassic`. The frame's pixels go to the worker.
+ */
+async function assessFrame(image: ImageData, cropPx: number, checkClassic: boolean): Promise<FrameAssessment> {
+  const colourGuide = assessColourGrids(image.data, DECODE_PX, cropPx);
+  const colourSeen = colourGuide.kind !== 'none';
+  if (colourSeen && !checkClassic) return { guide: colourGuide, codes: [], colour: true };
+  const codes = readerState === 'ready' ? await codeReader().find(image).catch(() => []) : [];
   const guide = assessCodes(codes, DECODE_PX, cropPx);
   if (guide.kind !== 'none') return { guide, codes, colour: false };
-  const colourGuide = assessColourGrids(ctx.getImageData(0, 0, DECODE_PX, DECODE_PX).data, DECODE_PX, cropPx);
-  return { guide: colourGuide, codes, colour: colourGuide.kind !== 'none' };
+  return { guide: colourGuide, codes, colour: colourSeen };
+}
+
+/** Codes compared at a few pixels' grain, so the outline only re-renders when it visibly moves. */
+function codesKey(codes: DetectedCode[]): string {
+  return codes.map((code) => code.text + code.corners.map((p) => `${Math.round(p.x / 4)},${Math.round(p.y / 4)}`).join(';')).join('|');
 }
 
 interface FrameReading {
@@ -93,7 +109,8 @@ interface FrameReading {
   gray: Float32Array;
 }
 
-function readFrame(ctx: CanvasRenderingContext2D, previous: Float32Array | null): FrameReading {
+/** `elapsedMs`: time since `previous` was read; motion is scaled to one camera frame's worth. */
+function readFrame(ctx: CanvasRenderingContext2D, previous: Float32Array | null, elapsedMs = FRAME_MS): FrameReading {
   const size = ANALYSIS_PX;
   const { data } = ctx.getImageData(0, 0, size, size);
   const pixels = size * size;
@@ -126,7 +143,7 @@ function readFrame(ctx: CanvasRenderingContext2D, previous: Float32Array | null)
   if (previous && previous.length === pixels) {
     let diff = 0;
     for (let i = 0; i < pixels; i += 3) diff += Math.abs(at(i) - (previous[i] ?? 0));
-    motion = diff / (pixels / 3);
+    motion = (diff / (pixels / 3)) * Math.min(1, FRAME_MS / Math.max(elapsedMs, 1));
   }
 
   return {
@@ -154,11 +171,15 @@ function cropUnderReticle(video: HTMLVideoElement) {
   return { sx: (video.videoWidth - side) / 2, sy: (video.videoHeight - side) / 2, side };
 }
 
+/**
+ * A GPU-backed canvas (no willReadFrequently): drawing the camera frame into it and scaling it
+ * down stays on the GPU, and only this small canvas is ever read back.
+ */
 function makeCanvas(size: number) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  return { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }) };
+  return { canvas, ctx: canvas.getContext('2d') };
 }
 
 interface LabelCaptureProps {
@@ -173,10 +194,9 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
   const streamRef = useRef<MediaStream | null>(null);
   const aimingRef = useRef(false);
   const resumeRef = useRef<() => void>(() => undefined);
-  const decoderRef = useRef<DecoderState>('loading');
   const onCaptureRef = useRef(onCapture);
   const [status, setStatus] = useState<CaptureStatus>({ kind: 'starting' });
-  const [decoder, setDecoder] = useState<DecoderState>('loading');
+  const [decoder, setDecoder] = useState<ReaderState>(readerState);
   const [hint, setHint] = useState('Point the camera at the SecureCode');
   const [progress, setProgress] = useState(0);
   const [codes, setCodes] = useState<DetectedCode[]>([]);
@@ -189,13 +209,11 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
 
   useEffect(() => {
     let active = true;
-    loadDecoder().then(
+    codeReader().ready.then(
       () => {
-        decoderRef.current = 'ready';
         if (active) setDecoder('ready');
       },
       () => {
-        decoderRef.current = 'failed';
         if (active) setDecoder('failed');
       },
     );
@@ -244,17 +262,13 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     // Don't auto-upload a frame the engine can't read: the SecureCode must still be in it.
     // A tap on the shutter is the shopper's call, so that photo always goes.
     decode.ctx.drawImage(full, 0, 0, DECODE_PX, DECODE_PX);
-    let colour = false;
-    let codePx = 0;
-    if (decoderRef.current === 'ready') {
-      const seen = await assessFrame(decode.ctx, side);
-      colour = seen.colour;
-      if (seen.guide.kind !== 'none' && seen.guide.kind !== 'partial') codePx = seen.guide.codePx;
-      if (!manual && seen.guide.kind !== 'ok') {
-        setHint('Moved too soon — hold still until the photo is taken');
-        resumeRef.current();
-        return;
-      }
+    const seen = await assessFrame(decode.ctx.getImageData(0, 0, DECODE_PX, DECODE_PX), side, true);
+    const colour = seen.colour;
+    const codePx = seen.guide.kind !== 'none' && seen.guide.kind !== 'partial' ? seen.guide.codePx : 0;
+    if (!manual && seen.guide.kind !== 'ok') {
+      setHint('Moved too soon — hold still until the photo is taken');
+      resumeRef.current();
+      return;
     }
 
     // Colour grids go losslessly: JPEG halves colour detail, which is what the grid cells are read by.
@@ -294,12 +308,15 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     let cancelled = false;
     let frame = 0;
     let previous: Float32Array | null = null;
+    let previousAt = 0;
     let startedAt = 0;
     let passingSince: number | null = null;
     let shownHint = '';
     let shownProgress = -1;
+    let shownCodes = '';
     let detecting = false;
     let lastDetectAt = 0;
+    let looks = 0;
     let guide: CodeGuide = { kind: 'none' };
     let guideAt = 0;
     const analysis = makeCanvas(ANALYSIS_PX);
@@ -307,23 +324,30 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
 
     const tick = () => {
       if (cancelled || !aimingRef.current) return;
-      if (analysis.ctx && decode.ctx && video.readyState >= 2 && video.videoWidth) {
-        const now = performance.now();
+      const now = performance.now();
+      if (analysis.ctx && decode.ctx && video.readyState >= 2 && video.videoWidth && now - previousAt >= QUALITY_EVERY_MS) {
+        // The camera frame is scaled down once, on the GPU; both checks read from that copy.
         const { sx, sy, side } = cropUnderReticle(video);
-        analysis.ctx.drawImage(video, sx, sy, side, side, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
-        const reading = readFrame(analysis.ctx, previous);
+        decode.ctx.drawImage(video, sx, sy, side, side, 0, 0, DECODE_PX, DECODE_PX);
+        analysis.ctx.drawImage(decode.canvas, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
+        const reading = readFrame(analysis.ctx, previous, now - previousAt);
         previous = reading.gray;
+        previousAt = now;
 
-        if (decoderRef.current === 'ready' && !detecting && now - lastDetectAt >= DETECT_EVERY_MS) {
+        if (!detecting && now - lastDetectAt >= DETECT_EVERY_MS) {
           detecting = true;
           lastDetectAt = now;
-          decode.ctx.drawImage(video, sx, sy, side, side, 0, 0, DECODE_PX, DECODE_PX);
-          assessFrame(decode.ctx, side)
+          const checkClassic = looks++ % CLASSIC_CHECK_EVERY === 0;
+          assessFrame(decode.ctx.getImageData(0, 0, DECODE_PX, DECODE_PX), side, checkClassic)
             .then((seen) => {
               if (cancelled) return;
               guide = seen.guide;
               guideAt = performance.now();
-              setCodes(seen.codes);
+              const key = codesKey(seen.codes);
+              if (key !== shownCodes) {
+                shownCodes = key;
+                setCodes(seen.codes);
+              }
             })
             .catch(() => undefined)
             .finally(() => {
@@ -331,18 +355,21 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
             });
         }
 
-        const decoderState = decoderRef.current;
-        const guideCurrent = now - guideAt <= DETECTION_FRESH_MS;
+        // A colour-matrix label needs no DataMatrix decoder, so it can be found while zxing loads.
+        const seen = now - guideAt <= DETECTION_FRESH_MS ? guide : ({ kind: 'none' } as const);
         let problem: string | null;
-        if (decoderState === 'loading') problem = 'Loading the scanner…';
-        else if (decoderState === 'failed') problem = null;
-        else problem = guideCurrent && guide.kind === 'ok' ? null : guideHint(guideCurrent ? guide : { kind: 'none' });
+        let autoCapture = false;
+        if (seen.kind === 'ok') {
+          problem = null;
+          autoCapture = true;
+        } else if (seen.kind === 'none' && readerState === 'loading') problem = 'Loading the scanner…';
+        else if (seen.kind === 'none' && readerState === 'failed') problem = null;
+        else problem = guideHint(seen);
         problem ??= qualityHint(reading);
 
-        if (problem) passingSince = null;
+        if (problem || !autoCapture) passingSince = null;
         else passingSince ??= now;
         const held = passingSince === null ? 0 : now - passingSince;
-        const autoCapture = decoderState === 'ready';
 
         // Only re-render when the visible hint or progress step changes, not every frame.
         const nextHint = problem ?? (autoCapture ? 'Hold steady — capturing' : 'Tap the shutter to take the photo');
@@ -360,6 +387,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     resumeRef.current = () => {
       if (cancelled) return;
       passingSince = null;
+      previous = null;
       aimingRef.current = true;
       setStatus({ kind: 'aiming' });
       frame = requestAnimationFrame(tick);
