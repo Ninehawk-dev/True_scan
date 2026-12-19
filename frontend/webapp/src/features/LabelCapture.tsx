@@ -1,10 +1,21 @@
-import { Camera, CameraOff, Flashlight, FlashlightOff, ImageUp } from 'lucide-react';
+import { Camera, CameraOff, Flashlight, FlashlightOff, ImageUp, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/Button';
+import {
+  applyControl,
+  cameraControls,
+  choosePath,
+  chooseZoom,
+  streamSize,
+  takeStill,
+  type CapturePath,
+} from '../lib/capturePath';
 import { assessCodes, guideHint, toStagePercent, type CodeGuide, type DetectedCode } from '../lib/codeGuide';
 import { createCodeReader, type CodeReader, type ReaderState } from '../lib/codeReader';
 import { assessColourGrids } from '../lib/colourGuide';
 import { cx } from '../lib/cx';
+import { prepareLabelPhoto, type PreparedPhoto, type Square } from '../lib/labelCrop';
+import { retakesSoFar, TRIES_BEFORE_CAMERA_APP } from '../lib/retakes';
 import { ScanReticle } from './ScanReticle';
 
 // Capture only happens when the SecureCode is found at a usable size (a classic one by its two
@@ -35,6 +46,10 @@ const DETECTION_FRESH_MS = 700;
  */
 const CLASSIC_CHECK_EVERY = 3;
 const BURST = 3;
+/** After a tap on the shutter, wait at most this long for the shake to settle. */
+const SETTLE_MS = 1500;
+/** A still is cut wider than the frame by this much: its field of view may differ a little from the video's. */
+const STILL_ROOM = 1.25;
 const ANALYSIS_PX = 180;
 const DECODE_PX = 640;
 /** The reticle covers this share of the square stage; the upload adds padding around it. */
@@ -69,10 +84,6 @@ function codeReader(): CodeReader {
   }
   return sharedReader;
 }
-
-/** A colour-matrix photo is sent losslessly, at no more than this many pixels per grid cell. */
-const COLOUR_CELL_PX_MAX = 14;
-const LABEL_CELLS = 762 / 28;
 
 interface FrameAssessment {
   guide: CodeGuide;
@@ -172,6 +183,38 @@ function cropUnderReticle(video: HTMLVideoElement) {
 }
 
 /**
+ * The part of a camera still that was under the frame, with room to spare. A 16:9 video is the middle
+ * of the 4:3 sensor at full width, so the still's long side matches the video's long side.
+ */
+function reticleInStill(video: HTMLVideoElement): (width: number, height: number) => Square {
+  const videoLong = Math.max(video.videoWidth, video.videoHeight);
+  const videoShort = Math.min(video.videoWidth, video.videoHeight);
+  return (width, height) => {
+    const scale = Math.max(width, height) / videoLong;
+    const side = Math.min(videoShort * CROP_SHARE * STILL_ROOM * scale, width, height);
+    return { sx: (width - side) / 2, sy: (height - side) / 2, side };
+  };
+}
+
+/** Waits (up to SETTLE_MS) until the picture is steady for two checks in a row. */
+async function settle(video: HTMLVideoElement, ctx: CanvasRenderingContext2D): Promise<void> {
+  const until = performance.now() + SETTLE_MS;
+  let previous: Float32Array | null = null;
+  let previousAt = 0;
+  let steady = 0;
+  while (performance.now() < until && steady < 2) {
+    const { sx, sy, side } = cropUnderReticle(video);
+    ctx.drawImage(video, sx, sy, side, side, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
+    const now = performance.now();
+    const reading = readFrame(ctx, previous, previous ? now - previousAt : FRAME_MS);
+    steady = previous && reading.motion <= QUALITY.motionMax ? steady + 1 : 0;
+    previous = reading.gray;
+    previousAt = now;
+    await new Promise((resolve) => setTimeout(resolve, QUALITY_EVERY_MS));
+  }
+}
+
+/**
  * A GPU-backed canvas (no willReadFrequently): drawing the camera frame into it and scaling it
  * down stays on the GPU, and only this small canvas is ever read back.
  */
@@ -191,7 +234,9 @@ interface LabelCaptureProps {
 export function LabelCapture({ onCapture }: LabelCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraAppRef = useRef<HTMLInputElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const pathRef = useRef<CapturePath>(choosePath());
   const aimingRef = useRef(false);
   const resumeRef = useRef<() => void>(() => undefined);
   const onCaptureRef = useRef(onCapture);
@@ -202,6 +247,8 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
   const [codes, setCodes] = useState<DetectedCode[]>([]);
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  /** After retakes in a row, the phone's own camera app is put forward: it focuses closer and has a flash. */
+  const [cameraAppFirst] = useState(() => retakesSoFar() >= TRIES_BEFORE_CAMERA_APP);
 
   useEffect(() => {
     onCaptureRef.current = onCapture;
@@ -222,76 +269,98 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     };
   }, []);
 
-  /** `manual`: the shopper tapped the shutter, so the photo is sent even if the SecureCode wasn't recognised. */
-  const capture = useCallback(async (manual: boolean) => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth) return;
-    aimingRef.current = false;
-    setStatus({ kind: 'capturing' });
-
-    const { sx, sy, side } = cropUnderReticle(video);
-    const analysis = makeCanvas(ANALYSIS_PX);
-    const decode = makeCanvas(DECODE_PX);
-    const full = document.createElement('canvas');
-    full.width = Math.round(side);
-    full.height = Math.round(side);
-    const fullCtx = full.getContext('2d');
-    if (!analysis.ctx || !decode.ctx || !fullCtx) {
-      setStatus({ kind: 'unavailable', reason: "This browser can't capture photos." });
+  /** Sends a picture once it has been found, judged and cut; a picture that fails goes back to aiming. */
+  const send = useCallback((prepared: PreparedPhoto) => {
+    if (prepared.kind === 'photo') {
+      onCaptureRef.current(prepared.photo);
       return;
     }
-
-    // Only the sharpest frame is kept, and only it is encoded: a JPEG per frame froze
-    // the screen long enough for the phone to drift off the code before the burst ended.
-    let best = 0;
-    for (let shot = 0; shot < BURST; shot++) {
-      analysis.ctx.drawImage(video, sx, sy, side, side, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
-      const { sharpness } = readFrame(analysis.ctx, null);
-      if (sharpness > best) {
-        best = sharpness;
-        fullCtx.drawImage(video, sx, sy, side, side, 0, 0, full.width, full.height);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 110));
-    }
-    if (!best) {
-      setHint('Camera stalled — hold still and try again');
-      resumeRef.current();
-      return;
-    }
-
-    // Don't auto-upload a frame the engine can't read: the SecureCode must still be in it.
-    // A tap on the shutter is the shopper's call, so that photo always goes.
-    decode.ctx.drawImage(full, 0, 0, DECODE_PX, DECODE_PX);
-    const seen = await assessFrame(decode.ctx.getImageData(0, 0, DECODE_PX, DECODE_PX), side, true);
-    const colour = seen.colour;
-    const codePx = seen.guide.kind !== 'none' && seen.guide.kind !== 'partial' ? seen.guide.codePx : 0;
-    if (!manual && seen.guide.kind !== 'ok') {
-      setHint('Moved too soon — hold still until the photo is taken');
-      resumeRef.current();
-      return;
-    }
-
-    // Colour grids go losslessly: JPEG halves colour detail, which is what the grid cells are read by.
-    let out = full;
-    if (colour && codePx > 0) {
-      const scale = Math.min(1, COLOUR_CELL_PX_MAX / (codePx / LABEL_CELLS));
-      if (scale < 1) {
-        out = document.createElement('canvas');
-        out.width = Math.round(full.width * scale);
-        out.height = Math.round(full.height * scale);
-        out.getContext('2d')?.drawImage(full, 0, 0, out.width, out.height);
-      }
-    }
-    const photo = await new Promise<Blob | null>((resolve) =>
-      colour ? out.toBlob(resolve, 'image/png') : out.toBlob(resolve, 'image/jpeg', 0.95),
-    );
-    if (!photo) {
-      setHint("This phone couldn't save the photo — try again");
-      resumeRef.current();
-      return;
-    }
-    onCaptureRef.current(photo);
+    setHint(prepared.hint);
+    resumeRef.current();
   }, []);
+
+  /** `manual`: the shopper tapped the shutter, so the photo is sent even if the SecureCode wasn't recognised. */
+  const capture = useCallback(
+    async (manual: boolean) => {
+      const video = videoRef.current;
+      if (!video || !video.videoWidth) return;
+      aimingRef.current = false;
+      setStatus({ kind: 'capturing' });
+      const track = streamRef.current?.getVideoTracks()[0];
+
+      // Path A: the camera's own still photo, cut to what was under the frame if no colour label is found.
+      if (pathRef.current === 'still' && track) {
+        const still = await takeStill(track);
+        if (still) {
+          send(await prepareLabelPhoto(still, { otherwise: reticleInStill(video) }));
+          return;
+        }
+        // No still, or too slow: frames from now on, from the largest stream the camera gives.
+        pathRef.current = 'frame';
+        const { width, height } = streamSize('frame');
+        void applyControl(track, { width, height });
+      }
+
+      // Path B: the sharpest steady frame of a short burst.
+      const analysis = makeCanvas(ANALYSIS_PX);
+      const decode = makeCanvas(DECODE_PX);
+      if (!analysis.ctx || !decode.ctx) {
+        setStatus({ kind: 'unavailable', reason: "This browser can't capture photos." });
+        return;
+      }
+      // A tap shakes the phone: wait for it to settle, so the shake isn't in the picture.
+      if (manual) await settle(video, analysis.ctx);
+
+      const { sx, sy, side } = cropUnderReticle(video);
+      const full = document.createElement('canvas');
+      full.width = Math.round(side);
+      full.height = Math.round(side);
+      const fullCtx = full.getContext('2d');
+      if (!fullCtx) {
+        setStatus({ kind: 'unavailable', reason: "This browser can't capture photos." });
+        return;
+      }
+      // Only the sharpest frame is kept, and only it is encoded: a JPEG per frame froze
+      // the screen long enough for the phone to drift off the code before the burst ended.
+      let best = 0;
+      for (let shot = 0; shot < BURST; shot++) {
+        analysis.ctx.drawImage(video, sx, sy, side, side, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
+        const { sharpness } = readFrame(analysis.ctx, null);
+        if (sharpness > best) {
+          best = sharpness;
+          fullCtx.drawImage(video, sx, sy, side, side, 0, 0, full.width, full.height);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 110));
+      }
+      if (!best) {
+        send({ kind: 'retake', hint: 'Camera stalled — hold still and try again' });
+        return;
+      }
+
+      // Don't auto-upload a frame the engine can't read: the SecureCode must still be in it.
+      // A tap on the shutter is the shopper's call, so that photo goes unless it is plainly unusable.
+      if (!manual) {
+        decode.ctx.drawImage(full, 0, 0, DECODE_PX, DECODE_PX);
+        const seen = await assessFrame(decode.ctx.getImageData(0, 0, DECODE_PX, DECODE_PX), side, true);
+        if (seen.guide.kind !== 'ok') {
+          send({ kind: 'retake', hint: 'Moved too soon — hold still until the photo is taken' });
+          return;
+        }
+      }
+      send(await prepareLabelPhoto(full, { otherwise: 'whole' }));
+    },
+    [send],
+  );
+
+  /** Path C: a photo from the phone's own camera app, found, judged and cut like the others. */
+  const fromCameraApp = useCallback(
+    async (file: File) => {
+      aimingRef.current = false;
+      setStatus({ kind: 'capturing' });
+      send(await prepareLabelPhoto(file, { otherwise: 'whole' }));
+    },
+    [send],
+  );
 
   useEffect(() => {
     const video = videoRef.current;
@@ -395,9 +464,10 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
 
     // Deferred a tick so React's dev double-mount doesn't open two camera streams.
     const timer = window.setTimeout(() => {
+      const { width, height } = streamSize(pathRef.current);
       navigator.mediaDevices
         .getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height } },
           audio: false,
         })
         .then(async (stream) => {
@@ -409,8 +479,14 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           video.srcObject = stream;
           await video.play().catch(() => undefined);
           const track = stream.getVideoTracks()[0];
-          const capabilities = track && typeof track.getCapabilities === 'function' ? track.getCapabilities() : undefined;
-          setTorchAvailable(Boolean(capabilities && 'torch' in capabilities));
+          if (track) {
+            const controls = cameraControls(track);
+            setTorchAvailable(Boolean(controls.torch));
+            if (controls.focusMode?.includes('continuous')) void applyControl(track, { focusMode: 'continuous' });
+            // On the frame path the video is the photo: zoom in so the phone stays where it can focus.
+            const zoom = pathRef.current === 'frame' ? chooseZoom(controls) : null;
+            if (zoom !== null) void applyControl(track, { zoom });
+          }
           aimingRef.current = true;
           startedAt = performance.now();
           setStatus({ kind: 'aiming' });
@@ -549,12 +625,50 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
             if (file) onCaptureRef.current(file);
           }}
         />
+        <input
+          ref={cameraAppRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          tabIndex={-1}
+          aria-hidden="true"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void fromCameraApp(file);
+          }}
+        />
       </div>
       <p className="mt-2 text-center text-[0.76rem] text-muted">
         {decoder === 'failed'
           ? 'Auto-capture is unavailable here. Fit the SecureCode in the frame and tap the shutter.'
           : 'Fit the whole SecureCode inside the frame. It captures automatically once it is clear and close enough, or tap the shutter.'}
       </p>
+      {!blocked &&
+        (cameraAppFirst ? (
+          <div role="note" className="mt-3 flex flex-col items-center gap-2 rounded-2xl border border-line-strong bg-panel px-4 py-3 text-center">
+            <p className="text-[0.8rem] text-ink">
+              Still not clear? Your phone&apos;s own camera app can focus closer and use the flash. Take the photo there,
+              holding the phone steady with the SecureCode filling most of the picture.
+            </p>
+            <Button variant="primary" onClick={() => cameraAppRef.current?.click()} disabled={status.kind === 'capturing'}>
+              <Smartphone size={18} aria-hidden="true" />
+              Use the phone&apos;s camera
+            </Button>
+          </div>
+        ) : (
+          <div className="mt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={() => cameraAppRef.current?.click()}
+              disabled={status.kind === 'capturing'}
+              className="text-[0.76rem] font-medium text-ink underline underline-offset-2 disabled:opacity-40"
+            >
+              Use the phone&apos;s camera app instead
+            </button>
+          </div>
+        ))}
     </div>
   );
 }

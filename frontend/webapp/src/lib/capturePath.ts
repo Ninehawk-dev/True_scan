@@ -1,0 +1,116 @@
+/**
+ * Where the photo sent to the engine comes from. The live video is only for aiming: a video frame is
+ * the worst picture a phone camera makes, and its still photo the best (full sensor, real autofocus,
+ * the maker's own processing), even on an old phone whose video stream is small.
+ *
+ * - still: ImageCapture.takePhoto(), where the browser has it (Android Chrome).
+ * - frame: the sharpest steady frame of a short burst, everywhere else (iPhone Safari). Camera zoom,
+ *   where offered, lets the phone stay far enough back to focus.
+ * The phone's own camera app (a file input) is the third way, offered by the scanner after retakes.
+ */
+
+export type CapturePath = 'still' | 'frame';
+
+/** A still that takes longer than this is abandoned for a video frame, and the phone keeps to frames. */
+export const STILL_TIMEOUT_MS = 3000;
+const STILL_FAILED_KEY = 'scanner.stillFailed';
+
+interface PhotoGrabber {
+  takePhoto(): Promise<Blob>;
+}
+type PhotoGrabberConstructor = new (track: MediaStreamTrack) => PhotoGrabber;
+
+/** Camera controls some browsers offer beyond the standard track capabilities. */
+export interface CameraControls {
+  zoom?: { min: number; max: number; step?: number };
+  focusMode?: string[];
+  torch?: boolean;
+}
+
+function grabberClass(): PhotoGrabberConstructor | null {
+  const candidate: unknown = (globalThis as { ImageCapture?: unknown }).ImageCapture;
+  return typeof candidate === 'function' ? (candidate as PhotoGrabberConstructor) : null;
+}
+
+function stillFailedBefore(): boolean {
+  try {
+    return sessionStorage.getItem(STILL_FAILED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function rememberStillFailed(): void {
+  try {
+    sessionStorage.setItem(STILL_FAILED_KEY, '1');
+  } catch {
+    // Private mode: the fallback still happens, just once per page.
+  }
+}
+
+/** The path for this session: still photos where the browser can take them and they haven't failed. */
+export function choosePath(): CapturePath {
+  return grabberClass() && !stillFailedBefore() ? 'still' : 'frame';
+}
+
+/**
+ * The video stream to ask for. On the still path the stream is only for aiming, so 1080p is enough and
+ * much lighter for an old phone; on the frame path the frame is the photo, so the most the camera gives.
+ */
+export function streamSize(path: CapturePath): { width: number; height: number } {
+  return path === 'still' ? { width: 1920, height: 1080 } : { width: 3840, height: 2160 };
+}
+
+/** A full-resolution still from the camera, or null (and the phone keeps to frames from now on). */
+export async function takeStill(track: MediaStreamTrack, timeoutMs = STILL_TIMEOUT_MS): Promise<Blob | null> {
+  const Grabber = grabberClass();
+  if (!Grabber) return null;
+  let timer = 0;
+  try {
+    const timeout = new Promise<null>((resolve) => {
+      timer = window.setTimeout(() => resolve(null), timeoutMs);
+    });
+    const photo = await Promise.race([new Grabber(track).takePhoto(), timeout]);
+    if (photo && photo.size > 0) return photo;
+  } catch {
+    // Falls through to the frame path.
+  } finally {
+    window.clearTimeout(timer);
+  }
+  rememberStillFailed();
+  return null;
+}
+
+export function cameraControls(track: MediaStreamTrack): CameraControls {
+  if (typeof track.getCapabilities !== 'function') return {};
+  const caps = track.getCapabilities() as MediaTrackCapabilities & CameraControls;
+  const zoom = caps.zoom && typeof caps.zoom.max === 'number' ? { min: caps.zoom.min ?? 1, max: caps.zoom.max, step: caps.zoom.step } : undefined;
+  return { zoom, focusMode: Array.isArray(caps.focusMode) ? caps.focusMode : undefined, torch: 'torch' in caps };
+}
+
+/** Applies one camera control, quietly: not every camera takes every setting. */
+export async function applyControl(track: MediaStreamTrack, control: Record<string, unknown>): Promise<boolean> {
+  try {
+    await track.applyConstraints({ advanced: [control as MediaTrackConstraintSet] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Zoom on the frame path. A main lens can't focus on a 7.5 mm label held close, so phones are held
+ * back and the label is small in the video. At 2x the phone stays at a distance it can focus at, and
+ * the stream is drawn from the middle of the sensor instead of being shrunk from all of it, so more
+ * of the sensor's real pixels land on the label (about 1.5x more on a 12 MP sensor with a 4K stream,
+ * and a true second lens on phones that switch to one). Past 2x a digital crop only scales up, and that
+ * can't be told from the video, so the zoom stops there.
+ */
+export const ZOOM = 2;
+
+/** The zoom to use, or null when the camera offers none. */
+export function chooseZoom(controls: CameraControls): number | null {
+  const zoom = controls.zoom;
+  if (!zoom || zoom.max < ZOOM) return null;
+  return ZOOM;
+}

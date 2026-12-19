@@ -10,9 +10,8 @@ export function fitWithin(width: number, height: number, max = MAX_UPLOAD_SIDE):
  * Re-encode a photo as JPEG for the engine. The browser decodes whatever the
  * device produced, including iPhone HEIC, which the engine can't open, and
  * applies EXIF rotation; oversized photos are scaled down. A JPEG or PNG that
- * needs no resizing is sent untouched (the scanner sends colour-matrix labels as
- * PNG, because JPEG halves the colour detail their grids are read by), and the
- * original is sent if this browser can't decode it.
+ * needs no resizing is sent untouched (the scanner's own photos are already cut
+ * and sized in labelCrop), and the original is sent if this browser can't decode it.
  */
 export async function preparePhoto(photo: Blob): Promise<Blob> {
   if (typeof createImageBitmap !== 'function') return photo;

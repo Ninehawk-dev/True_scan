@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
+import { notePhotoChecked, retakesSoFar, RetakeError } from '../lib/retakes';
 import type { VerificationResult, VerifyState } from '../lib/types';
 import { VerificationServiceProvider } from '../services/VerificationServiceProvider';
 import { createMockVerificationService } from '../services/verificationService';
@@ -106,6 +107,29 @@ describe('useVerification', () => {
     });
     expect(result.current.state).toEqual({ status: 'verifying', code: 'photo' });
     await waitFor(() => expect(result.current.state.status).toBe('done'));
+  });
+
+  it('counts retakes in a row, and a photo the engine could judge starts the count again', async () => {
+    const base = createMockVerificationService({ delayMs: 0, history: memoryHistory() });
+    let retake = true;
+    const service = {
+      ...base,
+      verifyImage: (photo: Blob) => (retake ? Promise.reject(new RetakeError('again')) : base.verifyImage(photo)),
+    };
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <VerificationServiceProvider service={service}>{children}</VerificationServiceProvider>
+    );
+    const { result } = renderHook(() => useVerification(), { wrapper });
+    notePhotoChecked();
+    for (const expected of [1, 2]) {
+      await act(() => result.current.verifyPhoto(new Blob(['jpeg'])));
+      expect(result.current.state.status).toBe('error');
+      expect(retakesSoFar()).toBe(expected);
+    }
+    retake = false;
+    await act(() => result.current.verifyPhoto(new Blob(['jpeg'])));
+    expect(result.current.state.status).toBe('done');
+    expect(retakesSoFar()).toBe(0);
   });
 
   it('moves to error when the service fails', async () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { PHOTO_CODE } from '../lib/captureStore';
 import { normalizeCode } from '../lib/code';
+import { notePhotoChecked, noteRetake, RetakeError } from '../lib/retakes';
 import type { LocationReading, VerificationResult, VerifyState } from '../lib/types';
 import { useVerificationService } from './useVerificationService';
 
@@ -71,7 +72,18 @@ export function useVerification() {
   );
 
   const verifyPhoto = useCallback(
-    (photo: Blob, location?: LocationReading) => run(PHOTO_CODE, () => service.verifyImage(photo, location)),
+    (photo: Blob, location?: LocationReading) =>
+      run(PHOTO_CODE, async () => {
+        // Retakes in a row are counted, so the scanner can offer the phone's own camera app.
+        try {
+          const result = await service.verifyImage(photo, location);
+          notePhotoChecked();
+          return result;
+        } catch (error) {
+          if (error instanceof RetakeError) noteRetake();
+          throw error;
+        }
+      }),
     [run, service],
   );
 

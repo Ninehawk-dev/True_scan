@@ -1,4 +1,5 @@
 import { preparePhoto } from '../lib/preparePhoto';
+import { RetakeError } from '../lib/retakes';
 import { createStore } from '../lib/storage';
 import type { Offer, Product, ResultState, ScanRecord, ShapePoint, VerificationResult } from '../lib/types';
 import type { HistoryStore, VerificationService } from './verificationService';
@@ -101,7 +102,7 @@ export function retakeMessage(reasons: string[]): string {
  */
 export function toVerificationResult(raw: unknown): VerificationResult {
   if (!isObject(raw)) throw new Error(SERVICE_MESSAGE);
-  if (raw.retake_requested === true) throw new Error(retakeMessage(strings(raw.retake_reasons)));
+  if (raw.retake_requested === true) throw new RetakeError(retakeMessage(strings(raw.retake_reasons)));
 
   const patternId = count(raw.pattern_id);
   const serial = text(raw.pattern_serial);

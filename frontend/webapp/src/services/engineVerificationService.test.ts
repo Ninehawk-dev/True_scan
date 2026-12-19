@@ -6,6 +6,7 @@ import {
   retakeMessage,
   toVerificationResult,
 } from './engineVerificationService';
+import { RetakeError } from '../lib/retakes';
 
 const BASE = 'https://engine.test/';
 const PRODUCT = {
@@ -106,6 +107,7 @@ describe('engine verification service', () => {
   it('turns a retake request into a specific try-again error, without recording a scan', async () => {
     const { service, history } = setup(() => json({ ...VERIFY, retake_requested: true, retake_reasons: ['is_blurry', 'is_low_light'] }));
     await expect(service.verifyImage(new Blob())).rejects.toThrow("The photo couldn't be checked: the photo is blurry, the light is low.");
+    await expect(service.verifyImage(new Blob())).rejects.toBeInstanceOf(RetakeError);
     expect(history.read()).toEqual([]);
     expect(retakeMessage([])).toMatch(/couldn't be checked clearly/);
   });
