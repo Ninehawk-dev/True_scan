@@ -1,4 +1,4 @@
-﻿
+
 
 #!/usr/bin/env python3
 """
@@ -35,7 +35,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 _REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.path.join(_REPO, "backend")]
+# The server code (database.py) is in the backend repo: point BACKEND_DIR at a checkout of it.
+sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.environ.get("BACKEND_DIR") or os.path.join(_REPO, "backend")]
 # ---------------------------------------------------------------------------
 # Bootstrap: add the Production folder to sys.path so all local modules
 # (cdp_engine, cdp_analytics, cdp_batch_pdf, config) can be imported.
@@ -432,10 +433,15 @@ def main():
 
     # ── Initialise DB (needed so verify_pattern can look up block_size) ───────
     try:
-        from database import init_db
+        import cdp_engine
+        from database import get_db, init_db
         init_db()
+        # The engine has no database of its own: give it the lookup this script has always used.
+        cdp_engine.PATTERN_LOOKUP = lambda seed: get_db().patterns.find_one({"seed": seed})
     except Exception as _db_exc:
         logger.warning(f"DB init failed — block_size lookup will use default: {_db_exc}")
+        import cdp_engine
+        cdp_engine.PATTERN_LOOKUP = lambda seed: None
 
     # ── Process each image ──────────────────────────────────────────────────
     results: list[dict] = []

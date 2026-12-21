@@ -8,7 +8,8 @@ Usage:
 """
 import sys, os, io
 _REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.path.join(_REPO, "backend")]
+# The server code (database.py) is in the backend repo: point BACKEND_DIR at a checkout of it.
+sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.environ.get("BACKEND_DIR") or os.path.join(_REPO, "backend")]
 
 import numpy as np
 import cv2
@@ -16,6 +17,8 @@ import cdp_engine as eng
 import database as db
 
 db.init_db()
+# The engine has no database of its own: give it the lookup these scripts have always used.
+eng.PATTERN_LOOKUP = lambda seed: db.get_db().patterns.find_one({"seed": seed})
 
 BASE  = os.path.join(os.path.dirname(__file__), "batch_test")
 FILES = ["tc-07.jpeg", "tc-09.jpeg"]

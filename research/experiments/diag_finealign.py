@@ -8,7 +8,8 @@ Captures the Step 2b crop (pre-fine-align) and the Step 2c crop
 
 import sys, os, io, logging
 _REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.path.join(_REPO, "backend")]
+# The server code (database.py) is in the backend repo: point BACKEND_DIR at a checkout of it.
+sys.path[:0] = [os.path.join(_REPO, "algorithm"), os.environ.get("BACKEND_DIR") or os.path.join(_REPO, "backend")]
 
 import cv2
 import numpy as np
@@ -17,6 +18,8 @@ import database as db
 
 # ── Init ────────────────────────────────────────────────────────────────────
 db.init_db()
+# The engine has no database of its own: give it the lookup these scripts have always used.
+eng.PATTERN_LOOKUP = lambda seed: db.get_db().patterns.find_one({"seed": seed})
 
 BASE = os.path.join(
     os.path.dirname(__file__),
