@@ -9,7 +9,6 @@ import cv2
 from datetime import datetime
 import os
 import time
-from config import BORDER_CELL_SIZE
 import dm_color_config
 import math
 import logging
@@ -2484,13 +2483,14 @@ if _env_key:
 
 
 def _default_pattern_lookup(seed):
-    """How the engine finds a registered pattern by seed. The server replaces this at startup
-    (see backend/codes.py) so seeds can be stored encrypted; this is the plain-field fallback."""
-    from database import get_db
-    return get_db().patterns.find_one({"seed": seed})
+    """The engine has no database of its own. Whoever runs it (the server, a test, a script) must set
+    PATTERN_LOOKUP before checking a label; the server does so at startup (backend app.py)."""
+    raise RuntimeError(
+        "cdp_engine.PATTERN_LOOKUP is not set: give the engine a function "
+        "(seed or label id -> pattern record or None) before verifying a label")
 
 
-# The server sets this to a function (seed -> pattern record or None).
+# The caller sets this to a function (seed or label id -> pattern record or None).
 PATTERN_LOOKUP = _default_pattern_lookup
 
 # Colour-matrix labels (NH-C1). The engine never reads keys or config itself; the server sets:
