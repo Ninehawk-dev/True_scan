@@ -189,6 +189,7 @@ export function toVerificationResult(raw: unknown): VerificationResult {
     firstScan: scanCount <= 1,
     scanCount,
     manyChecks: raw.many_checks === true,
+    flagged: raw.flagged === true,
     product: toProduct(patternId, raw.product),
   };
   const state = toState(raw.state);

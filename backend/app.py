@@ -29,6 +29,7 @@ import published_model
 import classic_reader
 import scan_attempts
 import scan_decision
+import scan_history
 import scan_result
 from database import (
     init_db, get_db, get_next_id, is_db_available,
@@ -1134,6 +1135,10 @@ async def run_verify(
     # Sort this photo, find the code it names (or the code an earlier photo of this scan named),
     # then decide with the scan's earlier photos (scan_decision).
     attempt = scan_decision.assess(result, score_verdict)
+    if attempt.reason == scan_decision.LABEL_NOT_FOUND:
+        # The engine measures nothing on a photo where it finds no label, which left no way to tell
+        # why (22 Dec: every first photo of four scans). Keep the photo's own light and sharpness.
+        attempt.measures.update(scan_attempts.photo_measures(cap_path))
     seed = attempt.label_id
     p = codes.find_by_seed(seed) if seed is not None else None
     if p is None and seed is None:
@@ -1228,6 +1233,9 @@ async def run_verify(
         # The first matching scan shows this label reached a shopper.
         db.patterns.update_one({"id": p["id"], "status": codes.PRINTED_OK},
                                {"$set": {"status": codes.IN_MARKET, "first_scanned_at": doc["created_at"]}})
+    # This scan joins the label's history: a label whose scans point at copies is flagged now, so
+    # this answer already carries the warning.
+    flagged = bool(p) and scan_history.check(p["id"]) == codes.FLAGGED
 
     try:
         os.remove(cap_path)
@@ -1249,9 +1257,13 @@ async def run_verify(
         # Includes this scan, so 1 means this is the first time the label was checked.
         "scan_count":     db.verifications.count_documents({"pattern_id": p["id"], "retake_requested": {"$ne": True}}) if p else 0,
         "many_checks":    outcome["many_checks"],
+        # Other scans of this label looked like copies (scan_history): the app warns, whatever this answer.
+        "flagged":        flagged,
         "brand_name":     brand_name_for(p),
-        # Offers only accompany a registered result, never "could not confirm".
-        "offer":          active_offer_for(p) if outcome["state"] == scan_result.REGISTERED else None,
+        # Offers only accompany a registered result, never "could not confirm", and never a label
+        # that copies are suspected of: an offer would reward the copy.
+        "offer":          (active_offer_for(p) if outcome["state"] == scan_result.REGISTERED and not flagged
+                           else None),
         # Colour-matrix labels only, and only on a registered result: the crossing points of the two
         # grids as [x, y, z, d] for the shopper's 3D view. They come from the printed grid colours,
         # which anyone holding the label can see, so they reveal nothing secret.

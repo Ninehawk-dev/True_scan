@@ -92,6 +92,8 @@ export interface VerificationResult {
   scanCount: number;
   /** The code has been checked unusually often. */
   manyChecks?: boolean;
+  /** Other scans of this label looked like copies, so the brand's checks flagged it. */
+  flagged?: boolean;
   lastLocation?: string;
   /** Human-readable reasons, shown on the alert screen. */
   flags: string[];

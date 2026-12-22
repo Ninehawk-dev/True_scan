@@ -4,7 +4,6 @@ Every /api/brand/* route resolves which brand it acts on through brand_scope():
 brand accounts act on their own brand; Godmode names one with ?brand_id=.
 Brand members only reach the areas their permissions allow.
 """
-import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Literal, Optional
@@ -14,7 +13,9 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 import audit
+import codes
 import config
+import scan_history
 from auth import PERMISSIONS, create_account, current_account, hash_password
 from database import get_db, get_next_id
 
@@ -75,10 +76,7 @@ def _genuine(scan: dict) -> bool:
     return scan.get("verdict") == "AUTHENTIC"
 
 
-def _km(a: dict, b: dict) -> float:
-    lat1, lng1, lat2, lng2 = map(math.radians, (a["lat"], a["lng"], b["lat"], b["lng"]))
-    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
-    return 6371.0 * 2 * math.asin(math.sqrt(h))
+_km = scan_history.km
 
 
 # ── Scan location ─────────────────────────────────────────────────────────
@@ -97,9 +95,19 @@ def clean_location(lat: Optional[float], lng: Optional[float], accuracy_m: Optio
 # ── Copied-label alerts ───────────────────────────────────────────────────
 
 FAILED_SCANS_24H = 3       # this many "could not verify" scans within 24 h flags a label
-GEO_KM, GEO_HOURS = 100, 6  # or two located scans this far apart within this time
+GEO_KM, GEO_HOURS = scan_history.GEO_KM, scan_history.GEO_HOURS  # or two located scans this far apart within this time
 
 ALERT_STATUSES = ("new", "investigating", "closed")
+
+
+def _label_status(pattern: dict) -> str:
+    """Where a label stands for shoppers, as the Alerts page shows it."""
+    status = pattern.get("status")
+    if status == codes.FLAGGED:
+        return "flagged"
+    if status == codes.BLOCKED:
+        return "blocked"
+    return "active"
 
 
 def compute_alerts(brand_id: int) -> list[dict]:
@@ -140,14 +148,24 @@ def compute_alerts(brand_id: int) -> list[dict]:
             reasons.append(f"Scanned {round(fastest[0]):,} km apart within {gap}")
             severity = severity or "medium"
 
+        pattern = patterns[pid]
+        # A label scan history flagged (or that was blocked from here) stays listed, so it can be acted on.
+        for why in pattern.get("flag_reasons") or []:
+            if why not in reasons:
+                reasons.append(why)
+        if pattern.get("status") == codes.FLAGGED or pattern.get("status_before_block"):
+            severity = "high"
+            if not reasons:
+                reasons.append("Blocked from the dashboard" if pattern.get("status_before_block") else "Flagged by scan history")
+
         if reasons:
-            pattern = patterns[pid]
             alerts.append({
                 "pattern_id": pid, "serial": pattern.get("serial_number"), "product": _product_name(pattern),
                 "scans": len(scans), "failed": len(failed),
                 "spread_km": round(spread) if spread is not None else None,
                 "first_seen": _iso(scans[0]["created_at"]), "last_seen": _iso(scans[-1]["created_at"]),
                 "severity": severity, "reasons": reasons, "status": statuses.get(pid, "new"),
+                "label_status": _label_status(pattern),
             })
     alerts.sort(key=lambda a: (a["severity"] != "high", a["last_seen"]), reverse=False)
     alerts.sort(key=lambda a: a["severity"] != "high")
@@ -171,6 +189,35 @@ def set_alert_status(pattern_id: int, body: StatusBody, request: Request, brand_
     get_db().alert_statuses.update_one({"brand_id": scope, "pattern_id": pattern_id},
                                        {"$set": {"status": body.status, "updated_at": datetime.utcnow()}}, upsert=True)
     return {"pattern_id": pattern_id, "status": body.status}
+
+
+class LabelActionBody(BaseModel):
+    action: Literal["block", "unblock", "clear_flag"]
+
+
+@router.post("/api/brand/labels/{pattern_id}/action")
+def label_action(pattern_id: int, body: LabelActionBody, request: Request, brand_id: Optional[int] = Query(None)):
+    """Block a label (shoppers are told it was withdrawn), undo that, or clear a scan-history flag.
+    It changes what every shopper is told, so it is for brand admins, after a fresh sign-in check."""
+    import mfa
+    scope = require_brand_admin(request, brand_id)
+    mfa.require_step_up(request)
+    db = get_db()
+    label = db.patterns.find_one({"id": pattern_id, "brand_id": scope}, {"_id": 0})
+    if not label:
+        raise HTTPException(404, "Label not found")
+    try:
+        change = scan_history.ACTIONS[body.action](label)
+    except scan_history.LabelActionError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    # Only if nobody changed the label meanwhile (a scan can flag it at any moment).
+    done = db.patterns.update_one({"id": pattern_id, "status": label.get("status")}, change)
+    if not done.modified_count:
+        raise HTTPException(409, "The label changed while you were looking. Reload and try again.")
+    after = db.patterns.find_one({"id": pattern_id}, {"_id": 0})
+    audit.record(request, f"label.{body.action}", f"pattern:{pattern_id}",
+                 before={"status": label.get("status")}, after={"status": after.get("status")})
+    return {"pattern_id": pattern_id, "label_status": _label_status(after)}
 
 
 # ── Overview ──────────────────────────────────────────────────────────────

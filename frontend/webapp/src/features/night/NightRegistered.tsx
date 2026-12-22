@@ -67,10 +67,17 @@ export function NightRegistered({ result }: { result: VerificationResult }) {
           <p className="night-note">
             This code is on {product?.brand ?? 'the brand'}'s list and the print matched. That does not prove the pack itself is original.
           </p>
-          {result.manyChecks && (
+          {result.flagged ? (
             <p className="night-note" role="status">
-              This code has been checked many times. If you didn't expect that, be careful and ask the seller where the pack came from.
+              Other scans of this label looked like copies, so copies of it may be on sale. Check the seal and the seller before
+              you rely on this pack, and report it if anything looks wrong.
             </p>
+          ) : (
+            result.manyChecks && (
+              <p className="night-note" role="status">
+                This code has been checked many times. If you didn't expect that, be careful and ask the seller where the pack came from.
+              </p>
+            )
           )}
         </div>
       )}

@@ -108,6 +108,12 @@ describe('engine verification service', () => {
     expect(toVerificationResult(VERIFY).manyChecks).toBe(false);
   });
 
+  it('passes on that other scans of the label looked like copies, and nothing else counts as that', () => {
+    expect(toVerificationResult({ ...VERIFY, flagged: true }).flagged).toBe(true);
+    expect(toVerificationResult({ ...VERIFY, flagged: 'yes' }).flagged).toBe(false);
+    expect(toVerificationResult(VERIFY).flagged).toBe(false);
+  });
+
   it('treats a SecureCode with no registered pattern as not_found', () => {
     const result = toVerificationResult({ ...VERIFY, pattern_id: null, pattern_serial: null, product: null });
     expect(result).toMatchObject({ verdict: 'not_found', state: 'not_registered', code: 'unregistered-7' });

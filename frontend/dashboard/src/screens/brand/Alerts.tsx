@@ -1,9 +1,48 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import ConfirmDialog from '../../components/ConfirmDialog';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { errorText } from '../../lib/api';
 import { formatDateTime, formatNumber, formatShortDateTime } from '../../lib/format';
-import { useBrandApi, useLoad } from '../../lib/hooks';
-import type { Alert, Report, ReviewStatus } from '../../lib/types';
+import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
+import { useSession } from '../../lib/session';
+import type { Alert, LabelAction, LabelStatus, Report, ReviewStatus } from '../../lib/types';
+
+/** What shoppers are told about a label in each status. */
+const LABEL_STATUS: Record<LabelStatus, { label: string; tone: 'ok' | 'warn' | 'bad'; note: string }> = {
+  active: { label: 'In use', tone: 'ok', note: 'Shoppers see the normal answer' },
+  flagged: { label: 'Flagged', tone: 'warn', note: 'Shoppers see Registered with a copies warning, and no offer' },
+  blocked: { label: 'Blocked', tone: 'bad', note: 'Shoppers are told it was withdrawn' },
+};
+
+/** The actions each status allows, in the order they are offered. */
+const ACTIONS_FOR: Record<LabelStatus, LabelAction[]> = {
+  active: ['block'],
+  flagged: ['clear_flag', 'block'],
+  blocked: ['unblock'],
+};
+
+const ACTION_TEXT: Record<LabelAction, { button: string; title: string; body: string; done: string; danger?: boolean }> = {
+  block: {
+    button: 'Block',
+    title: 'Block this label?',
+    body: 'Every shopper who scans it from now on is told it was withdrawn, the original pack included. Do this when you are sure copies are out there. You can unblock it later.',
+    done: 'Label blocked',
+    danger: true,
+  },
+  unblock: {
+    button: 'Unblock',
+    title: 'Unblock this label?',
+    body: 'Shoppers get the normal answer again, as before the block.',
+    done: 'Label unblocked',
+  },
+  clear_flag: {
+    button: 'Clear flag',
+    title: 'Clear the flag on this label?',
+    body: 'Shoppers stop seeing the copies warning. The scans so far no longer count, so the label is flagged again only if new scans point at copies.',
+    done: 'Flag cleared',
+  },
+};
 
 const STATUSES: { value: ReviewStatus; label: string }[] = [
   { value: 'new', label: 'New' },
@@ -32,8 +71,28 @@ function StatusSelect({ id, value, label, onChange }: { id: string; value: Revie
 export default function Alerts() {
   const api = useBrandApi();
   const toast = useToast();
+  const { isBrandAdmin } = useSession();
   const alerts = useLoad((signal) => api.get<Alert[]>('/api/brand/alerts', undefined, signal), [api]);
   const reports = useLoad((signal) => api.get<Report[]>('/api/brand/reports', undefined, signal), [api]);
+  const act = useAction();
+  const [pending, setPending] = useState<{ alert: Alert; action: LabelAction } | null>(null);
+
+  function closeDialog() {
+    setPending(null);
+    act.setError(null);
+  }
+
+  async function confirmAction() {
+    if (!pending) return;
+    const { alert, action } = pending;
+    const done = await act.run(() =>
+      api.post<{ pattern_id: number; label_status: LabelStatus }>(`/api/brand/labels/${alert.pattern_id}/action`, { action }),
+    );
+    if (!done) return; // failed: the dialog shows why
+    alerts.setData((list) => (list ?? []).map((a) => (a.pattern_id === alert.pattern_id ? { ...a, label_status: done.label_status } : a)));
+    closeDialog();
+    toast(ACTION_TEXT[action].done);
+  }
 
   async function setAlertStatus(alert: Alert, status: ReviewStatus) {
     const previous = alert.status;
@@ -64,7 +123,10 @@ export default function Alerts() {
         <section className="panel scroll" aria-labelledby="alerts-title">
           <header>
             <h3 id="alerts-title">Possible copied labels</h3>
-            <span className="muted">Flagged at 3 failed scans within 24 h, or scans over 100 km apart within 6 h</span>
+            <span className="muted">
+              Listed at 3 failed scans within 24 h, or scans over 100 km apart within 6 h. A label is flagged for shoppers when it is answered
+              both Registered and Copy suspected, copies of it are suspected 3 times in 24 h, or it is scanned too far apart.
+            </span>
           </header>
           {alerts.error ? <ErrorNote message={alerts.error} onRetry={alerts.reload} /> : null}
           {alerts.loading && !alerts.data ? <Loading /> : null}
@@ -79,11 +141,14 @@ export default function Alerts() {
                   <th>Spread</th>
                   <th>Last seen</th>
                   <th>Severity</th>
+                  <th>For shoppers</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
-                {alerts.data.map((a) => (
+                {alerts.data.map((a) => {
+                  const labelStatus = LABEL_STATUS[a.label_status ?? 'active'];
+                  return (
                   <tr key={a.pattern_id}>
                     <td>
                       <Link className="mono" to={`/brand/scans?q=${encodeURIComponent(a.serial ?? '')}`}>
@@ -101,14 +166,50 @@ export default function Alerts() {
                       <Chip tone={a.severity === 'high' ? 'bad' : 'warn'}>{a.severity === 'high' ? 'High' : 'Medium'}</Chip>
                     </td>
                     <td>
+                      <Chip tone={labelStatus.tone}>{labelStatus.label}</Chip>
+                      <div className="small muted">{labelStatus.note}</div>
+                      {isBrandAdmin ? (
+                        <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                          {ACTIONS_FOR[a.label_status ?? 'active'].map((action) => (
+                            <button
+                              key={action}
+                              type="button"
+                              className={`btn small${ACTION_TEXT[action].danger ? ' danger' : ''}`}
+                              aria-label={`${ACTION_TEXT[action].button} ${a.serial ?? `label ${a.pattern_id}`}`}
+                              onClick={() => setPending({ alert: a, action })}
+                            >
+                              {ACTION_TEXT[action].button}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td>
                       <StatusSelect id={`alert-status-${a.pattern_id}`} label={`Status for ${a.serial ?? a.pattern_id}`} value={a.status} onChange={(s) => void setAlertStatus(a, s)} />
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           ) : null}
         </section>
+        {pending ? (
+          <ConfirmDialog
+            title={ACTION_TEXT[pending.action].title}
+            confirmLabel={ACTION_TEXT[pending.action].button}
+            danger={ACTION_TEXT[pending.action].danger}
+            busy={act.busy}
+            error={act.error}
+            onCancel={closeDialog}
+            onConfirm={() => void confirmAction()}
+          >
+            <p>
+              <span className="mono">{pending.alert.serial ?? `Label ${pending.alert.pattern_id}`}</span> · {pending.alert.product}
+            </p>
+            <p>{ACTION_TEXT[pending.action].body}</p>
+          </ConfirmDialog>
+        ) : null}
         <section className="panel scroll" aria-labelledby="reports-title">
           <header>
             <h3 id="reports-title">Shopper reports</h3>

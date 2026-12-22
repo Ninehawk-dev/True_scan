@@ -120,11 +120,15 @@ export async function runBracket(camera: BracketCamera, start: BracketStart): Pr
     notes.push(`torch=${torch ? 'on' : 'off'}(${lit.sharpness.toFixed(2)})`);
   } else {
     if (trial.switched && camera.setTorch) {
-      // Back to the shopper's own setting (also when the torch did nothing visible).
+      // Back to the shopper's own setting (also when the torch did nothing visible). The light has
+      // changed twice whatever the trial saw, so exposure needs time to follow before the photo, and
+      // the label must be back in view. On 22 Dec every photo taken straight after a trial that saw
+      // nothing (no wait here then) came back with no label in it; every one after a wait was read.
       await camera.setTorch(start.torch);
-      if (lit) await camera.wait(TORCH_SETTLE_MS);
+      await camera.wait(TORCH_SETTLE_MS);
+      if (!(await camera.measure())) await camera.wait(TORCH_SETTLE_MS);
     }
-    notes.push(lit ? `torch=kept(${lit.sharpness.toFixed(2)})` : 'torch=none');
+    notes.push(lit ? `torch=kept(${lit.sharpness.toFixed(2)})` : trial.switched ? 'torch=back' : 'torch=none');
   }
 
   const target = camera.setZoom ? zoomToTry({ ...start, zoom }, best) : null;

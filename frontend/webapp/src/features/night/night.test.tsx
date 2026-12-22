@@ -77,6 +77,14 @@ describe('the calibrated demo verdict screen', () => {
     expect(screen.getByText(/does not prove the pack itself is original/)).toBeInTheDocument();
   });
 
+  it('warns, in place of the many-checks note, when other scans of the label looked like copies', async () => {
+    show({ ...registered, firstScan: false, scanCount: 4, manyChecks: true, flagged: true });
+    expect(await screen.findByText(/Other scans of this label looked like copies/)).toBeInTheDocument();
+    expect(screen.queryByText(/checked many times/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Registered' })).toBeInTheDocument();
+    expect(screen.queryByText(/fake|genuine/i)).not.toBeInTheDocument();
+  });
+
   it('darkens the app frame while it is on screen, and puts it back after', async () => {
     const { unmount } = show(registered);
     await screen.findByRole('heading', { name: 'Cap Seal 500 ml' });

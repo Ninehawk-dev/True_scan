@@ -48,6 +48,10 @@ export const BRAND_ACTIONS: ActionLabels = {
   'printjob.declare': 'Vendor declared printed labels',
   'printjob.close': 'Print job closed',
   'brand.admin.add': 'Platform admin added a brand admin',
+  'label.flag': 'Scan history flagged a label',
+  'label.block': 'Blocked a label',
+  'label.unblock': 'Unblocked a label',
+  'label.clear_flag': 'Cleared a label’s flag',
 };
 
 export const VENDOR_ACTIONS: ActionLabels = {

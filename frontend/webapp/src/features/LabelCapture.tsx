@@ -1,7 +1,7 @@
 import { Camera, CameraOff, Flashlight, FlashlightOff, ImageUp, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/Button';
-import { runBracket, type BracketCamera, type Reading } from '../lib/bracket';
+import { runBracket, TORCH_SETTLE_MS, type BracketCamera, type Reading } from '../lib/bracket';
 import { noteCapture } from '../lib/captureNote';
 import {
   applyControl,
@@ -328,11 +328,13 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       const userTorch = torchOnRef.current;
       let note = `path=${pathRef.current} ${manual ? 'tap' : 'auto'}`;
       let usedTorch = userTorch;
+      // The colour label was on the live video just now, so the photo should show it too.
+      const colourSeen = performance.now() - colourSeenAtRef.current <= COLOUR_FRESH_MS;
 
       // A colour label: try the other light and another zoom on the live video, keep the best, then
       // take one photo under it. (A classic label is read by its DataMatrix codes and needs none of this.)
       const tuneCtx = makeCanvas(DECODE_PX).ctx;
-      if (track && tuneCtx && performance.now() - colourSeenAtRef.current <= COLOUR_FRESH_MS) {
+      if (track && tuneCtx && colourSeen) {
         setStatus({ kind: 'tuning' });
         const controls = cameraControls(track);
         const camera: BracketCamera = {
@@ -365,8 +367,20 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       if (pathRef.current === 'still' && track) {
         const still = await takeStill(track);
         if (still) {
+          let prepared = await prepareLabelPhoto(still, { otherwise: reticleInStill(video) });
+          if (colourSeen && prepared.kind === 'photo' && !prepared.colour) {
+            // The video showed the label but the photo doesn't: light or focus was still moving when
+            // it was taken. Another photo after a pause costs a second; sending this one costs a try.
+            await pause(TORCH_SETTLE_MS);
+            const again = await takeStill(track);
+            noteCapture(`${note} still=again`);
+            if (again) {
+              const second = await prepareLabelPhoto(again, { otherwise: reticleInStill(video) });
+              if (second.kind !== 'photo' || second.colour) prepared = second;
+            }
+          }
           restoreTorch();
-          send(await prepareLabelPhoto(still, { otherwise: reticleInStill(video) }));
+          send(prepared);
           return;
         }
         // No still, or too slow: frames from now on, from the largest stream the camera gives.

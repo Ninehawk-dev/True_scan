@@ -194,7 +194,12 @@ export interface Alert {
   severity: 'high' | 'medium';
   reasons: string[];
   status: ReviewStatus;
+  /** What shoppers are told about the label: flagged = still registered, with a copies warning; blocked = withdrawn. */
+  label_status?: LabelStatus;
 }
+
+export type LabelStatus = 'active' | 'flagged' | 'blocked';
+export type LabelAction = 'block' | 'unblock' | 'clear_flag';
 
 export type ReviewStatus = 'new' | 'investigating' | 'closed';
 

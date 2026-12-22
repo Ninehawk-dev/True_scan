@@ -34,6 +34,26 @@ def clean_note(value: Optional[str]) -> Optional[str]:
     return value or None
 
 
+def photo_measures(path: str) -> dict:
+    """Light and sharpness of a whole photo, for a photo in which no label was found: numbers only.
+    Measured at 1024 px on the long side, so phones with different cameras compare. Empty when the
+    file can't be read as an image."""
+    import cv2
+    img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return {}
+    long_side = max(img.shape)
+    if long_side > 1024:
+        img = cv2.resize(img, None, fx=1024 / long_side, fy=1024 / long_side, interpolation=cv2.INTER_AREA)
+    return {
+        "photo_px": int(long_side),
+        "photo_brightness": round(float(img.mean()), 1),
+        "photo_sharpness": round(float(cv2.Laplacian(img, cv2.CV_64F).var()), 1),
+        "photo_glare": round(float((img >= 250).mean()), 4),
+        "photo_dark": round(float((img <= 15).mean()), 4),
+    }
+
+
 def history(session_id: Optional[str], now: Optional[datetime] = None) -> list[scan_decision.Attempt]:
     """The earlier photos of this scan, oldest first: those after its last answer, within the window."""
     if not session_id:

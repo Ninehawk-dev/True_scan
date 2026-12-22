@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { better, runBracket, zoomToTry, type BracketCamera, type Reading } from './bracket';
+import { TORCH_SETTLE_MS, better, runBracket, zoomToTry, type BracketCamera, type Reading } from './bracket';
 
 const reading = (over: Partial<Reading> = {}): Reading => ({
   sharpness: 1,
@@ -87,12 +87,41 @@ describe('the light and zoom bracket', () => {
     expect(result.note).toContain('torch=kept');
   });
 
-  it('switches the torch back when it changes nothing visible', async () => {
+  it('switches the torch back when it changes nothing visible, and waits for the light to settle', async () => {
     const { camera, state, calls } = fakeCamera(() => reading());
-    const result = await runBracket(camera, { torch: false, zoom: 1 });
+    const waits: string[] = [];
+    camera.wait = (ms) => {
+      waits.push(`${calls.length}:${ms}`);
+      return Promise.resolve();
+    };
+    const result = await runBracket({ ...camera, setZoom: undefined }, { torch: false, zoom: 1 });
     expect(result.torch).toBe(false);
     expect(state.torch).toBe(false);
     expect(calls).toEqual(['torch:true', 'torch:false']);
+    // The last wait comes after the torch went back off: the photo is never taken mid-change.
+    expect(waits[waits.length - 1]).toBe(`2:${TORCH_SETTLE_MS}`);
+    expect(result.note).toContain('torch=back');
+  });
+
+  it('waits once more when the label is out of view after the torch goes back', async () => {
+    let looks = 0;
+    const { camera, calls } = fakeCamera((torch) => {
+      looks++;
+      // Seen at first (look 1); lost under the torch (look 2) and in the first look after it goes back off (look 3).
+      return torch || looks === 3 ? null : reading();
+    });
+    const waits: number[] = [];
+    camera.wait = (ms) => {
+      if (calls.length === 2) waits.push(ms);
+      return Promise.resolve();
+    };
+    await runBracket({ ...camera, setZoom: undefined }, { torch: false, zoom: 1 });
+    expect(waits).toEqual([TORCH_SETTLE_MS, TORCH_SETTLE_MS]);
+  });
+
+  it('says when the camera would not switch the torch at all', async () => {
+    const { camera } = fakeCamera(() => reading(), { torch: false, zoom: 1 }, { torch: false, zoom: true });
+    const result = await runBracket({ ...camera, setZoom: undefined }, { torch: false, zoom: 1 });
     expect(result.note).toContain('torch=none');
   });
 
