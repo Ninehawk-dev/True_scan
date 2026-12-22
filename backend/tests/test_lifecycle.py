@@ -293,8 +293,11 @@ def test_a_retake_request_is_not_recorded_as_a_scan(world, db):
             mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
         answer = world.client.post("/api/verify", files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
     assert answer.status_code == 200
-    assert answer.json() == {"retake_requested": True, "retake_reasons": ["is_low_light"]}
+    assert answer.json() == {"retake_requested": True, "retake_reasons": ["is_low_light"], "reason": "photo_dark"}
     assert db.verifications.count_documents({}) == 0
+    # The photo itself is kept as numbers, so retakes can be counted.
+    kept = db.scan_attempts.find_one({})
+    assert kept["outcome"] == "retake" and kept["reason"] == "photo_dark" and "location" not in kept
     assert db.patterns.find_one({"serial_number": "AC0001"})["status"] == codes.PRINTED_OK
 
 

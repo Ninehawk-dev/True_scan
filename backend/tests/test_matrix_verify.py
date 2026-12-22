@@ -140,8 +140,10 @@ def test_an_out_of_focus_colour_photo_is_a_retake_never_a_score(world, db, tmp_p
     row = _run(world, db)[0]
     path = _label_photo(row, tmp_path)
     img = cv2.imread(path)
-    # Out of focus: the grids still read (large cells), the fine pattern is gone.
-    cv2.imwrite(path, cv2.GaussianBlur(img, (0, 0), 9))
+    # Out of focus: the grids still read (large cells), the fine pattern is gone. Sigma 14 px is about
+    # 0.6 pattern blocks here, like the soft photos of 2026-12-22 (0.575-0.975); a slightly soft
+    # photo (sigma 9, about 0.375 blocks) is scored, as real originals at that blur scored 0.82-0.92.
+    cv2.imwrite(path, cv2.GaussianBlur(img, (0, 0), 14))
     result = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
     assert result["matrix"]["status"] == "ok"
     assert result["capture_quality"]["is_blurry"] is True
@@ -230,7 +232,7 @@ def test_unreadable_grids_ask_for_a_retake(world, db):
     result = _engine(None, verdict="SUSPICIOUS", matrix={"status": "uncorrectable"})
     result.update(retake_requested=True, retake_reasons=["grid_unreadable"], aligned_filename=None)
     body = _scan(world, result).json()
-    assert body == {"retake_requested": True, "retake_reasons": ["grid_unreadable"]}
+    assert body == {"retake_requested": True, "retake_reasons": ["grid_unreadable"], "reason": "grids_unclear"}
     assert db.verifications.count_documents({}) == 0
 
 
@@ -259,7 +261,8 @@ def _bench(world, monkeypatch, result, path="/api/calibration/scans", data=None)
     import config
     monkeypatch.setattr(config, "CALIBRATION_PASSCODE", "pw")
     with mock.patch.object(calibration_api, "verify_pattern", return_value=result), \
-            mock.patch.object(calibration_api, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+            mock.patch.object(calibration_api, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}), \
+            mock.patch.object(calibration_api, "keep_private_file", return_value={"secure_url": "local-private://b", "public_id": "b"}):
         return world.client.post(path, headers={"x-calibration-passcode": "pw"}, data=data or {},
                                   files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
 

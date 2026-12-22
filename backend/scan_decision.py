@@ -1,0 +1,235 @@
+"""How one photo, together with the earlier photos of the same scan, becomes what the shopper is told.
+
+The engine measures; this module decides. Every photo is first sorted into one kind:
+
+  photo    the photo itself is poor (dark, glare, far, soft, label not found): ask for another;
+  label    the label looks wrong on a usable photo (no colour, colours unreadable, print does not
+           match): a reason to doubt the label, held until it repeats;
+  no_code  the label read cleanly but no such code was issued: final at once;
+  pass     the print matched.
+
+Then the ladder, per scan session (the phone sends a random id for one scan, so the server can see
+its earlier tries):
+
+  1. Registry facts are final at once: no code, a withdrawn code, a code not yet active.
+  2. A photo problem asks for another photo, at most MAX_TRIES photos in all.
+  3. A label problem becomes the final answer ("could not verify", with that reason) when it repeats
+     on the next photo with a similar measurement, or when the scan reaches its last try. A shaking
+     hand changes between photos; a print does not.
+  4. After a label problem, a later pass counts only if it is clearly good, so one lucky photo of a
+     doubtful label cannot override two bad ones.
+  5. At the last try, a scan that never got a usable photo ends as "could not verify" with the most
+     telling reason seen. Every scan therefore ends with an answer and a reason within MAX_TRIES.
+
+The answer can only move down: nothing here can turn a doubtful label into "registered". A photo
+sent without a session id (an older app) is judged on its own, as before: a label problem is final
+at once and a photo problem asks for a retake.
+"""
+from dataclasses import dataclass, field, replace
+from typing import Optional
+
+import codes
+import scan_result
+
+MAX_TRIES = 3
+# After a label problem earlier in the same scan, a pass needs this much above the engine's line.
+CLEAR_MARGIN = 0.05
+# Colours below this separation are weak (matrix_reader.LOW_CHROMA_SEPARATION): a grid that fails to
+# read with weak colour points at the print, with good colour at the photo.
+LOW_CHROMA = 0.12
+# Two photos show "the same" label problem when their measures are this close.
+SAME_CHROMA = 0.03
+SAME_SCORE = 0.10
+
+# ── Reason codes: stored on every photo and scan; the shopper app words its screen from them. ───────
+LABEL_NOT_FOUND = "label_not_found"
+PHOTO_DARK = "photo_dark"
+PHOTO_GLARE = "photo_glare"
+PHOTO_FAR = "photo_far"
+PHOTO_SOFT = "photo_soft"
+GRIDS_UNCLEAR = "grids_unclear"
+NO_CLEAR_PHOTO = "no_clear_photo"
+COLOURS_MISSING = "colours_missing"
+COLOURS_UNREADABLE = "colours_unreadable"
+PRINT_MISMATCH = "print_mismatch"
+NOT_ISSUED = "not_issued"
+WITHDRAWN = "withdrawn"
+NOT_ACTIVE = "not_active"
+
+PHOTO_REASONS = (LABEL_NOT_FOUND, PHOTO_DARK, PHOTO_GLARE, PHOTO_FAR, PHOTO_SOFT, GRIDS_UNCLEAR)
+LABEL_REASONS = (COLOURS_MISSING, COLOURS_UNREADABLE, PRINT_MISMATCH)
+
+# Grid statuses that mean the label read cleanly but names no issued code.
+_FIRM_NO_CODE = ("unknown_id", "seed_mismatch", "format_mismatch", "key_mismatch")
+# Statuses from the decode itself: with weak colour a misread is likelier than a forged code.
+_DECODE_NO_CODE = ("bad_tag", "unknown_key")
+# Engine retake flags, most telling first.
+_RETAKE_FLAGS = (("is_very_dark", PHOTO_DARK), ("is_low_light", PHOTO_DARK), ("is_overexposed", PHOTO_GLARE),
+                 ("is_too_far", PHOTO_FAR), ("is_blurry", PHOTO_SOFT), ("grid_unreadable", GRIDS_UNCLEAR))
+_MEASURES = ("px_per_cell", "chroma_separation", "unread", "weak", "pilot_mismatch", "corner_error",
+             "pattern_fit", "pattern_blur_blocks")
+_QUALITY = ("mean_brightness", "laplacian_var", "bright_fraction", "dm_width_px")
+
+
+@dataclass
+class Attempt:
+    """One photo, sorted. `label_id` is what the engine recovered (a seed or colour-label id) and is
+    never stored; `pattern_id` is the issued code it names, filled in by the caller."""
+    kind: str
+    reason: str
+    measures: dict = field(default_factory=dict)
+    label_id: Optional[int] = None
+    pattern_id: Optional[int] = None
+
+
+@dataclass
+class Decision:
+    final: bool
+    reason: Optional[str]
+    attempt: Attempt
+    try_no: int
+    state: Optional[str] = None
+    verdict: Optional[str] = None
+    decided_by: Optional[str] = None
+    many_checks: bool = False
+
+
+def _round(value):
+    return round(value, 4) if isinstance(value, float) else value
+
+
+def measures_of(result: dict) -> dict:
+    """The numbers worth keeping from one engine run: no photo, no seed, no location."""
+    matrix = result.get("matrix") or {}
+    quality = result.get("capture_quality") or {}
+    out = {k: _round(matrix.get(k)) for k in _MEASURES if matrix.get(k) is not None}
+    out.update({k: _round(quality.get(k)) for k in _QUALITY if quality.get(k) is not None})
+    for k in ("pattern_fit", "pattern_blur_blocks"):
+        if k not in out and quality.get(k) is not None:
+            out[k] = _round(quality[k])
+    if matrix.get("status"):
+        out["grid_status"] = matrix["status"]
+    # A pattern score exists only when the pattern was reached: not for a photo with no label, and
+    # not when the colour grids stopped the check early.
+    scored = result.get("verdict") not in (None, "UNABLE_TO_VERIFY") and matrix.get("status") in (None, "ok")
+    if scored:
+        out["score"] = _round(result.get("confidence"))
+        out.update({f"score_{k}": _round(v) for k, v in (result.get("scores") or {}).items()})
+    if result.get("verdict"):
+        out["engine_verdict"] = result["verdict"]
+    return out
+
+
+def assess(result: dict, score_verdict: Optional[str] = None) -> Attempt:
+    """Sort one engine result. `score_verdict` is the verdict on the pattern score (the engine's own,
+    or a published calibration model's)."""
+    measures = measures_of(result)
+    matrix = result.get("matrix") or {}
+    status = matrix.get("status")
+    seed = result.get("seed_recovered")
+    chroma = matrix.get("chroma_separation")
+    weak_colour = chroma is not None and chroma < LOW_CHROMA
+
+    if result.get("verdict") == "UNABLE_TO_VERIFY":
+        return Attempt("photo", LABEL_NOT_FOUND, measures)
+    if status and status != "ok":
+        if status == "colour_missing":
+            return Attempt("label", COLOURS_MISSING, measures)
+        if status in _FIRM_NO_CODE or (status in _DECODE_NO_CODE and not weak_colour):
+            return Attempt("no_code", NOT_ISSUED, measures)
+        if weak_colour:
+            return Attempt("label", COLOURS_UNREADABLE, measures)
+        return Attempt("photo", GRIDS_UNCLEAR, measures)
+    if result.get("retake_requested"):
+        flags = set(result.get("retake_reasons") or [])
+        reason = next((code for flag, code in _RETAKE_FLAGS if flag in flags), PHOTO_SOFT)
+        return Attempt("photo", reason, measures, label_id=seed)
+    verdict = score_verdict or result.get("verdict")
+    if verdict == "AUTHENTIC":
+        return Attempt("pass", "", measures, label_id=seed)
+    return Attempt("label", PRINT_MISMATCH, measures, label_id=seed)
+
+
+def _clearly_good(attempt: Attempt, line: float) -> bool:
+    score = attempt.measures.get("score")
+    return isinstance(score, (int, float)) and score >= line + CLEAR_MARGIN
+
+
+def _same_problem(prev: Attempt, cur: Attempt) -> bool:
+    """Whether two label problems look like the same print, not two chance photos."""
+    if prev.kind != "label" or prev.reason != cur.reason:
+        return False
+    if cur.reason in (COLOURS_MISSING, COLOURS_UNREADABLE):
+        a, b = prev.measures.get("chroma_separation"), cur.measures.get("chroma_separation")
+        return a is None or b is None or abs(a - b) <= SAME_CHROMA
+    if cur.reason == PRINT_MISMATCH:
+        if prev.pattern_id is not None and cur.pattern_id is not None and prev.pattern_id != cur.pattern_id:
+            return False
+        a, b = prev.measures.get("score"), cur.measures.get("score")
+        return a is None or b is None or abs(a - b) <= SAME_SCORE
+    return True
+
+
+def _closing_reason(attempts: list[Attempt]) -> str:
+    """The reason to give when the last try is used up: the latest label problem, else no label at
+    all, else no usable photo."""
+    for a in reversed(attempts):
+        if a.kind == "label":
+            return a.reason
+    if all(a.reason == LABEL_NOT_FOUND for a in attempts):
+        return LABEL_NOT_FOUND
+    return NO_CLEAR_PHOTO
+
+
+def _registry(pattern: Optional[dict], verdict: str, prior_scans: int) -> dict:
+    return scan_result.decide(pattern, verdict, prior_scans)
+
+
+def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *, single: bool = False,
+           prior_scans: int = 0, line: float = 0.65) -> Decision:
+    """The answer to this photo, given the earlier photos of the same scan (oldest first).
+    `pattern` is the issued code this photo (or, failing that, an earlier one) named; `line` is the
+    score a pass needs."""
+    try_no = len(history) + 1
+    last_try = not single and try_no >= MAX_TRIES
+
+    def final(reason, state, verdict, decided_by, many=False):
+        # `attempt` is read when called: a pass held back as a doubt (rule 4) is recorded as the doubt.
+        return Decision(True, reason, attempt, try_no, state, verdict, decided_by, many)
+
+    # 1. Registry facts.
+    if attempt.kind == "no_code":
+        return final(NOT_ISSUED, scan_result.NOT_REGISTERED, "COUNTERFEIT", "no code with this seed")
+    if pattern is None and attempt.label_id is not None and attempt.kind in ("pass", "label"):
+        return final(NOT_ISSUED, scan_result.NOT_REGISTERED, "COUNTERFEIT", "no code with this seed")
+    if pattern is not None:
+        reg = _registry(pattern, "AUTHENTIC", prior_scans)
+        if reg["state"] in (scan_result.WITHDRAWN, scan_result.NOT_ACTIVE):
+            reason = WITHDRAWN if reg["state"] == scan_result.WITHDRAWN else NOT_ACTIVE
+            return final(reason, reg["state"], reg["verdict"], reg["decided_by"], reg["many_checks"])
+
+    # 4. After a label problem, only a clearly good pass counts.
+    doubted = any(h.kind == "label" for h in history)
+    if attempt.kind == "pass" and doubted and not _clearly_good(attempt, line):
+        attempt = replace(attempt, kind="label", reason=PRINT_MISMATCH)
+
+    if attempt.kind == "pass":
+        reg = _registry(pattern, "AUTHENTIC", prior_scans)
+        return final(None, reg["state"], reg["verdict"], None, reg["many_checks"])
+
+    many = _registry(pattern, "SUSPICIOUS", prior_scans)["many_checks"] if pattern is not None else False
+    if attempt.kind == "label":
+        # 3. A label problem is final when it repeats, on the last try, or for an app without sessions.
+        repeated = bool(history) and _same_problem(history[-1], attempt)
+        if single or repeated or last_try:
+            verdict = (attempt.measures.get("engine_verdict") if attempt.reason == PRINT_MISMATCH else None) or "SUSPICIOUS"
+            if verdict not in ("SUSPICIOUS", "COUNTERFEIT"):
+                verdict = "SUSPICIOUS"
+            return final(attempt.reason, scan_result.NOT_CONFIRMED, verdict, attempt.reason, many)
+        return Decision(False, attempt.reason, attempt, try_no)
+
+    # 2 and 5. A photo problem: another photo, until the last try.
+    if last_try:
+        reason = _closing_reason(history + [attempt])
+        return final(reason, scan_result.NOT_CONFIRMED, "SUSPICIOUS", reason, many)
+    return Decision(False, attempt.reason, attempt, try_no)

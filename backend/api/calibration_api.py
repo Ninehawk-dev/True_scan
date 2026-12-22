@@ -17,13 +17,16 @@ from typing import Literal, Optional
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 
 import calibration
+import classic_reader
 import config
 from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
 from engine_runner import run_engine
 import codes
+import scan_attempts
+import scan_decision
 import scan_result
-from database import get_db, get_next_id, upload_to_cloudinary
+from database import get_db, get_next_id, keep_private_file, upload_to_cloudinary
 from texture import texture_of
 
 router = APIRouter()
@@ -69,8 +72,8 @@ def _model_out(model: dict) -> dict:
 
 def _scan_out(scan: dict) -> dict:
     return {k: _iso(v) for k, v in scan.items()
-            if k in ("id", "truth", "engine_verdict", "calibrated_verdict", "confidence", "scores", "serial",
-                     "created_at", "note", "photo_url")}
+            if k in ("id", "truth", "truth_type", "phone", "light", "engine_verdict", "calibrated_verdict",
+                     "confidence", "scores", "serial", "created_at", "note", "photo_url")}
 
 
 @router.get("/api/calibration/summary")
@@ -111,11 +114,40 @@ def _grid_read(result: dict, truth: str, note: str):
     return grids
 
 
+# What the person at the bench says the photographed label is. "original" and "counterfeit" are the
+# two kinds the calibration fits on; each copy type is kept separately so acceptance can be reported
+# per type, and a reprint (the same print file printed again) is kept but never fitted: it is a
+# second original as far as any print check can tell.
+TRUTH_TYPES = ("original", "counterfeit", "copy_bw", "copy_colour", "copy_scan_print", "copy_screen", "reprint")
+
+
+def _fit_truth(truth_type: str) -> str:
+    if truth_type == "original":
+        return "original"
+    if truth_type == "reprint":
+        return "reprint"
+    return "counterfeit"
+
+
+def _keep_bench_photo(path: str, attempt_id: int) -> Optional[str]:
+    """Keep the bench photo on the server's own disk (never served), for replaying later."""
+    try:
+        return keep_private_file(path, "calibration/bench", f"bench_{attempt_id}.jpg")["secure_url"]
+    except Exception:
+        return None
+
+
 @router.post("/api/calibration/scans")
 async def add_scan(request: Request, captured: UploadFile = File(...),
-                   truth: Literal["original", "counterfeit"] = Form(...),
-                   note: str = Form("", max_length=200)):
-    """Score a test scan with the engine's own pipeline, keep it with its label, and refit."""
+                   truth: Literal[TRUTH_TYPES] = Form(...),
+                   note: str = Form("", max_length=200),
+                   phone: str = Form("", max_length=40),
+                   light: str = Form("", max_length=40)):
+    """Score a test scan with the engine's own pipeline, keep it with its label, and refit.
+
+    Every bench photo is kept as a scan attempt with its truth, phone and light, whatever the engine
+    made of it (a retake, an unreadable label or a score), so the bench measures the whole ladder and
+    not only the photos that reached a score."""
     _check_passcode(request)
     data = await captured.read(MAX_CAPTURE_BYTES + 1)
     if len(data) > MAX_CAPTURE_BYTES:
@@ -125,10 +157,24 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
     tmp.write(data)
     tmp.close()
     try:
+        classic_reader.apply()
         result = await run_engine(verify_pattern, tmp.name, uploads_dir=config.UPLOADS_DIR)
+        attempt = scan_decision.assess(result)
+        if attempt.label_id is not None:
+            named = codes.find_by_seed(attempt.label_id, {"_id": 0, "id": 1})
+            attempt.pattern_id = named["id"] if named else None
+        bench = {"truth": truth, "phone": phone.strip() or None, "light": light.strip() or None,
+                 "note": note.strip() or None}
+        attempt_id = scan_attempts.record(session_id=None, decision=None, attempt=attempt, outcome="bench",
+                                          label_format=result.get("label_format"), bench=bench)
+        bench_photo = _keep_bench_photo(tmp.name, attempt_id)
+        if bench_photo:
+            get_db().scan_attempts.update_one({"id": attempt_id}, {"$set": {"bench.photo": bench_photo}})
+        truth_type, truth = truth, _fit_truth(truth)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
-            raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
-        grids = _grid_read(result, truth, note)
+            raise HTTPException(422, (result.get("error") or "Couldn't read the SecureCode in that photo.")
+                                + " Kept as a bench photo; not added to calibration.")
+        grids = _grid_read(result, truth_type, note)
         scores = {key: result["scores"].get(key) for key in calibration.SCORE_KEYS}
         seed = result.get("seed_recovered")
         pattern = codes.find_by_seed(seed, {"_id": 0, "serial_number": 1}) if seed is not None else None
@@ -137,7 +183,8 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
             photo_url = upload_to_cloudinary(tmp.name, folder="phonecdp/calibration")["secure_url"]
         except Exception:
             photo_url = None  # keeping the scan matters more than keeping the photo
-        scan = {"id": get_next_id("calibration_scans"), "truth": truth, "note": note.strip() or None,
+        scan = {"id": get_next_id("calibration_scans"), "truth": truth, "truth_type": truth_type,
+                "phone": bench["phone"], "light": bench["light"], "note": note.strip() or None,
                 "texture": _texture_of(result),
                 "engine_verdict": result.get("verdict"), "confidence": result.get("confidence"), "scores": scores,
                 "serial": (pattern or {}).get("serial_number"), "seed": seed, "photo_url": photo_url,
@@ -148,9 +195,16 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
         scan["calibrated_verdict"] = judged["verdict"]
         get_db().calibration_scans.insert_one(dict(scan))
         model = _refit()
+        # A reprint is neither right nor wrong to pass: no print check can tell it from the original.
+        expected = None if truth == "reprint" else truth == "original"
+
+        def correct(verdict):
+            return None if expected is None or verdict is None else (verdict == "AUTHENTIC") == expected
+
         return {"scan": _scan_out(scan), "grids": grids,
-                "engine": {"verdict": scan["engine_verdict"], "confidence": scan["confidence"], "correct": (scan["engine_verdict"] == "AUTHENTIC") == (truth == "original")},
-                "calibrated": {**judged, "correct": None if judged["verdict"] is None else (judged["verdict"] == "AUTHENTIC") == (truth == "original")},
+                "engine": {"verdict": scan["engine_verdict"], "confidence": scan["confidence"],
+                           "correct": correct(scan["engine_verdict"])},
+                "calibrated": {**judged, "correct": correct(judged["verdict"])},
                 "model": _model_out(model)}
     finally:
         try:
@@ -182,6 +236,7 @@ async def check_scan(request: Request, captured: UploadFile = File(...)):
     tmp.write(data)
     tmp.close()
     try:
+        classic_reader.apply()
         result = await run_engine(verify_pattern, tmp.name, uploads_dir=config.UPLOADS_DIR)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, result.get("error") or "Couldn't read the SecureCode in that photo. Move closer and try again.")
@@ -258,6 +313,7 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
     tmp.write(data)
     tmp.close()
     try:
+        classic_reader.apply()
         result = await run_engine(verify_pattern, tmp.name, uploads_dir=config.UPLOADS_DIR)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, detail={"error": result.get("error", "Verification failed")})
@@ -308,6 +364,45 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
             os.remove(tmp.name)
         except OSError:
             pass
+
+
+_BENCH_MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread")
+
+
+def _spread(values: list) -> Optional[dict]:
+    nums = sorted(v for v in values if isinstance(v, (int, float)))
+    if not nums:
+        return None
+    return {"n": len(nums), "min": round(nums[0], 3), "median": round(nums[len(nums) // 2], 3),
+            "max": round(nums[-1], 3)}
+
+
+@router.get("/api/calibration/bench")
+def bench_summary(request: Request):
+    """The bench so far, per kind of label: how each photo was sorted (pass, label problem, photo
+    problem, no code), with which reasons, and the spread of each measure. Read this to see whether
+    originals and each copy type separate before any line is moved."""
+    _check_passcode(request)
+    rows = list(get_db().scan_attempts.find({"outcome": "bench"}, {"_id": 0}))
+    out = {}
+    for truth in TRUTH_TYPES:
+        mine = [r for r in rows if (r.get("bench") or {}).get("truth") == truth]
+        if not mine:
+            continue
+        kinds, reasons = {}, {}
+        for r in mine:
+            kinds[r.get("kind") or "unknown"] = kinds.get(r.get("kind") or "unknown", 0) + 1
+            if r.get("reason"):
+                reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
+        out[truth] = {
+            "photos": len(mine),
+            "labels": len({r.get("pattern_id") for r in mine if r.get("pattern_id") is not None}),
+            "phones": sorted({(r.get("bench") or {}).get("phone") for r in mine} - {None}),
+            "kinds": kinds,
+            "reasons": reasons,
+            "measures": {m: _spread([(r.get("measures") or {}).get(m) for r in mine]) for m in _BENCH_MEASURES},
+        }
+    return {"total": len(rows), "by_truth": out}
 
 
 @router.get("/api/calibration/checks")

@@ -63,12 +63,20 @@ def _clear_old_locations(payload: dict) -> dict:
     return {"cleared": clear_old_locations()}
 
 
+@handler("scans.clear_old_attempts")
+def _clear_old_attempts(payload: dict) -> dict:
+    # Each photo of a scan is kept as numbers for scan_attempts.KEEP_DAYS, then removed.
+    import scan_attempts
+    return {"removed": scan_attempts.clear_old()}
+
+
 def schedule_recurring(now: Optional[datetime] = None) -> None:
     """Queue the jobs that repeat. The idempotency key names the hour (or the day), so asking again
     within it (from this worker or another) queues nothing new."""
     now = now or datetime.utcnow()
     jobqueue.enqueue("audit.anchor", idempotency_key=f"audit.anchor:{now:%Y%m%d%H}")
     jobqueue.enqueue("scans.clear_old_locations", idempotency_key=f"scans.clear_old_locations:{now:%Y%m%d}")
+    jobqueue.enqueue("scans.clear_old_attempts", idempotency_key=f"scans.clear_old_attempts:{now:%Y%m%d}")
 
 
 def run_once(worker_id: str) -> bool:

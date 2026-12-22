@@ -26,6 +26,9 @@ import matrix_keys
 import migration
 import observability
 import published_model
+import classic_reader
+import scan_attempts
+import scan_decision
 import scan_result
 from database import (
     init_db, get_db, get_next_id, is_db_available,
@@ -1067,9 +1070,15 @@ async def run_verify(
     lng: Optional[float] = Form(None),
     accuracy_m: Optional[float] = Form(None),
     location_status: str = Form("unknown"),
+    # The phone's random id for one scan, so the photos of that scan are judged together
+    # (scan_decision). Without one (an older app), each photo is judged on its own as before.
+    session_id: Optional[str] = Form(None),
 ):
     db = get_db()
     location, location_status = clean_location(lat, lng, accuracy_m, location_status)
+    session_id = scan_attempts.clean_session(session_id)
+    history = scan_attempts.history(session_id)
+    started = time.monotonic()
 
     # Save captured upload
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1080,44 +1089,74 @@ async def run_verify(
         shutil.copyfileobj(captured.file, f)
 
     cleanup_old_uploads()
-    if notes:
+    note = scan_attempts.clean_note(notes)
+    if note:
         # The scanner's account of how it took the photo (path, torch, zoom, cell size). It comes from the
         # phone, so only plain characters reach the log.
-        print(f"[CAPTURE] {re.sub(r'[^A-Za-z0-9=().,:_ -]', '', notes)[:200]}")
+        print(f"[CAPTURE] {note}")
 
     # DMs → seed → pattern-only ROI → regenerated reference
+    classic_reader.apply()
     result = await run_engine(verify_pattern, cap_path, uploads_dir=config.UPLOADS_DIR)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
 
-    # A colour-matrix photo whose grids stopped the check early (no colour, or grids that match no
-    # issued label) has no pattern score for a model to judge.
-    matrix = result.get("matrix") or None
-    matrix_stopped = bool(matrix) and matrix.get("status") != "ok"
+    def drop_capture():
+        try:
+            os.remove(cap_path)
+        except OSError:
+            pass
 
-    # A calibration model decides only when one has been deliberately published. With none,
-    # judged["verdict"] is None and the engine's own thresholds stand, exactly as before.
-    judged = ({"verdict": None, "score": None, "using": "colour grids", "version": None} if matrix_stopped
-              else published_model.judge(result))
-
-    if result.get("verdict") == "UNABLE_TO_VERIFY":
-        # Keep the capture on failure (under uploads/) so it can be inspected.
+    if result.get("verdict") == "UNABLE_TO_VERIFY" and (
+            session_id is None or str(result.get("error", "")).startswith("Cannot load image")):
+        # Not a photo at all, or an older app without sessions: refused as before. The capture is
+        # kept (under uploads/) so it can be inspected.
+        if session_id is None and not str(result.get("error", "")).startswith("Cannot load image"):
+            scan_attempts.record(session_id=None, decision=None, outcome="unreadable",
+                                 attempt=scan_decision.assess(result), elapsed_ms=elapsed_ms, note=note)
         raise HTTPException(422, detail={
             "error":         result.get("error", "Verification failed"),
             "dm_diagnostic": _safe_diag(result.get("dm_diagnostic", {})),
             "capture_file":  cap_name,
         })
 
-    if result.get("retake_requested"):
-        # A poor photo is not a scan: nothing is recorded, no code changes status, and the shopper
-        # is only asked to try again.
-        try:
-            os.remove(cap_path)
-        except OSError:
-            pass
-        return {"retake_requested": True, "retake_reasons": result.get("retake_reasons", [])}
+    # A colour-matrix photo whose grids stopped the check early (no colour, or grids that match no
+    # issued label) has no pattern score for a model to judge.
+    matrix = result.get("matrix") or None
+    matrix_stopped = bool(matrix) and matrix.get("status") != "ok"
+    unread = result.get("verdict") == "UNABLE_TO_VERIFY"
 
-    # Look up which registered pattern matches this seed
-    seed = result.get("seed_recovered")
+    # A calibration model decides only when one has been deliberately published. With none,
+    # judged["verdict"] is None and the engine's own thresholds stand, exactly as before.
+    judged = ({"verdict": None, "score": None, "using": "colour grids", "version": None}
+              if matrix_stopped or unread else published_model.judge(result))
+    score_verdict = judged.get("verdict") or result.get("verdict")
+
+    # Sort this photo, find the code it names (or the code an earlier photo of this scan named),
+    # then decide with the scan's earlier photos (scan_decision).
+    attempt = scan_decision.assess(result, score_verdict)
+    seed = attempt.label_id
     p = codes.find_by_seed(seed) if seed is not None else None
+    if p is None and seed is None:
+        earlier = scan_attempts.last_pattern_id(history)
+        p = db.patterns.find_one({"id": earlier}) if earlier is not None else None
+    attempt.pattern_id = p["id"] if p else None
+    prior_scans = (db.verifications.count_documents({"pattern_id": p["id"], "retake_requested": {"$ne": True}})
+                   if p else 0)
+    decision = scan_decision.decide(attempt, p, history, single=session_id is None, prior_scans=prior_scans,
+                                    line=cdp_engine.THRESHOLD_AUTHENTIC)
+    label_format = result.get("label_format") or ("NH-C1" if matrix else None)
+
+    if not decision.final:
+        # A poor photo, or a first doubt about the label: not a scan yet. Nothing is recorded as a
+        # scan, no code changes status, and the shopper is asked for another photo, told why.
+        scan_attempts.record(session_id=session_id, decision=decision, outcome="retake",
+                             label_format=label_format, elapsed_ms=elapsed_ms, note=note)
+        drop_capture()
+        answer = {"retake_requested": True, "retake_reasons": result.get("retake_reasons") or [],
+                  "reason": decision.reason}
+        if session_id is not None:
+            answer.update({"try": decision.try_no, "max_tries": scan_decision.MAX_TRIES})
+        return answer
 
     # Upload captured + aligned to Cloudinary / local store
     captured_cloud = upload_to_cloudinary(cap_path, folder="phonecdp/captures")
@@ -1130,16 +1169,11 @@ async def run_verify(
             pass
 
     # The pattern score (the engine's, or a published model's) can only lower the result: the code's
-    # own status decides whether a positive answer is possible at all (see scan_result.decide).
-    score_verdict = judged.get("verdict") or result["verdict"]
-    prior_scans = (db.verifications.count_documents({"pattern_id": p["id"], "retake_requested": {"$ne": True}})
-                   if p else 0)
-    if matrix_stopped and matrix.get("status") == "colour_missing":
-        outcome = scan_result.colour_missing()
-    else:
-        outcome = scan_result.decide(p, score_verdict, prior_scans)
-    verdict = outcome["verdict"]
-    decided_by = outcome["decided_by"] or judged.get("using", "engine thresholds")
+    # own status decides whether a positive answer is possible at all (scan_decision, scan_result).
+    outcome = {"state": decision.state, "verdict": decision.verdict, "many_checks": decision.many_checks}
+    verdict = decision.verdict
+    decided_by = decision.decided_by or judged.get("using", "engine thresholds")
+    scores = result.get("scores") or {}
 
     vid = get_next_id("verifications")
     doc = {
@@ -1154,7 +1188,7 @@ async def run_verify(
         "aligned_url":    aligned_cloud["secure_url"] if aligned_cloud else None,
         "roi_filename":   result.get("roi_filename"),
         "aligned_filename": result.get("aligned_filename"),
-        "label_format":   result.get("label_format", "classic"),
+        "label_format":   None if unread else result.get("label_format", "classic"),
         # How the colour grids read (staff only): cells, repairs, and why a check stopped early.
         "matrix":         ({k: v for k, v in matrix.items() if k != "points"} if matrix else None),
         "reference_filename": result.get("reference_filename"),
@@ -1165,25 +1199,31 @@ async def run_verify(
             "aligned":  aligned_cloud["public_id"] if aligned_cloud else None,
         },
         "verdict":           verdict,
-        "confidence":        judged.get("score") if judged.get("verdict") else result["confidence"],
+        "confidence":        judged.get("score") if judged.get("verdict") else result.get("confidence", 0.0),
         # Both answers are kept on every scan, so the two can be compared on real traffic.
-        "engine_verdict":    result["verdict"],
-        "engine_confidence": result["confidence"],
+        "engine_verdict":    result.get("verdict"),
+        "engine_confidence": result.get("confidence", 0.0),
         "decided_by":        decided_by,
         "model_version":     judged.get("version"),
-        "score_moire":       result["scores"]["moire"],
-        "score_color":       result["scores"]["color"],
-        "score_correlation": result["scores"]["correlation"],
-        "score_gradient":    result["scores"]["gradient"],
+        "score_moire":       scores.get("moire", 0.0),
+        "score_color":       scores.get("color", 0.0),
+        "score_correlation": scores.get("correlation", 0.0),
+        "score_gradient":    scores.get("gradient", 0.0),
         "dm_diagnostic":     _safe_diag(result.get("dm_diagnostic")),
         "retake_requested":  False,
         "retake_reasons":    [],
         "state":             outcome["state"],
+        # Why the answer is what it is (scan_decision reason codes; None on a registered result),
+        # and on which photo of the scan it came.
+        "reason":            decision.reason,
+        "session_try":       decision.try_no,
         "print_size_mm":     print_size_mm,
         "notes":             notes,
         "created_at":        datetime.utcnow(),
     }
     db.verifications.insert_one(doc)
+    scan_attempts.record(session_id=session_id, decision=decision, outcome="answered", label_format=label_format,
+                         elapsed_ms=elapsed_ms, note=note, verification_id=vid)
     if p and p.get("status") == codes.PRINTED_OK and outcome["state"] == scan_result.REGISTERED:
         # The first matching scan shows this label reached a shopper.
         db.patterns.update_one({"id": p["id"], "status": codes.PRINTED_OK},
@@ -1194,12 +1234,13 @@ async def run_verify(
     except OSError:
         pass
 
-    # The public answer carries facts only. Scores, weights, the recovered seed and the reason the
-    # engine decided are kept for the brand and the platform, never sent to the person scanning:
-    # they would help someone tune a copy.
+    # The public answer carries facts only. Scores, weights and the recovered seed are kept for the
+    # brand and the platform, never sent to the person scanning: they would help someone tune a copy.
+    # The reason goes out only as a code (what was seen, not how close it came).
     return {
         "id":             vid,
         "state":          outcome["state"],
+        "reason":         decision.reason,
         "verdict":        doc["verdict"],
         "pattern_id":     doc["pattern_id"],
         "pattern_serial": p["serial_number"] if p else None,

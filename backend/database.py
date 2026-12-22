@@ -271,6 +271,17 @@ def _private_upload(file_path: str, folder: str, public_id: str | None = None) -
     return {"secure_url": PRIVATE_URL_PREFIX + rel, "public_id": rel}
 
 
+def keep_private_file(file_path: str, folder: str, name: str) -> dict:
+    """Keep a file on this server's own disk, never served (test-bench photos). Returns its
+    local-private:// address; it can only be read back through private_file_path."""
+    return _private_upload(file_path, folder, name)
+
+
+def private_file_path(url: str) -> str:
+    """Where a local-private:// file lives on disk."""
+    return _private_path(url)
+
+
 def _private_path(url: str) -> str:
     """Where a local-private:// file lives. Refuses anything that would step outside the store."""
     root = os.path.realpath(_private_root())

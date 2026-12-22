@@ -1,0 +1,170 @@
+"""The scan ladder: how each photo is sorted, and how the photos of one scan become one answer."""
+import pytest
+
+import codes
+import scan_decision as sd
+import scan_result
+
+ACTIVE = {"id": 7, "status": codes.IN_MARKET}
+
+
+def _engine(verdict="AUTHENTIC", confidence=0.9, matrix=None, **extra):
+    return {"verdict": verdict, "confidence": confidence, "seed_recovered": extra.pop("seed", 123),
+            "scores": {"moire": .9, "color": .5, "correlation": 1.0, "gradient": .8}, "matrix": matrix, **extra}
+
+
+# ── Sorting one photo ────────────────────────────────────────────────────────
+
+def test_a_photo_with_no_label_is_a_photo_problem():
+    a = sd.assess({"verdict": "UNABLE_TO_VERIFY", "error": "No label found"})
+    assert (a.kind, a.reason, a.label_id) == ("photo", sd.LABEL_NOT_FOUND, None)
+    assert "score" not in a.measures
+
+
+@pytest.mark.parametrize("status, chroma, kind, reason", [
+    ("colour_missing", 0.02, "label", sd.COLOURS_MISSING),
+    ("grids_unreadable", 0.07, "label", sd.COLOURS_UNREADABLE),   # weak colour: the print
+    ("uncorrectable", 0.079, "label", sd.COLOURS_UNREADABLE),
+    ("grids_unreadable", 0.20, "photo", sd.GRIDS_UNCLEAR),        # good colour: the photo
+    ("grids_unreadable", None, "photo", sd.GRIDS_UNCLEAR),
+    ("align_failed", 0.20, "photo", sd.GRIDS_UNCLEAR),
+    ("bad_tag", 0.20, "no_code", sd.NOT_ISSUED),                 # clean read, wrong key
+    ("bad_tag", 0.05, "label", sd.COLOURS_UNREADABLE),           # weak colour: a misread, not a forgery
+    ("unknown_id", None, "no_code", sd.NOT_ISSUED),
+    ("seed_mismatch", None, "no_code", sd.NOT_ISSUED),
+])
+def test_grids_that_stop_the_check_are_sorted_by_what_was_seen(status, chroma, kind, reason):
+    matrix = {"status": status}
+    if chroma is not None:
+        matrix["chroma_separation"] = chroma
+    a = sd.assess(_engine("COUNTERFEIT", 0.0, matrix, seed=None, retake_requested=status != "colour_missing"))
+    assert (a.kind, a.reason) == (kind, reason)
+    assert a.measures.get("grid_status") == status and "score" not in a.measures
+
+
+@pytest.mark.parametrize("flags, reason", [
+    (["is_blurry"], sd.PHOTO_SOFT), (["is_very_dark", "is_blurry"], sd.PHOTO_DARK), (["is_low_light"], sd.PHOTO_DARK),
+    (["is_overexposed"], sd.PHOTO_GLARE), (["is_too_far"], sd.PHOTO_FAR), ([], sd.PHOTO_SOFT),
+])
+def test_a_retake_from_the_engine_names_the_photo_problem(flags, reason):
+    a = sd.assess(_engine(retake_requested=True, retake_reasons=flags, matrix={"status": "ok", "pattern_blur_blocks": 0.6}))
+    assert (a.kind, a.reason, a.label_id) == ("photo", reason, 123)
+    assert a.measures["pattern_blur_blocks"] == 0.6
+
+
+def test_a_scored_photo_passes_or_doubts_the_print():
+    assert sd.assess(_engine("AUTHENTIC")).kind == "pass"
+    doubt = sd.assess(_engine("SUSPICIOUS", 0.5))
+    assert (doubt.kind, doubt.reason, doubt.measures["score"]) == ("label", sd.PRINT_MISMATCH, 0.5)
+    # A published calibration model's verdict on the score wins over the engine's.
+    assert sd.assess(_engine("AUTHENTIC"), score_verdict="SUSPICIOUS").reason == sd.PRINT_MISMATCH
+
+
+def test_no_seed_location_or_photo_is_kept_in_the_measures():
+    a = sd.assess(_engine(matrix={"status": "ok", "px_per_cell": 12.0, "points": [[1, 2, 3, 4]]},
+                          capture_quality={"mean_brightness": 120.0, "hints": ["x"]}))
+    assert "seed" not in str(a.measures) and "points" not in a.measures and "hints" not in a.measures
+    assert a.measures["px_per_cell"] == 12.0 and a.measures["mean_brightness"] == 120.0
+
+
+# ── The ladder ───────────────────────────────────────────────────────────────
+
+def _photo(reason=sd.PHOTO_SOFT, **m):
+    return sd.Attempt("photo", reason, m)
+
+
+def _label(reason=sd.COLOURS_MISSING, pattern_id=None, **m):
+    return sd.Attempt("label", reason, m, pattern_id=pattern_id)
+
+
+def _pass(score=0.9):
+    return sd.Attempt("pass", "", {"score": score}, label_id=123, pattern_id=7)
+
+
+def test_a_good_first_photo_is_registered():
+    d = sd.decide(_pass(), ACTIVE, [])
+    assert d.final and d.state == scan_result.REGISTERED and d.reason is None and d.try_no == 1
+
+
+def test_a_photo_problem_asks_again_then_ends_with_a_reason_on_the_last_try():
+    first = sd.decide(_photo(), None, [])
+    assert not first.final and first.reason == sd.PHOTO_SOFT and first.try_no == 1
+    second = sd.decide(_photo(sd.PHOTO_DARK), None, [_photo()])
+    assert not second.final and second.try_no == 2
+    last = sd.decide(_photo(), None, [_photo(), _photo(sd.PHOTO_DARK)])
+    assert last.final and last.try_no == sd.MAX_TRIES
+    assert last.state == scan_result.NOT_CONFIRMED and last.reason == sd.NO_CLEAR_PHOTO
+
+
+def test_three_photos_with_no_label_say_so():
+    nf = sd.LABEL_NOT_FOUND
+    last = sd.decide(_photo(nf), None, [_photo(nf), _photo(nf)])
+    assert last.final and last.reason == sd.LABEL_NOT_FOUND
+
+
+def test_a_label_problem_is_final_when_it_repeats():
+    first = sd.decide(_label(chroma_separation=0.02), None, [])
+    assert not first.final and first.reason == sd.COLOURS_MISSING
+    again = sd.decide(_label(chroma_separation=0.03), None, [_label(chroma_separation=0.02)])
+    assert again.final and again.try_no == 2
+    assert again.state == scan_result.NOT_CONFIRMED and again.reason == sd.COLOURS_MISSING
+
+
+def test_a_label_problem_that_changes_between_photos_waits_for_the_last_try():
+    a, b = _label(sd.COLOURS_UNREADABLE, chroma_separation=0.03), _label(sd.COLOURS_UNREADABLE, chroma_separation=0.10)
+    assert not sd.decide(b, None, [a]).final                                     # 0.07 apart: not the same print
+    last = sd.decide(_photo(), None, [a, b])
+    assert last.final and last.reason == sd.COLOURS_UNREADABLE                     # the most telling reason seen
+
+
+def test_a_print_mismatch_repeats_only_on_the_same_code_with_a_similar_score():
+    one = _label(sd.PRINT_MISMATCH, pattern_id=7, score=0.50, engine_verdict="SUSPICIOUS")
+    same = _label(sd.PRINT_MISMATCH, pattern_id=7, score=0.55, engine_verdict="COUNTERFEIT")
+    other = _label(sd.PRINT_MISMATCH, pattern_id=8, score=0.52)
+    final = sd.decide(same, ACTIVE, [one])
+    assert final.final and final.reason == sd.PRINT_MISMATCH and final.verdict == "COUNTERFEIT"
+    assert not sd.decide(other, ACTIVE, [one]).final
+
+
+def test_after_a_doubt_only_a_clearly_good_photo_passes():
+    doubt = [_label(sd.PRINT_MISMATCH, pattern_id=7, score=0.45)]
+    near = sd.decide(_pass(0.67), ACTIVE, doubt, line=0.65)
+    assert not near.final and near.attempt.kind == "label"                          # held, asked again
+    assert near.attempt.reason == sd.PRINT_MISMATCH
+    clear = sd.decide(_pass(0.80), ACTIVE, doubt, line=0.65)
+    assert clear.final and clear.state == scan_result.REGISTERED
+    # Just over the line, close to a doubt just under it: the same borderline print, so final.
+    close = sd.decide(_pass(0.67), ACTIVE, [_label(sd.PRINT_MISMATCH, pattern_id=7, score=0.60)], line=0.65)
+    assert close.final and close.state == scan_result.NOT_CONFIRMED and close.attempt.kind == "label"
+    # A photo problem earlier is no doubt about the label.
+    assert sd.decide(_pass(0.67), ACTIVE, [_photo()], line=0.65).state == scan_result.REGISTERED
+
+
+def test_nothing_ever_moves_a_doubt_up_on_the_last_try():
+    doubt = [_label(sd.PRINT_MISMATCH, pattern_id=7, score=0.60), _photo()]
+    last = sd.decide(_pass(0.68), ACTIVE, doubt, line=0.65)
+    assert last.final and last.state == scan_result.NOT_CONFIRMED and last.reason == sd.PRINT_MISMATCH
+
+
+def test_registry_facts_are_final_at_once_even_on_a_poor_photo():
+    for status, state, reason in ((codes.VOIDED, scan_result.WITHDRAWN, sd.WITHDRAWN),
+                                  (codes.RELEASED, scan_result.NOT_ACTIVE, sd.NOT_ACTIVE)):
+        d = sd.decide(sd.Attempt("photo", sd.PHOTO_SOFT, {}, label_id=123, pattern_id=7),
+                      {"id": 7, "status": status}, [])
+        assert d.final and d.state == state and d.reason == reason
+    no_code = sd.decide(sd.Attempt("no_code", sd.NOT_ISSUED, {}), None, [])
+    assert no_code.final and no_code.state == scan_result.NOT_REGISTERED
+    unknown_seed = sd.decide(sd.Attempt("pass", "", {"score": 0.9}, label_id=999), None, [])
+    assert unknown_seed.final and unknown_seed.state == scan_result.NOT_REGISTERED
+
+
+def test_an_app_without_sessions_gets_the_old_answers():
+    assert sd.decide(_label(), None, [], single=True).final                       # a label problem: final at once
+    assert not sd.decide(_photo(), None, [], single=True).final                   # a photo problem: retake, always
+    many = [_photo(), _photo(), _photo()]
+    assert not sd.decide(_photo(), None, many[:0], single=True).final
+
+
+def test_many_checks_still_comes_through():
+    d = sd.decide(_pass(), ACTIVE, [], prior_scans=scan_result.MANY_CHECKS)
+    assert d.many_checks is True

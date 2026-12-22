@@ -1,0 +1,234 @@
+"""/api/verify with the phone's scan session: several photos of one scan, one answer, one reason."""
+from datetime import datetime, timedelta
+from unittest import mock
+
+import pytest
+
+import app as app_module
+import classic_reader
+import cdp_engine
+import codes
+import config
+import scan_attempts
+import scan_result
+import worker
+from tests.test_matrix_verify import _run
+
+SESSION = "sess_ABCDEFGH12345678"
+
+
+def _post(world, results, session=SESSION):
+    """Send one photo per engine result, in order, all in one scan session. Returns the answers."""
+    answers = []
+    for result in results:
+        data = {"session_id": session} if session else {}
+        with mock.patch.object(app_module, "verify_pattern", return_value=result), \
+                mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+            answers.append(world.client.post("/api/verify", data=data,
+                                             files={"captured": ("c.jpg", b"jpeg", "image/jpeg")}))
+    return answers
+
+
+def _scored(seed, verdict="AUTHENTIC", confidence=0.9):
+    return {"verdict": verdict, "confidence": confidence, "seed_recovered": seed, "label_format": "NH-C1",
+            "scores": {"moire": .9, "color": .5, "correlation": 1.0, "gradient": .8}, "weights": {},
+            "aligned_filename": "a.png", "roi_filename": "r.png", "dm_diagnostic": {},
+            "matrix": {"status": "ok", "points": [[1, 0, 3, 2]], "chroma_separation": 0.2}}
+
+
+def _grey(chroma=0.02):
+    return {"verdict": "COUNTERFEIT", "confidence": 0.0, "seed_recovered": None, "label_format": "NH-C1",
+            "scores": {"moire": 0.0, "color": 0.0, "correlation": 0.0, "gradient": 0.0}, "weights": {},
+            "aligned_filename": None, "dm_diagnostic": {}, "retake_requested": False,
+            "matrix": {"status": "colour_missing", "chroma_separation": chroma}}
+
+
+def _soft(seed):
+    result = _scored(seed, confidence=0.4, verdict="COUNTERFEIT")
+    result.update(retake_requested=True, retake_reasons=["is_blurry"])
+    result["matrix"]["pattern_blur_blocks"] = 0.8
+    return result
+
+
+NO_LABEL = {"verdict": "UNABLE_TO_VERIFY", "error": "No label found", "dm_diagnostic": {"failure_reason": "no_label"}}
+
+
+def test_a_black_and_white_copy_ends_with_its_reason_on_the_second_photo(world, db):
+    first, second = _post(world, [_grey(0.020), _grey(0.025)])
+    assert first.status_code == 200
+    assert first.json() == {"retake_requested": True, "retake_reasons": [], "reason": "colours_missing",
+                            "try": 1, "max_tries": 3}
+    body = second.json()
+    assert body["state"] == scan_result.NOT_CONFIRMED and body["reason"] == "colours_missing"
+    assert body["pattern_id"] is None and body["shape"] is None
+    stored = db.verifications.find_one({"id": body["id"]})
+    assert stored["reason"] == "colours_missing" and stored["session_try"] == 2
+    tries = list(db.scan_attempts.find({"session_id": SESSION}).sort("id", 1))
+    assert [t["outcome"] for t in tries] == ["retake", "answered"]
+    assert tries[1]["verification_id"] == body["id"] and tries[0]["measures"]["chroma_separation"] == 0.02
+
+
+def test_soft_photos_of_a_real_label_end_as_could_not_verify_never_as_a_copy(world, db):
+    row = _run(world, db)[0]
+    seed = codes.seed_of(row)
+    answers = _post(world, [_soft(seed), _soft(seed), _soft(seed)])
+    assert [a.json().get("try") for a in answers[:2]] == [1, 2]
+    last = answers[2].json()
+    assert last["state"] == scan_result.NOT_CONFIRMED and last["reason"] == "no_clear_photo"
+    assert last["pattern_id"] == row["id"]                       # the code was named, its print not judged
+    assert db.patterns.find_one({"id": row["id"]})["status"] == codes.PRINTED_OK
+
+
+def test_a_soft_photo_then_a_good_one_is_registered(world, db):
+    row = _run(world, db)[0]
+    seed = codes.seed_of(row)
+    soft, good = _post(world, [_soft(seed), _scored(seed)])
+    assert soft.json()["retake_requested"] is True and soft.json()["reason"] == "photo_soft"
+    assert good.json()["state"] == scan_result.REGISTERED and good.json()["reason"] is None
+    assert db.patterns.find_one({"id": row["id"]})["status"] == codes.IN_MARKET
+
+
+def test_after_a_final_answer_the_next_photo_starts_a_new_scan(world, db):
+    row = _run(world, db)[0]
+    seed = codes.seed_of(row)
+    answers = _post(world, [_grey(), _grey(), _scored(seed)])
+    assert answers[1].json()["reason"] == "colours_missing"
+    assert answers[2].json()["state"] == scan_result.REGISTERED   # no doubt carried over
+
+
+def test_photos_with_no_label_are_retakes_in_a_session_and_end_after_three(world, db):
+    answers = _post(world, [NO_LABEL, NO_LABEL, NO_LABEL])
+    assert [a.status_code for a in answers] == [200, 200, 200]
+    assert answers[0].json()["reason"] == "label_not_found" and answers[0].json()["try"] == 1
+    last = answers[2].json()
+    assert last["state"] == scan_result.NOT_CONFIRMED and last["reason"] == "label_not_found"
+    assert last["pattern_id"] is None
+    assert db.verifications.find_one({"id": last["id"]})["label_format"] is None
+
+
+def test_an_app_without_sessions_is_answered_as_before(world, db):
+    (unread,) = _post(world, [NO_LABEL], session=None)
+    assert unread.status_code == 422
+    assert db.scan_attempts.find_one({})["outcome"] == "unreadable"       # still counted
+    (grey,) = _post(world, [_grey()], session=None)
+    assert grey.json()["state"] == scan_result.NOT_CONFIRMED and grey.json()["reason"] == "colours_missing"
+
+
+def test_a_file_that_is_not_a_photo_is_refused_and_not_counted(world, db):
+    bad = {"verdict": "UNABLE_TO_VERIFY", "error": "Cannot load image: x", "dm_diagnostic": {}}
+    (answer,) = _post(world, [bad])
+    assert answer.status_code == 422 and db.scan_attempts.count_documents({}) == 0
+
+
+def test_a_malformed_session_id_is_ignored(world, db):
+    (answer,) = _post(world, [_grey()], session="<script>")
+    assert answer.json()["state"] == scan_result.NOT_CONFIRMED            # judged alone, as an old app
+    assert db.scan_attempts.find_one({})["session_id"] is None
+
+
+def test_the_public_answer_never_carries_scores_or_measures(world, db):
+    row = _run(world, db)[0]
+    answers = _post(world, [_soft(codes.seed_of(row)), _scored(codes.seed_of(row))])
+    for a in answers:
+        for leaked in ("measures", "score", "scores", "chroma_separation", "seed_recovered", "confidence"):
+            assert leaked not in a.json()
+
+
+def test_photos_far_apart_in_time_are_separate_scans(world, db):
+    _post(world, [_grey()])
+    db.scan_attempts.update_many({}, {"$set": {"created_at": datetime.utcnow() - timedelta(minutes=30)}})
+    (second,) = _post(world, [_grey()])
+    assert second.json()["retake_requested"] is True and second.json()["try"] == 1
+
+
+def test_old_attempts_are_removed_by_the_worker(world, db):
+    _post(world, [_grey()])
+    db.scan_attempts.update_many({}, {"$set": {"created_at": datetime.utcnow() - timedelta(days=scan_attempts.KEEP_DAYS + 1)}})
+    _post(world, [_grey()], session="another_session_1")
+    assert worker.HANDLERS["scans.clear_old_attempts"]({}) == {"removed": 1}
+    assert db.scan_attempts.count_documents({}) == 1
+
+
+# ── The classic reader switch ────────────────────────────────────────────────
+
+def test_the_classic_reader_runs_only_while_a_classic_label_is_active(world, db, monkeypatch):
+    monkeypatch.setattr(config, "CLASSIC_LABELS", "auto")
+    _run(world, db)                                                       # colour labels only
+    assert classic_reader.apply() is False and cdp_engine.CLASSIC_READER is False
+    db.patterns.insert_one({"id": 999, "label_format": "classic", "status": codes.IN_MARKET})
+    classic_reader.forget()
+    assert classic_reader.apply() is True
+    db.patterns.update_one({"id": 999}, {"$set": {"status": codes.VOIDED}})
+    classic_reader.forget()
+    assert classic_reader.apply() is False
+    db.patterns.insert_one({"id": 1000, "seed_hash": "x"})               # an old code: no format, no status
+    classic_reader.forget()
+    assert classic_reader.apply() is True
+
+
+@pytest.mark.parametrize("mode, expected", [("on", True), ("off", False)])
+def test_the_classic_reader_can_be_forced(world, db, monkeypatch, mode, expected):
+    monkeypatch.setattr(config, "CLASSIC_LABELS", mode)
+    assert classic_reader.apply() is expected
+
+
+def test_with_the_classic_reader_off_a_photo_without_grids_is_answered_at_once(tmp_path, monkeypatch):
+    import cv2
+    import numpy as np
+    path = str(tmp_path / "blank.png")
+    cv2.imwrite(path, np.full((600, 600, 3), 235, np.uint8))
+    monkeypatch.setattr(cdp_engine, "CLASSIC_READER", False)
+    monkeypatch.setattr(cdp_engine, "extract_seed_from_image",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("classic sweep ran")))
+    result = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    assert result["verdict"] == "UNABLE_TO_VERIFY" and result["dm_diagnostic"]["failure_reason"] == "no_label"
+
+
+# ── The bench ────────────────────────────────────────────────────────────────
+
+def test_every_bench_photo_is_kept_with_its_truth_even_when_refused(world, db, monkeypatch):
+    from tests.test_matrix_verify import _bench, _engine
+    row = _run(world, db)[0]
+    ok = _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix={"status": "ok", "points": [[1, 0, 3, 2]]}),
+                data={"truth": "original", "phone": "Moto Edge 60", "light": "daylight"})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["scan"]["truth_type"] == "original" and ok.json()["engine"]["correct"] is True
+    grey = _bench(world, monkeypatch, _engine(None, verdict="COUNTERFEIT", matrix={"status": "colour_missing",
+                                                                                 "chroma_separation": 0.02}),
+                  data={"truth": "copy_bw", "phone": "Moto Edge 60"})
+    assert grey.status_code == 422                                        # not fitted, but kept
+    reprint = _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix={"status": "ok"}), data={"truth": "reprint"})
+    assert reprint.json()["engine"]["correct"] is None                    # neither right nor wrong to pass
+    kept = list(db.scan_attempts.find({"outcome": "bench"}).sort("id", 1))
+    assert [k["bench"]["truth"] for k in kept] == ["original", "copy_bw", "reprint"]
+    assert kept[0]["bench"]["phone"] == "Moto Edge 60" and kept[0]["pattern_id"] == row["id"]
+    assert kept[1]["reason"] == "colours_missing" and kept[1]["bench"]["photo"].startswith("local-private://")
+    assert db.calibration_scans.find_one({"truth_type": "reprint"})["truth"] == "reprint"
+
+    summary = world.client.get("/api/calibration/bench", headers={"x-calibration-passcode": "pw"}).json()
+    assert summary["total"] == 3
+    assert summary["by_truth"]["copy_bw"]["kinds"] == {"label": 1}
+    assert summary["by_truth"]["copy_bw"]["reasons"] == {"colours_missing": 1}
+    assert summary["by_truth"]["original"]["kinds"] == {"pass": 1}
+    assert summary["by_truth"]["original"]["measures"]["score"]["median"] == 0.9
+
+
+def test_an_unknown_bench_truth_is_refused(world, db, monkeypatch):
+    from tests.test_matrix_verify import _bench, _engine
+    answer = _bench(world, monkeypatch, _engine(None), data={"truth": "maybe"})
+    assert answer.status_code == 422 and db.scan_attempts.count_documents({}) == 0
+
+def test_the_brand_sees_why_a_scan_was_not_confirmed(world, db):
+    brand = world.brand()
+    admin = world.account("brand_admin", brand_id=brand)
+    now = datetime.utcnow()
+    db.verifications.insert_many([
+        {"id": 901, "brand_id": brand, "pattern_id": None, "verdict": "COUNTERFEIT", "confidence": 0.0,
+         "created_at": now, "reason": "colours_missing", "session_try": 2},
+        {"id": 902, "brand_id": brand, "pattern_id": None, "verdict": "SUSPICIOUS", "confidence": 0.5,
+         "created_at": now - timedelta(minutes=1)},
+    ])
+    rows = world.client.get("/api/brand/scans", headers=admin).json()["scans"]
+    assert [(r["id"], r["reason"], r["session_try"]) for r in rows] == [(901, "colours_missing", 2), (902, None, None)]
+    detail = world.client.get("/api/brand/scans/901", headers=admin).json()
+    assert detail["reason"] == "colours_missing" and detail["session_try"] == 2

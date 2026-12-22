@@ -229,6 +229,9 @@ def _scan_row(scan: dict, patterns: dict[int, dict]) -> dict:
         "serial": (pattern or {}).get("serial_number"), "product": _product_name(pattern) if pattern else None,
         "verdict": scan.get("verdict"), "confidence": scan.get("confidence"),
         "location": scan.get("location"), "location_status": scan.get("location_status", "unknown"),
+        # Why a scan wasn't confirmed (scan_decision reason code), and on which photo of the scan it
+        # was decided. Both are absent on scans taken before reasons were recorded.
+        "reason": scan.get("reason"), "session_try": scan.get("session_try"),
     }
 
 
