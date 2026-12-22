@@ -61,11 +61,17 @@ const WORDS: Record<AlertState, AlertWords> = {
 const DAYLIGHT_ADVICE =
   "Scan again in daylight, holding the phone steady about 10–15 cm from the label. If it still can't be checked, report it so the brand can look.";
 
+/** When the label itself looks copied (no colour, colours unreadable, print unlike the record). */
+const COPY_HEADING = 'Copy suspected';
+const COPY_ADVICE =
+  "This label looks like a copy. Don't rely on this product yet: keep it and the receipt, and report it so the brand can check. A badly worn or wet label can look like this too.";
+
 /**
  * Words for the server's reason (backend scan_decision.py), when it gave one. Each says what was
- * seen on the label, not what the product is.
+ * seen on the label. Where the label looks copied the heading says so; it never says the product is
+ * fake, which a phone photo cannot prove.
  */
-const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'adviceCode'>>> = {
+const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'adviceCode'> & { heading?: string }>> = {
   label_not_found: {
     reason: () => "We couldn't find the label in the photos",
     status: 'Label not found',
@@ -77,19 +83,22 @@ const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'a
     advicePhoto: DAYLIGHT_ADVICE,
   },
   colours_missing: {
+    heading: COPY_HEADING,
     reason: () => "The label's colours are missing, as on a black-and-white copy",
     status: 'Colours missing',
-    advicePhoto: REPORT_ADVICE,
+    advicePhoto: COPY_ADVICE,
   },
   colours_unreadable: {
-    reason: () => "The label's colours can't be read. It may be damaged, or a copy",
+    heading: COPY_HEADING,
+    reason: () => "The label's colours don't read like an original print",
     status: 'Colours unreadable',
-    advicePhoto: REPORT_ADVICE,
+    advicePhoto: COPY_ADVICE,
   },
   print_mismatch: {
+    heading: COPY_HEADING,
     reason: () => "The print doesn't match the brand's record",
     status: 'Print not confirmed',
-    advicePhoto: REPORT_ADVICE,
+    advicePhoto: COPY_ADVICE,
   },
 };
 

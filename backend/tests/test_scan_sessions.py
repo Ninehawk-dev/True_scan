@@ -53,19 +53,40 @@ def _soft(seed):
 NO_LABEL = {"verdict": "UNABLE_TO_VERIFY", "error": "No label found", "dm_diagnostic": {"failure_reason": "no_label"}}
 
 
-def test_a_black_and_white_copy_ends_with_its_reason_on_the_second_photo(world, db):
-    first, second = _post(world, [_grey(0.020), _grey(0.025)])
-    assert first.status_code == 200
-    assert first.json() == {"retake_requested": True, "retake_reasons": [], "reason": "colours_missing",
-                            "try": 1, "max_tries": 3}
-    body = second.json()
+def _weak(chroma=0.08):
+    """Grids found, colour weak, cells unreadable: a doubt about the label, held for another photo."""
+    result = _grey(chroma)
+    result["matrix"]["status"] = "grids_unreadable"
+    result["retake_requested"] = True
+    return result
+
+
+def test_a_black_and_white_copy_is_answered_on_the_first_photo(world, db):
+    (first,) = _post(world, [_grey(0.020)])
+    body = first.json()
     assert body["state"] == scan_result.NOT_CONFIRMED and body["reason"] == "colours_missing"
     assert body["pattern_id"] is None and body["shape"] is None
     stored = db.verifications.find_one({"id": body["id"]})
-    assert stored["reason"] == "colours_missing" and stored["session_try"] == 2
+    assert stored["reason"] == "colours_missing" and stored["session_try"] == 1
     tries = list(db.scan_attempts.find({"session_id": SESSION}).sort("id", 1))
-    assert [t["outcome"] for t in tries] == ["retake", "answered"]
-    assert tries[1]["verification_id"] == body["id"] and tries[0]["measures"]["chroma_separation"] == 0.02
+    assert [t["outcome"] for t in tries] == ["answered"]
+    assert tries[0]["verification_id"] == body["id"] and tries[0]["measures"]["chroma_separation"] == 0.02
+
+
+def test_no_colour_on_a_dark_photo_asks_for_another_photo(world, db):
+    dark = _grey(0.02)
+    dark.update(retake_requested=True, retake_reasons=["is_very_dark"])
+    (first,) = _post(world, [dark])
+    assert first.json()["retake_requested"] is True and first.json()["reason"] == "photo_dark"
+
+
+def test_weak_colour_that_repeats_ends_on_the_second_photo(world, db):
+    first, second = _post(world, [_weak(0.08), _weak(0.09)])
+    assert first.json() == {"retake_requested": True, "retake_reasons": [], "reason": "colours_unreadable",
+                            "try": 1, "max_tries": 3}
+    body = second.json()
+    assert body["state"] == scan_result.NOT_CONFIRMED and body["reason"] == "colours_unreadable"
+    assert db.verifications.find_one({"id": body["id"]})["session_try"] == 2
 
 
 def test_soft_photos_of_a_real_label_end_as_could_not_verify_never_as_a_copy(world, db):
@@ -91,8 +112,8 @@ def test_a_soft_photo_then_a_good_one_is_registered(world, db):
 def test_after_a_final_answer_the_next_photo_starts_a_new_scan(world, db):
     row = _run(world, db)[0]
     seed = codes.seed_of(row)
-    answers = _post(world, [_grey(), _grey(), _scored(seed)])
-    assert answers[1].json()["reason"] == "colours_missing"
+    answers = _post(world, [_weak(), _weak(), _scored(seed)])
+    assert answers[1].json()["reason"] == "colours_unreadable"
     assert answers[2].json()["state"] == scan_result.REGISTERED   # no doubt carried over
 
 
@@ -135,9 +156,9 @@ def test_the_public_answer_never_carries_scores_or_measures(world, db):
 
 
 def test_photos_far_apart_in_time_are_separate_scans(world, db):
-    _post(world, [_grey()])
+    _post(world, [_weak()])
     db.scan_attempts.update_many({}, {"$set": {"created_at": datetime.utcnow() - timedelta(minutes=30)}})
-    (second,) = _post(world, [_grey()])
+    (second,) = _post(world, [_weak()])
     assert second.json()["retake_requested"] is True and second.json()["try"] == 1
 
 

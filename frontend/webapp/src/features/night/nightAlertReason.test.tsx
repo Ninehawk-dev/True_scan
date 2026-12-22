@@ -25,17 +25,22 @@ function show(result: VerificationResult) {
 }
 
 describe('the alert says why, in words that never call the product fake', () => {
-  it.each<[ResultReason, RegExp]>([
-    ['colours_missing', /colours are missing, as on a black-and-white copy/],
-    ['colours_unreadable', /colours can't be read/],
-    ['print_mismatch', /doesn't match the brand's record/],
-    ['no_clear_photo', /couldn't get a clear photo/],
-    ['label_not_found', /couldn't find the label/],
-  ])('%s', (reason, line) => {
+  it.each<[ResultReason, string, RegExp]>([
+    ['colours_missing', 'Copy suspected', /colours are missing, as on a black-and-white copy/],
+    ['colours_unreadable', 'Copy suspected', /colours don't read like an original print/],
+    ['print_mismatch', 'Copy suspected', /doesn't match the brand's record/],
+    ['no_clear_photo', 'Could not verify', /couldn't get a clear photo/],
+    ['label_not_found', 'Could not verify', /couldn't find the label/],
+  ])('%s', (reason, heading, line) => {
     const page = show(notConfirmed(reason));
-    expect(page.getByRole('heading', { level: 1, name: 'Could not verify' })).toBeInTheDocument();
+    expect(page.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
     expect(page.getByText(line)).toBeInTheDocument();
     expect(document.body.textContent ?? '').not.toMatch(/\bfake\b|genuine/i);
+  });
+
+  it('tells the shopper what to do about a suspected copy, and that wear can look the same', () => {
+    const page = show(notConfirmed('colours_unreadable'));
+    expect(page.getByText(/looks like a copy.*report it so the brand can check.*worn or wet label/)).toBeInTheDocument();
   });
 
   it('keeps the general line when the server gave no reason', () => {

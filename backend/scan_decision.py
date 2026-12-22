@@ -15,7 +15,8 @@ its earlier tries):
   2. A photo problem asks for another photo, at most MAX_TRIES photos in all.
   3. A label problem becomes the final answer ("could not verify", with that reason) when it repeats
      on the next photo with a similar measurement, or when the scan reaches its last try. A shaking
-     hand changes between photos; a print does not.
+     hand changes between photos; a print does not. A label with no colour at all on a well-lit
+     photo (a black-and-white copy) is final at once.
   4. After a label problem, a later pass counts only if it is clearly good, so one lucky photo of a
      doubtful label cannot override two bad ones.
   5. At the last try, a scan that never got a usable photo ends as "could not verify" with the most
@@ -37,6 +38,14 @@ CLEAR_MARGIN = 0.05
 # Colours below this separation are weak (matrix_reader.LOW_CHROMA_SEPARATION): a grid that fails to
 # read with weak colour points at the print, with good colour at the photo.
 LOW_CHROMA = 0.12
+# A colour label passes only on a clean colour read. Error correction can still recover the label's
+# number from a badly degraded copy, and the pattern score alone let one through (22 Dec: a copy with
+# 37 unread cells and a misread pilot colour on weak colour, chroma 0.113, scored 0.75). Every sharp
+# original that day read with pilot_mismatch 0 and at most 23 unread cells. A misread pilot alone is
+# not enough: a tilted photo with strong colour can misread one; it counts only with weak colour.
+# Provisional: set again from the bench.
+DOUBT_PILOT_MISMATCH = 1
+DOUBT_UNREAD = 30
 # Two photos show "the same" label problem when their measures are this close.
 SAME_CHROMA = 0.03
 SAME_SCORE = 0.10
@@ -134,6 +143,11 @@ def assess(result: dict, score_verdict: Optional[str] = None) -> Attempt:
         return Attempt("photo", LABEL_NOT_FOUND, measures)
     if status and status != "ok":
         if status == "colour_missing":
+            # In the dark or under glare a real label's colour can vanish too: ask for another photo.
+            flags = set(result.get("retake_reasons") or [])
+            light = next((code for flag, code in _RETAKE_FLAGS[:3] if flag in flags), None)
+            if light:
+                return Attempt("photo", light, measures)
             return Attempt("label", COLOURS_MISSING, measures)
         if status in _FIRM_NO_CODE or (status in _DECODE_NO_CODE and not weak_colour):
             return Attempt("no_code", NOT_ISSUED, measures)
@@ -146,8 +160,26 @@ def assess(result: dict, score_verdict: Optional[str] = None) -> Attempt:
         return Attempt("photo", reason, measures, label_id=seed)
     verdict = score_verdict or result.get("verdict")
     if verdict == "AUTHENTIC":
+        if _colours_doubtful(matrix):
+            # The print score passed, but the colours read like a copy's: a doubt, never a pass.
+            return Attempt("label", COLOURS_UNREADABLE, measures, label_id=seed)
         return Attempt("pass", "", measures, label_id=seed)
     return Attempt("label", PRINT_MISMATCH, measures, label_id=seed)
+
+
+def _colours_doubtful(matrix: dict) -> bool:
+    """Whether a colour label's grids, though decoded, read too poorly for a pass."""
+    def count(key):
+        value = matrix.get(key)
+        try:
+            return None if value is None or isinstance(value, bool) else float(value)
+        except (TypeError, ValueError):
+            return None
+
+    pilot, unread, chroma = count("pilot_mismatch"), count("unread"), count("chroma_separation")
+    weak_colour = chroma is not None and chroma < LOW_CHROMA
+    return ((unread is not None and unread >= DOUBT_UNREAD)
+            or (pilot is not None and pilot >= DOUBT_PILOT_MISMATCH and weak_colour))
 
 
 def _clearly_good(attempt: Attempt, line: float) -> bool:
@@ -220,8 +252,10 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
     many = _registry(pattern, "SUSPICIOUS", prior_scans)["many_checks"] if pattern is not None else False
     if attempt.kind == "label":
         # 3. A label problem is final when it repeats, on the last try, or for an app without sessions.
+        # No colour at all on a well-lit photo is final at once: on 22 Dec black-and-white copies read
+        # 0.02-0.08 apart and no original below 0.097; colour_missing means under 0.03.
         repeated = bool(history) and _same_problem(history[-1], attempt)
-        if single or repeated or last_try:
+        if single or repeated or last_try or attempt.reason == COLOURS_MISSING:
             verdict = (attempt.measures.get("engine_verdict") if attempt.reason == PRINT_MISMATCH else None) or "SUSPICIOUS"
             if verdict not in ("SUSPICIOUS", "COUNTERFEIT"):
                 verdict = "SUSPICIOUS"

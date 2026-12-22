@@ -60,6 +60,48 @@ def test_a_scored_photo_passes_or_doubts_the_print():
     assert sd.assess(_engine("AUTHENTIC"), score_verdict="SUSPICIOUS").reason == sd.PRINT_MISMATCH
 
 
+# The copy that was answered Registered on 22 Dec, and the sharp originals of that day.
+COPY_22_DEC = {"status": "ok", "chroma_separation": 0.113, "unread": 37, "weak": 28, "pilot_mismatch": 1,
+               "pattern_blur_blocks": 0.3, "pattern_fit": 0.834}
+
+
+def test_a_decoded_label_with_copy_like_colours_is_a_doubt_not_a_pass():
+    a = sd.assess(_engine("AUTHENTIC", 0.7512, COPY_22_DEC))
+    assert (a.kind, a.reason, a.label_id) == ("label", sd.COLOURS_UNREADABLE, 123)
+    assert a.measures["score"] == 0.7512 and a.measures["unread"] == 37
+    # Many unread cells alone is enough; a misread pilot only with weak colour.
+    assert sd.assess(_engine(matrix={"status": "ok", "pilot_mismatch": 0, "unread": 30})).kind == "label"
+    weak = {"status": "ok", "pilot_mismatch": 1, "unread": 0, "chroma_separation": 0.11}
+    assert sd.assess(_engine(matrix=weak)).kind == "label"
+    # A tilted photo with strong colour can misread one pilot cell: still a pass.
+    strong = {"status": "ok", "pilot_mismatch": 1, "unread": 1, "chroma_separation": 0.416}
+    assert sd.assess(_engine(matrix=strong)).kind == "pass"
+
+
+@pytest.mark.parametrize("unread, chroma", [(0, 0.236), (1, 0.193), (13, 0.116), (23, 0.097), (7, 0.161)])
+def test_sharp_originals_of_22_dec_still_pass(unread, chroma):
+    matrix = {"status": "ok", "pilot_mismatch": 0, "unread": unread, "chroma_separation": chroma}
+    assert sd.assess(_engine("AUTHENTIC", 0.9, matrix)).kind == "pass"
+
+
+def test_two_photos_of_that_copy_end_as_could_not_verify():
+    first = sd.assess(_engine("AUTHENTIC", 0.7512, COPY_22_DEC))
+    first.pattern_id = 7
+    held = sd.decide(first, ACTIVE, [])
+    assert not held.final and held.reason == sd.COLOURS_UNREADABLE
+    second = sd.assess(_engine("AUTHENTIC", 0.74, dict(COPY_22_DEC, chroma_separation=0.12, unread=35)))
+    second.pattern_id = 7
+    ended = sd.decide(second, ACTIVE, [first])
+    assert ended.final and ended.state == scan_result.NOT_CONFIRMED and ended.reason == sd.COLOURS_UNREADABLE
+
+
+def test_after_a_colour_doubt_a_clean_clear_photo_still_registers():
+    doubt = sd.assess(_engine("AUTHENTIC", 0.75, COPY_22_DEC))
+    clean = sd.assess(_engine("AUTHENTIC", 0.86, {"status": "ok", "pilot_mismatch": 0, "unread": 2}))
+    clean.pattern_id = 7
+    assert sd.decide(clean, ACTIVE, [doubt]).state == scan_result.REGISTERED
+
+
 def test_no_seed_location_or_photo_is_kept_in_the_measures():
     a = sd.assess(_engine(matrix={"status": "ok", "px_per_cell": 12.0, "points": [[1, 2, 3, 4]]},
                           capture_quality={"mean_brightness": 120.0, "hints": ["x"]}))
@@ -103,11 +145,26 @@ def test_three_photos_with_no_label_say_so():
 
 
 def test_a_label_problem_is_final_when_it_repeats():
-    first = sd.decide(_label(chroma_separation=0.02), None, [])
-    assert not first.final and first.reason == sd.COLOURS_MISSING
-    again = sd.decide(_label(chroma_separation=0.03), None, [_label(chroma_separation=0.02)])
+    weak = sd.COLOURS_UNREADABLE
+    first = sd.decide(_label(weak, chroma_separation=0.08), None, [])
+    assert not first.final and first.reason == weak
+    again = sd.decide(_label(weak, chroma_separation=0.09), None, [_label(weak, chroma_separation=0.08)])
     assert again.final and again.try_no == 2
-    assert again.state == scan_result.NOT_CONFIRMED and again.reason == sd.COLOURS_MISSING
+    assert again.state == scan_result.NOT_CONFIRMED and again.reason == weak
+
+
+def test_no_colour_at_all_is_final_on_the_first_photo():
+    first = sd.decide(_label(sd.COLOURS_MISSING, chroma_separation=0.02), None, [])
+    assert first.final and first.try_no == 1
+    assert first.state == scan_result.NOT_CONFIRMED and first.reason == sd.COLOURS_MISSING
+
+
+@pytest.mark.parametrize("flag, reason", [("is_very_dark", sd.PHOTO_DARK), ("is_low_light", sd.PHOTO_DARK),
+                                          ("is_overexposed", sd.PHOTO_GLARE)])
+def test_no_colour_in_the_dark_or_under_glare_is_a_photo_problem(flag, reason):
+    a = sd.assess(_engine("COUNTERFEIT", 0.0, {"status": "colour_missing", "chroma_separation": 0.02},
+                          seed=None, retake_requested=True, retake_reasons=[flag]))
+    assert (a.kind, a.reason) == ("photo", reason)
 
 
 def test_a_label_problem_that_changes_between_photos_waits_for_the_last_try():
