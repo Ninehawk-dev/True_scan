@@ -102,6 +102,43 @@ def test_after_a_colour_doubt_a_clean_clear_photo_still_registers():
     assert sd.decide(clean, ACTIVE, [doubt]).state == scan_result.REGISTERED
 
 
+# Colour copies after the 22 Dec deploy, whose first photo was held as a doubt and then answered by
+# the next photo of another label (11:24, 11:28), and the uncorrectable copy of 10:34.
+@pytest.mark.parametrize("status, chroma, pilots, unread", [
+    ("grids_unreadable", 0.072, 4, 56), ("grids_unreadable", 0.055, 4, 32), ("uncorrectable", 0.087, 3, 45)])
+def test_a_colour_copy_with_its_reference_colours_wrong_is_answered_on_the_first_photo(status, chroma, pilots, unread):
+    matrix = {"status": status, "chroma_separation": chroma, "pilot_mismatch": pilots, "unread": unread}
+    a = sd.assess(_engine("COUNTERFEIT", 0.0, matrix, seed=None, retake_requested=True, retake_reasons=["grid_unreadable"]))
+    assert (a.kind, a.reason) == ("label", sd.COLOURS_UNREADABLE)
+    d = sd.decide(a, None, [])
+    assert d.final and d.try_no == 1 and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.COLOURS_UNREADABLE
+
+
+def test_a_decoded_label_with_its_reference_colours_wrong_is_answered_on_the_first_photo():
+    a = sd.assess(_engine("AUTHENTIC", 0.78, dict(COPY_22_DEC, pilot_mismatch=2)))
+    a.pattern_id = 7
+    d = sd.decide(a, ACTIVE, [])
+    assert d.final and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.COLOURS_UNREADABLE
+
+
+def test_one_wrong_reference_colour_or_strong_colour_is_still_only_a_doubt():
+    one = sd.assess(_engine("AUTHENTIC", 0.75, COPY_22_DEC))                       # pilot 1: held, asked again
+    one.pattern_id = 7
+    assert not sd.decide(one, ACTIVE, []).final
+    strong = _label(sd.COLOURS_UNREADABLE, chroma_separation=0.20, pilot_mismatch=3)   # glare on the pilots, say
+    assert not sd.decide(strong, None, []).final
+
+
+# Every original answered Registered from 18 to 22 Dec, at its weakest: never answered as a copy.
+@pytest.mark.parametrize("chroma, pilots, unread", [
+    (0.137, 1, 21), (0.116, 0, 2), (0.127, 0, 2), (0.131, 0, 14), (0.141, 0, 15), (0.159, 0, 5), (0.12, 0, 0)])
+def test_originals_of_18_to_22_dec_are_never_answered_as_copies(chroma, pilots, unread):
+    a = sd.assess(_engine("AUTHENTIC", 0.74, {"status": "ok", "chroma_separation": chroma,
+                                              "pilot_mismatch": pilots, "unread": unread}))
+    a.pattern_id = 7
+    assert sd.decide(a, ACTIVE, []).state == scan_result.REGISTERED
+
+
 def test_no_seed_location_or_photo_is_kept_in_the_measures():
     a = sd.assess(_engine(matrix={"status": "ok", "px_per_cell": 12.0, "points": [[1, 2, 3, 4]]},
                           capture_quality={"mean_brightness": 120.0, "hints": ["x"]}))

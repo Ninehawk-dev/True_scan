@@ -16,7 +16,8 @@ its earlier tries):
   3. A label problem becomes the final answer ("could not verify", with that reason) when it repeats
      on the next photo with a similar measurement, or when the scan reaches its last try. A shaking
      hand changes between photos; a print does not. A label with no colour at all on a well-lit
-     photo (a black-and-white copy) is final at once.
+     photo (a black-and-white copy), or with weak colour and several of its reference (pilot)
+     colours read wrong (a colour copy), is final at once.
   4. After a label problem, a later pass counts only if it is clearly good, so one lucky photo of a
      doubtful label cannot override two bad ones.
   5. At the last try, a scan that never got a usable photo ends as "could not verify" with the most
@@ -46,6 +47,12 @@ LOW_CHROMA = 0.12
 # Provisional: set again from the bench.
 DOUBT_PILOT_MISMATCH = 1
 DOUBT_UNREAD = 30
+# The 12 pilot cells are the label's own reference colours. On weak colour, this many read as the
+# wrong colour is a copy, answered on the first photo: from 18 to 22 Dec no original (35 answers, all
+# lights and phones) read more than one pilot wrong, and every copy whose grids failed read 3 to 5
+# wrong (chroma 0.027-0.087). Holding such a photo as a doubt let the next photo, of another label,
+# answer for it (22 Dec 11:24 and 11:28). Provisional: set again from the bench.
+COPY_PILOT_MISMATCH = 2
 # Two photos show "the same" label problem when their measures are this close.
 SAME_CHROMA = 0.03
 SAME_SCORE = 0.10
@@ -182,6 +189,20 @@ def _colours_doubtful(matrix: dict) -> bool:
             or (pilot is not None and pilot >= DOUBT_PILOT_MISMATCH and weak_colour))
 
 
+def _number(value) -> Optional[float]:
+    try:
+        return None if value is None or isinstance(value, bool) else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _copy_colours(measures: dict) -> bool:
+    """Whether a photo's colours read like a copy's beyond doubt: weak colour and several of the
+    label's own reference colours read wrong."""
+    pilot, chroma = _number(measures.get("pilot_mismatch")), _number(measures.get("chroma_separation"))
+    return pilot is not None and pilot >= COPY_PILOT_MISMATCH and chroma is not None and chroma < LOW_CHROMA
+
+
 def _clearly_good(attempt: Attempt, line: float) -> bool:
     score = attempt.measures.get("score")
     return isinstance(score, (int, float)) and score >= line + CLEAR_MARGIN
@@ -254,8 +275,11 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
         # 3. A label problem is final when it repeats, on the last try, or for an app without sessions.
         # No colour at all on a well-lit photo is final at once: on 22 Dec black-and-white copies read
         # 0.02-0.08 apart and no original below 0.097; colour_missing means under 0.03.
+        # Colours that read like a copy's beyond doubt are final at once too (COPY_PILOT_MISMATCH).
         repeated = bool(history) and _same_problem(history[-1], attempt)
-        if single or repeated or last_try or attempt.reason == COLOURS_MISSING:
+        at_once = attempt.reason == COLOURS_MISSING or (attempt.reason == COLOURS_UNREADABLE
+                                                        and _copy_colours(attempt.measures))
+        if single or repeated or last_try or at_once:
             verdict = (attempt.measures.get("engine_verdict") if attempt.reason == PRINT_MISMATCH else None) or "SUSPICIOUS"
             if verdict not in ("SUSPICIOUS", "COUNTERFEIT"):
                 verdict = "SUSPICIOUS"
