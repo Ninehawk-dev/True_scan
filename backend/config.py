@@ -37,6 +37,11 @@ SESSION_TTL_HOURS = int(os.environ.get("SESSION_TTL_HOURS", "72"))
 # Calibration (a testing tool in the shopper app, isolated from live scanning). Empty = off.
 CALIBRATION_PASSCODE = os.environ.get("CALIBRATION_PASSCODE", "").strip()
 
+# Whether a photo with no colour grids is searched for the classic two-Data-Matrix label (up to
+# ~14 s on a large photo). "auto" (default): only while an active classic label exists.
+# "on" / "off" force it.
+CLASSIC_LABELS = os.environ.get("CLASSIC_LABELS", "auto").strip().lower() or "auto"
+
 # Brand storefront blocks on the shopper's genuine screen. Set to "off" to switch the whole
 # feature off at once, without a deploy; shoppers then see the screen exactly as before.
 STOREFRONT_ENABLED = os.environ.get("STOREFRONT_ENABLED", "on").strip().lower() not in ("off", "0", "false", "no")

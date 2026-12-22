@@ -2286,7 +2286,10 @@ def assess_capture_quality(gray_roi: np.ndarray, dm_width=None) -> dict:
 # pattern (out of focus, or not where the grids say it is). Either way it is a retake, never a score:
 # on 2026-12-19 two such photos of genuine labels scored 0.18 and 0.27. Starting values, set on 16 real
 # photos of 7.5 mm prints that day; both numbers are kept on every scan so the bench can set them.
-MAX_PATTERN_BLUR_BLOCKS = 0.30   # fitted blur sigma / block size; sharp photos fit 0.15-0.25
+# 2026-12-22: 0.30 -> 0.40. That day 13 photos of originals fitted 0.225-0.35 and scored 0.82-0.93,
+# but the five at 0.30-0.35 were sent back as blurry; the soft photos fitted 0.575-0.975 and
+# scored 0.26-0.51. 0.40 keeps a clear gap on both sides until the bench sets it.
+MAX_PATTERN_BLUR_BLOCKS = 0.40   # fitted blur sigma / block size; sharp photos fit 0.15-0.35
 MIN_PATTERN_FIT = 0.50           # NCC with the best-fitting blurred reference; 0.70-0.94 when visible
 _FIT_MARGIN = 0.05               # share of the crop left out at each side (fiducials, crop edge)
 _FIT_SIDE = 256                  # the fit runs at this size; blur is reported in blocks, so size-free
@@ -2319,7 +2322,8 @@ def pattern_blur_fit(captured_gray: np.ndarray, reference_gray: np.ndarray, bloc
     return {
         "pattern_fit": round(best_fit, 3),
         "pattern_blur_blocks": round(blur_blocks, 3),
-        "pattern_unclear": best_fit < MIN_PATTERN_FIT or blur_blocks > MAX_PATTERN_BLUR_BLOCKS,
+        # The fit steps by 0.025 block, so a small tolerance keeps a fit exactly on the limit inside it.
+        "pattern_unclear": best_fit < MIN_PATTERN_FIT or blur_blocks > MAX_PATTERN_BLUR_BLOCKS + 1e-6,
     }
 
 
@@ -2498,6 +2502,11 @@ PATTERN_LOOKUP = _default_pattern_lookup
 #   MATRIX_SEED_CHECK(pattern record, 32-byte seed) -> True when the record's stored seed hash matches
 MATRIX_KEY_LOOKUP = lambda version: None  # noqa: E731
 MATRIX_SEED_CHECK = None
+
+# Whether to search a photo with no colour grids for the two classic Data Matrix codes. The search
+# takes up to ~14 s on a large photo; the server switches it off when no classic label is in use, so
+# a photo with no label in it is answered at once.
+CLASSIC_READER = True
 
 # Standard RFC 4648 Base32 alphabet  (uppercase A-Z  +  digits 2-7)
 _B32_ALPHA: str = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
@@ -3458,10 +3467,10 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
     except matrix_code.MatrixReadError as exc:
         if exc.reason == "not_found":
             return None
-        print(f"[MATRIX] grids found but {exc.reason}: {exc.detail}")
+        print(f"[MATRIX] grids found but {exc.reason}: {exc.detail} {exc.info or ''}")
         # Grids that are there but unreadable ask for another photo; they never go to the classic
         # Data Matrix reader, which can't read them and would only spend minutes trying.
-        return {"answer": _matrix_answer(exc.reason, ts, uploads_dir, {"detail": exc.detail},
+        return {"answer": _matrix_answer(exc.reason, ts, uploads_dir, dict(exc.info, detail=exc.detail),
                                          retake=exc.reason == "grids_unreadable")}
 
     info = {"px_per_cell": round(read.px_per_cell, 2), "weak": len(read.weak), "unread": read.unread,
@@ -3598,6 +3607,14 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
     _mx = _matrix_front(captured_bgr, ts, uploads_dir)
     if _mx is not None and "answer" in _mx:
         return _mx["answer"]
+
+    if _mx is None and not CLASSIC_READER:
+        print("[VERIFY] no colour grids found; classic reader off")
+        return {
+            "verdict":       "UNABLE_TO_VERIFY",
+            "error":         "No label found",
+            "dm_diagnostic": {"failure_reason": "no_label"},
+        }
 
     if _mx is None:
         # Step 1 - Seed recovery from DMs on the full image

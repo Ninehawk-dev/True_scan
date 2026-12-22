@@ -423,9 +423,15 @@ def read_grids(image_bgr: np.ndarray) -> GridRead:
                 best, best_coloured = read, coloured
     if best is not None and best.pilot_mismatch <= 3:
         return best
+    # What was measured on the best pair, so the server can tell a colourless print from a poor photo.
+    info = ({"chroma_separation": round(best.chroma_separation, 3), "px_per_cell": round(best.px_per_cell, 2),
+             "unread": best.unread, "weak": len(best.weak), "pilot_mismatch": best.pilot_mismatch}
+            if best is not None else {})
     if best is not None and best.chroma_separation < MIN_CHROMA_SEPARATION and not best_coloured:
-        raise MatrixReadError("colour_missing", f"pilot colours {best.chroma_separation:.3f} apart")
-    if best is not None or unreadable is not None:
+        raise MatrixReadError("colour_missing", f"pilot colours {best.chroma_separation:.3f} apart", info)
+    if best is not None:
         # An all-ink pair with a solid border, in the label's layout, but its pilots don't read.
-        raise unreadable or MatrixReadError("grids_unreadable", "pilot cells misread")
+        raise MatrixReadError("grids_unreadable", unreadable.detail if unreadable else "pilot cells misread", info)
+    if unreadable is not None:
+        raise unreadable
     raise MatrixReadError("not_found", "no pair of colour grids found")

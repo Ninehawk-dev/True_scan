@@ -50,6 +50,18 @@ def _mfa_off_by_default(monkeypatch):
     monkeypatch.setenv("MFA_ENFORCE", "off")
 
 
+@pytest.fixture(autouse=True)
+def _classic_reader_fresh():
+    """Each test starts with the engine's classic reader on and no cached answer about it."""
+    import cdp_engine
+    import classic_reader
+    classic_reader.forget()
+    cdp_engine.CLASSIC_READER = True
+    yield
+    classic_reader.forget()
+    cdp_engine.CLASSIC_READER = True
+
+
 @pytest.fixture()
 def db(tmp_path):
     """A fresh database with the app's indexes, and fresh keys."""

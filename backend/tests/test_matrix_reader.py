@@ -118,6 +118,9 @@ def test_a_black_and_white_copy_reports_missing_colour():
     with pytest.raises(MatrixReadError) as exc:
         matrix_reader.read_grids(grey)
     assert exc.value.reason == "colour_missing"
+    # What was measured comes with the error, so the server can tell a colourless print from a poor photo.
+    assert exc.value.info["chroma_separation"] < matrix_reader.MIN_CHROMA_SEPARATION
+    assert exc.value.info["px_per_cell"] > 0
 
 
 def test_a_classic_style_code_is_not_taken_for_a_colour_grid():

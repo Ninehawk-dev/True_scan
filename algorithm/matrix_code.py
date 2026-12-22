@@ -60,12 +60,14 @@ assert len(DATA_CELLS) == 90 and TOTAL_BYTES == 30
 
 
 class MatrixReadError(ValueError):
-    """The grids could not be turned into a payload. `reason` says why, for the scan record."""
+    """The grids could not be turned into a payload. `reason` says why, for the scan record; `info`
+    carries what was measured before the read stopped (colour separation, cell size), when anything was."""
 
-    def __init__(self, reason: str, detail: str = ""):
+    def __init__(self, reason: str, detail: str = "", info: dict | None = None):
         super().__init__(f"{reason}: {detail}" if detail else reason)
         self.reason = reason
         self.detail = detail
+        self.info = dict(info or {})
 
 
 # ── GF(256) and Reed-Solomon ─────────────────────────────────────────────────
