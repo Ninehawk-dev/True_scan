@@ -139,6 +139,20 @@ def test_originals_of_18_to_22_dec_are_never_answered_as_copies(chroma, pilots, 
     assert sd.decide(a, ACTIVE, []).state == scan_result.REGISTERED
 
 
+def test_cells_read_as_another_colour_are_counted_and_kept_but_decide_nothing():
+    # The copy of 22 Dec 10:36: 26 red cells unread, and 7 cells read as another colour.
+    confusion = {"R": {"R": 37, "G": 0, "B": 0, "none": 26}, "G": {"R": 0, "G": 47, "B": 5, "none": 5},
+                 "B": {"R": 0, "G": 2, "B": 51, "none": 7}}
+    assert sd.colour_swaps(confusion) == 7
+    assert sd.colour_swaps(None) is None and sd.colour_swaps({"R": "x"}) is None
+    matrix = {"status": "ok", "pilot_mismatch": 0, "unread": 2, "cells_wrong": 9, "corrected": 4, "erasures": 3,
+              "confusion": confusion}
+    a = sd.assess(_engine("AUTHENTIC", 0.9, matrix))
+    assert a.kind == "pass"                                             # recorded only: no rule reads it yet
+    assert (a.measures["colour_swaps"], a.measures["cells_wrong"], a.measures["corrected"]) == (7, 9, 4)
+    assert "confusion" not in a.measures
+
+
 def test_no_seed_location_or_photo_is_kept_in_the_measures():
     a = sd.assess(_engine(matrix={"status": "ok", "px_per_cell": 12.0, "points": [[1, 2, 3, 4]]},
                           capture_quality={"mean_brightness": 120.0, "hints": ["x"]}))

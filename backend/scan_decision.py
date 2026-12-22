@@ -83,7 +83,7 @@ _DECODE_NO_CODE = ("bad_tag", "unknown_key")
 _RETAKE_FLAGS = (("is_very_dark", PHOTO_DARK), ("is_low_light", PHOTO_DARK), ("is_overexposed", PHOTO_GLARE),
                  ("is_too_far", PHOTO_FAR), ("is_blurry", PHOTO_SOFT), ("grid_unreadable", GRIDS_UNCLEAR))
 _MEASURES = ("px_per_cell", "chroma_separation", "unread", "weak", "pilot_mismatch", "corner_error",
-             "pattern_fit", "pattern_blur_blocks")
+             "pattern_fit", "pattern_blur_blocks", "cells_wrong", "corrected", "erasures")
 _QUALITY = ("mean_brightness", "laplacian_var", "bright_fraction", "dm_width_px")
 
 
@@ -114,6 +114,20 @@ def _round(value):
     return round(value, 4) if isinstance(value, float) else value
 
 
+def colour_swaps(confusion) -> Optional[int]:
+    """Cells of a decoded label that read as another colour (not merely unread), from the engine's
+    issued-colour -> read-colour table. Recorded only, no rule uses it yet: from 18 to 22 Dec originals
+    showed 2 such cells in 35 scans, the two copies that decoded showed 2 and 7 in one scan each.
+    Its limit is for the bench to set."""
+    if not isinstance(confusion, dict):
+        return None
+    try:
+        return sum(int(read) for issued, row in confusion.items() for colour, read in row.items()
+                   if colour not in (issued, "none"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 def measures_of(result: dict) -> dict:
     """The numbers worth keeping from one engine run: no photo, no seed, no location."""
     matrix = result.get("matrix") or {}
@@ -123,6 +137,9 @@ def measures_of(result: dict) -> dict:
     for k in ("pattern_fit", "pattern_blur_blocks"):
         if k not in out and quality.get(k) is not None:
             out[k] = _round(quality[k])
+    swaps = colour_swaps(matrix.get("confusion"))
+    if swaps is not None:
+        out["colour_swaps"] = swaps
     if matrix.get("status"):
         out["grid_status"] = matrix["status"]
     # A pattern score exists only when the pattern was reached: not for a photo with no label, and
