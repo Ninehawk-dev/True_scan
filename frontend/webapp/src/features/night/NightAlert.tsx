@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useVerificationService } from '../../hooks/useVerificationService';
 import { formatTimes } from '../../lib/format';
-import type { ResultState, VerificationResult } from '../../lib/types';
+import type { ResultReason, ResultState, VerificationResult } from '../../lib/types';
 import { AlertMark } from './marks';
 import { useNightShell } from './useNightShell';
 import { useVerdictLanding } from './useVerdictLanding';
@@ -58,6 +58,41 @@ const WORDS: Record<AlertState, AlertWords> = {
   },
 };
 
+const DAYLIGHT_ADVICE =
+  "Scan again in daylight, holding the phone steady about 10–15 cm from the label. If it still can't be checked, report it so the brand can look.";
+
+/**
+ * Words for the server's reason (backend scan_decision.py), when it gave one. Each says what was
+ * seen on the label, not what the product is.
+ */
+const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'adviceCode'>>> = {
+  label_not_found: {
+    reason: () => "We couldn't find the label in the photos",
+    status: 'Label not found',
+    advicePhoto: DAYLIGHT_ADVICE,
+  },
+  no_clear_photo: {
+    reason: () => "We couldn't get a clear photo of the label",
+    status: 'No clear photo',
+    advicePhoto: DAYLIGHT_ADVICE,
+  },
+  colours_missing: {
+    reason: () => "The label's colours are missing, as on a black-and-white copy",
+    status: 'Colours missing',
+    advicePhoto: REPORT_ADVICE,
+  },
+  colours_unreadable: {
+    reason: () => "The label's colours can't be read. It may be damaged, or a copy",
+    status: 'Colours unreadable',
+    advicePhoto: REPORT_ADVICE,
+  },
+  print_mismatch: {
+    reason: () => "The print doesn't match the brand's record",
+    status: 'Print not confirmed',
+    advicePhoto: REPORT_ADVICE,
+  },
+};
+
 /** The result when a code could not be confirmed, in the calibrated demo's materials. A shopper is never told the product is fake. */
 export function NightAlert({ result }: { result: VerificationResult }) {
   const navigate = useNavigate();
@@ -66,7 +101,12 @@ export function NightAlert({ result }: { result: VerificationResult }) {
   const notFound = result.verdict === 'not_found';
   // A photo check can fail on a real pack (glare, blur, wear), so it asks for a rescan first.
   const photoCheck = useVerificationService().mode === 'photo';
-  const words = WORDS[result.state === 'registered' ? 'not_confirmed' : result.state];
+  const stateWords = WORDS[result.state === 'registered' ? 'not_confirmed' : result.state];
+  const reasonWords = result.state === 'not_confirmed' && result.reason ? REASON_WORDS[result.reason] : undefined;
+  // A reason only comes from a photo check, so its own advice applies whichever way the scan began.
+  const words: AlertWords = reasonWords
+    ? { ...stateWords, ...reasonWords, adviceCode: reasonWords.advicePhoto }
+    : stateWords;
   const reason = words.reason(result.product?.brand ?? 'The brand');
 
   const { landing } = useVerdictLanding('bad', words.heading, reason, badge);

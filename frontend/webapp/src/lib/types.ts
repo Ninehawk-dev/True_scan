@@ -55,11 +55,39 @@ export interface LocationReading {
   position?: { lat: number; lng: number; accuracyM: number };
 }
 
+/**
+ * Why a scan ended the way it did, as the server decided it (backend scan_decision.py). It says what
+ * was seen, never how close a score came. Absent on a registered result.
+ */
+export type ResultReason =
+  | 'label_not_found'
+  | 'no_clear_photo'
+  | 'colours_missing'
+  | 'colours_unreadable'
+  | 'print_mismatch'
+  | 'not_issued'
+  | 'withdrawn'
+  | 'not_active';
+
+/** Why the server asked for another photo (backend scan_decision.py). */
+export type RetakeReason =
+  | 'label_not_found'
+  | 'photo_dark'
+  | 'photo_glare'
+  | 'photo_far'
+  | 'photo_soft'
+  | 'grids_unclear'
+  | 'colours_missing'
+  | 'colours_unreadable'
+  | 'print_mismatch';
+
 export interface VerificationResult {
   code: string;
   verdict: Verdict;
   /** What the words on screen come from; `verdict` only picks the layout. */
   state: ResultState;
+  /** The server's reason for a result that isn't registered, when it gave one. */
+  reason?: ResultReason;
   firstScan: boolean;
   scanCount: number;
   /** The code has been checked unusually often. */

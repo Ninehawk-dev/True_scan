@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { niceScale } from '../components/ScanChart';
-import { formatDate, parseUtc, serialRange, temporaryPassword, toCsv, verdictLabel } from './format';
+import { formatDate, parseUtc, reasonLabel, serialRange, temporaryPassword, toCsv, verdictLabel } from './format';
 
 describe('parseUtc', () => {
   it('treats the engine’s zone-less datetimes as UTC', () => {
@@ -44,6 +44,14 @@ describe('temporaryPassword', () => {
     expect(a).toHaveLength(16);
     expect(a).toMatch(/^[A-HJ-NP-Za-km-z2-9]+$/);
     expect(a).not.toBe(b);
+  });
+});
+
+describe('reasonLabel', () => {
+  it('words a known reason, keeps an unknown one readable, and is null without one', () => {
+    expect(reasonLabel('colours_missing')).toBe('Colours missing (as on a black-and-white copy)');
+    expect(reasonLabel('something_new')).toBe('something new');
+    expect(reasonLabel(null)).toBeNull();
   });
 });
 

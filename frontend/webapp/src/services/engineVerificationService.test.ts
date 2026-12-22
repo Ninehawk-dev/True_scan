@@ -6,7 +6,7 @@ import {
   retakeMessage,
   toVerificationResult,
 } from './engineVerificationService';
-import { RetakeError } from '../lib/retakes';
+import { notePhotoChecked, RetakeError, scanSessionId } from '../lib/retakes';
 import { noteCapture } from '../lib/captureNote';
 
 const BASE = 'https://engine.test/';
@@ -112,6 +112,40 @@ describe('engine verification service', () => {
     const result = toVerificationResult({ ...VERIFY, pattern_id: null, pattern_serial: null, product: null });
     expect(result).toMatchObject({ verdict: 'not_found', state: 'not_registered', code: 'unregistered-7' });
     expect(result.product).toBeUndefined();
+  });
+
+  it('keeps an unreadable label as "could not confirm", with the server\'s reason', () => {
+    const result = toVerificationResult({
+      ...VERIFY, pattern_id: null, pattern_serial: null, product: null, state: 'not_confirmed', reason: 'colours_missing',
+    });
+    expect(result).toMatchObject({ verdict: 'suspicious', state: 'not_confirmed', reason: 'colours_missing', code: 'unread-7' });
+    const unknown = toVerificationResult({ ...VERIFY, state: 'not_confirmed', reason: 'made_up' });
+    expect(unknown.reason).toBeUndefined();
+  });
+
+  it('carries the reason on a matched label that could not be confirmed', () => {
+    const result = toVerificationResult({ ...VERIFY, state: 'not_confirmed', reason: 'print_mismatch' });
+    expect(result).toMatchObject({ verdict: 'suspicious', state: 'not_confirmed', reason: 'print_mismatch' });
+  });
+
+  it('sends one session id for every photo of a scan, and a new one after an answer', async () => {
+    notePhotoChecked();
+    const forms: FormData[] = [];
+    const { service } = setup((_url, init) => {
+      forms.push(init?.body as FormData);
+      return json({ retake_requested: true, retake_reasons: [], reason: 'photo_soft', try: forms.length, max_tries: 3 });
+    });
+    await expect(service.verifyImage(new Blob())).rejects.toThrow(
+      'Try 2 of 3. The photo is soft. Hold the phone about 10–15 cm away and keep it steady.',
+    );
+    const error: unknown = await service.verifyImage(new Blob()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RetakeError);
+    expect(error).toMatchObject({ reason: 'photo_soft', tryNo: 2, maxTries: 3 });
+    const first = forms[0]?.get('session_id');
+    expect(first).toMatch(/^s_[0-9a-f]{32}$/);
+    expect(forms[1]?.get('session_id')).toBe(first);
+    notePhotoChecked();
+    expect(scanSessionId()).not.toBe(first);
   });
 
   it('turns a retake request into a specific try-again error, without recording a scan', async () => {

@@ -94,6 +94,23 @@ export function verdictLabel(verdict: string | null | undefined): string {
   return 'Could not verify';
 }
 
+const REASONS: Record<string, string> = {
+  label_not_found: 'Label not found in the photos',
+  no_clear_photo: 'No clear photo after 3 tries',
+  colours_missing: 'Colours missing (as on a black-and-white copy)',
+  colours_unreadable: 'Colours unreadable',
+  print_mismatch: 'Print did not match the record',
+  not_issued: 'Code never issued',
+  withdrawn: 'Code withdrawn',
+  not_active: 'Code not active yet',
+};
+
+/** The server's reason code for a scan that wasn't confirmed, in words; null when there is none. */
+export function reasonLabel(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  return REASONS[reason] ?? reason.replace(/_/g, ' ');
+}
+
 /** Serials a print job will use, e.g. ("PT-", 1, 4, 12) → PT-0001 … PT-0012. */
 export function serialRange(prefix: string, start: number, digits: number, quantity: number): [string, string] {
   const make = (n: number) => `${prefix}${String(n).padStart(digits, '0')}`;

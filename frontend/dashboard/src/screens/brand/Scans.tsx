@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import ScanMap from '../../components/ScanMap';
 import { Chip, Empty, ErrorNote, Loading, PageHead, VerdictChip, useToast } from '../../components/ui';
 import { errorText, saveBlob } from '../../lib/api';
-import { formatConfidence, formatCoords, formatDateTime, formatNumber, formatShortDateTime, toCsv, todayIso, verdictLabel } from '../../lib/format';
+import { formatConfidence, formatCoords, formatDateTime, formatNumber, formatShortDateTime, reasonLabel, toCsv, todayIso, verdictLabel } from '../../lib/format';
 import { useBrandApi, useLoad } from '../../lib/hooks';
 import type { QrCheckRow, ScanDetail, ScanRow } from '../../lib/types';
 
@@ -55,6 +55,18 @@ function Detail({ id, onClose }: { id: number; onClose(): void }) {
             <dd>{formatDateTime(s.created_at)}</dd>
             <dt>Result</dt>
             <dd>{verdictLabel(s.verdict)}</dd>
+            {reasonLabel(s.reason) ? (
+              <>
+                <dt>Reason</dt>
+                <dd>{reasonLabel(s.reason)}</dd>
+              </>
+            ) : null}
+            {s.session_try ? (
+              <>
+                <dt>Answered on</dt>
+                <dd>{`Photo ${s.session_try} of the scan`}</dd>
+              </>
+            ) : null}
             <dt>Confidence</dt>
             <dd>{formatConfidence(s.confidence)}</dd>
             <dt>Location</dt>
@@ -194,6 +206,7 @@ export default function Scans() {
           serial: r.serial,
           product: r.product,
           result: verdictLabel(r.verdict),
+          reason: reasonLabel(r.reason) ?? '',
           confidence: r.confidence,
           lat: r.location?.lat,
           lng: r.location?.lng,
@@ -206,6 +219,7 @@ export default function Scans() {
           { key: 'serial', label: 'Label' },
           { key: 'product', label: 'Product' },
           { key: 'result', label: 'Result' },
+          { key: 'reason', label: 'Reason' },
           { key: 'confidence', label: 'Confidence' },
           { key: 'lat', label: 'Latitude' },
           { key: 'lng', label: 'Longitude' },
@@ -284,6 +298,7 @@ export default function Scans() {
                     <td className="mono">{r.serial ?? '—'}</td>
                     <td>
                       <VerdictChip verdict={r.verdict} />
+                      {reasonLabel(r.reason) ? <div className="muted">{reasonLabel(r.reason)}</div> : null}
                     </td>
                     <td className="num">{formatConfidence(r.confidence)}</td>
                     <td className={r.location ? 'mono' : 'muted'}>

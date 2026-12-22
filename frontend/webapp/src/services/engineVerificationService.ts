@@ -1,8 +1,17 @@
 import { takeCaptureNote } from '../lib/captureNote';
 import { preparePhoto } from '../lib/preparePhoto';
-import { RetakeError } from '../lib/retakes';
+import { RetakeError, scanSessionId } from '../lib/retakes';
 import { createStore } from '../lib/storage';
-import type { Offer, Product, ResultState, ScanRecord, ShapePoint, VerificationResult } from '../lib/types';
+import type {
+  Offer,
+  Product,
+  ResultReason,
+  ResultState,
+  RetakeReason,
+  ScanRecord,
+  ShapePoint,
+  VerificationResult,
+} from '../lib/types';
 import type { HistoryStore, VerificationService } from './verificationService';
 
 interface EngineServiceOptions {
@@ -91,10 +100,49 @@ export function toOffer(raw: unknown): Offer | undefined {
   };
 }
 
-export function retakeMessage(reasons: string[]): string {
-  const hints = reasons.map((reason) => RETAKE_HINTS[reason]).filter((hint): hint is string => Boolean(hint));
+// The server's retake reason (backend scan_decision.py) → one thing to change for the next photo.
+const RETAKE_ADVICE: Record<RetakeReason, string> = {
+  label_not_found: "We couldn't find the label. Fit the whole label inside the frame.",
+  photo_dark: "It's too dark. Move to brighter light, or turn on the torch.",
+  photo_glare: 'There is glare on the label. Tilt the pack a little, or turn off the torch.',
+  photo_far: 'The label is too small in the photo. Move a little closer.',
+  photo_soft: 'The photo is soft. Hold the phone about 10–15 cm away and keep it steady.',
+  grids_unclear: "The label's squares aren't clear. Hold steady, in good light, about 10–15 cm away.",
+  colours_missing: "The label's colours didn't show. Try again in daylight, without the torch.",
+  colours_unreadable: "The label's colours can't be read clearly. Try again in daylight, without the torch.",
+  print_mismatch: 'Take one more photo, straight on and steady, in good light.',
+};
+
+const RETAKE_REASONS = Object.keys(RETAKE_ADVICE) as RetakeReason[];
+const RESULT_REASONS: readonly ResultReason[] = [
+  'label_not_found',
+  'no_clear_photo',
+  'colours_missing',
+  'colours_unreadable',
+  'print_mismatch',
+  'not_issued',
+  'withdrawn',
+  'not_active',
+];
+
+const toRetakeReason = (value: unknown): RetakeReason | undefined => RETAKE_REASONS.find((reason) => reason === value);
+const toResultReason = (value: unknown): ResultReason | undefined => RESULT_REASONS.find((reason) => reason === value);
+
+export function retakeMessage(reasons: string[], reason?: RetakeReason): string {
+  if (reason) return RETAKE_ADVICE[reason];
+  const hints = reasons.map((flag) => RETAKE_HINTS[flag]).filter((hint): hint is string => Boolean(hint));
   const lead = hints.length > 0 ? `The photo couldn't be checked: ${hints.join(', ')}.` : "The photo couldn't be checked clearly.";
   return `${lead} Try again in good light with the SecureCode filling the frame.`;
+}
+
+/** The retake request from the server → the error the scan screen shows, with which try this was. */
+function toRetakeError(raw: JsonObject): RetakeError {
+  const reason = toRetakeReason(raw.reason);
+  const tryNo = count(raw.try);
+  const maxTries = count(raw.max_tries);
+  const advice = retakeMessage(strings(raw.retake_reasons), reason);
+  const message = tryNo !== undefined && maxTries !== undefined ? `Try ${tryNo + 1} of ${maxTries}. ${advice}` : advice;
+  return new RetakeError(message, { reason, tryNo, maxTries });
 }
 
 /**
@@ -103,18 +151,35 @@ export function retakeMessage(reasons: string[]): string {
  */
 export function toVerificationResult(raw: unknown): VerificationResult {
   if (!isObject(raw)) throw new Error(SERVICE_MESSAGE);
-  if (raw.retake_requested === true) throw new RetakeError(retakeMessage(strings(raw.retake_reasons)));
+  if (raw.retake_requested === true) throw toRetakeError(raw);
 
+  const reason = toResultReason(raw.reason);
   const patternId = count(raw.pattern_id);
   const serial = text(raw.pattern_serial);
   if (patternId === undefined || !serial) {
+    const state = toState(raw.state);
+    // No label identified. A label the server couldn't read (a black-and-white copy, no clear photo)
+    // comes with its reason and stays "couldn't confirm"; without a reason (an older server, or a
+    // code that was never issued) it is "not in the registry", as before.
+    if (state === 'not_registered' || reason === undefined) {
+      return {
+        code: `unregistered-${count(raw.id) ?? 0}`,
+        verdict: 'not_found',
+        state: 'not_registered',
+        reason,
+        firstScan: false,
+        scanCount: 0,
+        flags: ["This SecureCode isn't in the brand's registry"],
+      };
+    }
     return {
-      code: `unregistered-${count(raw.id) ?? 0}`,
-      verdict: 'not_found',
-      state: 'not_registered',
+      code: `unread-${count(raw.id) ?? 0}`,
+      verdict: 'suspicious',
+      state: state === 'registered' ? 'not_confirmed' : state,
+      reason,
       firstScan: false,
       scanCount: 0,
-      flags: ["This SecureCode isn't in the brand's registry"],
+      flags: [],
     };
   }
 
@@ -130,7 +195,7 @@ export function toVerificationResult(raw: unknown): VerificationResult {
   if (state === 'registered') {
     return { ...base, verdict: 'registered', state, flags: [], offer: toOffer(raw.offer), shape: toShape(raw.shape) };
   }
-  return { ...base, verdict: 'suspicious', state, flags: [] };
+  return { ...base, verdict: 'suspicious', state, reason, flags: [] };
 }
 
 const SHAPE_LIMITS = [16, 6, 16, 4] as const;
@@ -226,6 +291,8 @@ export function createEngineVerificationService({
       const form = new FormData();
       form.append('captured', await preparePhoto(photo), 'securecode.jpg');
       form.append('location_status', location?.status ?? 'unavailable');
+      // Links the photos of one scan, so the server ends it with one answer within a few tries.
+      form.append('session_id', scanSessionId());
       const note = takeCaptureNote();
       if (note) form.append('notes', note);
       if (location?.position) {

@@ -5,7 +5,93 @@ import { preparePhoto } from '../lib/preparePhoto';
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 const PASSCODE_KEY = 'truescan.calibrationPasscode';
 
-export type Truth = 'original' | 'counterfeit';
+/**
+ * What the photographed label really is. The copy kinds are kept apart so the bench can show how
+ * each one scores; `counterfeit` is the older catch-all. A reprint of the brand's own file is a
+ * real print and is kept out of fitting.
+ */
+export type Truth =
+  | 'original'
+  | 'counterfeit'
+  | 'copy_bw'
+  | 'copy_colour'
+  | 'copy_scan_print'
+  | 'copy_screen'
+  | 'reprint';
+
+/** The kinds offered on the bench, in the order they are shown, with their words. */
+export const BENCH_TRUTHS: readonly { truth: Truth; label: string }[] = [
+  { truth: 'original', label: 'Original' },
+  { truth: 'copy_bw', label: 'Black-and-white copy' },
+  { truth: 'copy_colour', label: 'Colour copy' },
+  { truth: 'copy_scan_print', label: 'Scanned and reprinted' },
+  { truth: 'copy_screen', label: 'Shown on a screen' },
+  { truth: 'reprint', label: 'Reprint of the label file' },
+];
+
+export function truthWord(truth: Truth): string {
+  return BENCH_TRUTHS.find((item) => item.truth === truth)?.label ?? 'Counterfeit';
+}
+
+/** The phone and light a bench session is using, remembered between photos. */
+export interface BenchSetting {
+  phone: string;
+  light: string;
+}
+
+const BENCH_KEY = 'truescan.benchSetting';
+
+export function storedBenchSetting(): BenchSetting {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(BENCH_KEY) ?? 'null');
+    if (typeof raw === 'object' && raw !== null) {
+      const { phone, light } = raw as Record<string, unknown>;
+      return { phone: typeof phone === 'string' ? phone : '', light: typeof light === 'string' ? light : '' };
+    }
+  } catch {
+    // Private browsing or a damaged value: start blank.
+  }
+  return { phone: '', light: '' };
+}
+
+export function setStoredBenchSetting(setting: BenchSetting): void {
+  try {
+    localStorage.setItem(BENCH_KEY, JSON.stringify(setting));
+  } catch {
+    // Not remembered; the fields still work.
+  }
+}
+
+/** How the bench photos so far were sorted, per kind of label (GET /api/calibration/bench). */
+export interface BenchSpread {
+  n: number;
+  min: number;
+  median: number;
+  max: number;
+}
+
+export interface BenchGroup {
+  photos: number;
+  labels: number;
+  phones: string[];
+  kinds: Record<string, number>;
+  reasons: Record<string, number>;
+  measures: Record<string, BenchSpread | null>;
+}
+
+export interface BenchSummary {
+  total: number;
+  by_truth: Partial<Record<Truth, BenchGroup>>;
+}
+
+/** The bench so far, or null when the server sent something else (an older server has no bench). */
+export async function fetchBench(): Promise<BenchSummary | null> {
+  const body = await call<unknown>('/api/calibration/bench');
+  if (typeof body !== 'object' || body === null) return null;
+  const { total, by_truth: byTruth } = body as Record<string, unknown>;
+  if (typeof total !== 'number' || typeof byTruth !== 'object' || byTruth === null) return null;
+  return body as BenchSummary;
+}
 
 export interface CalibrationModel {
   kind: 'none' | 'threshold' | 'weights';
@@ -34,6 +120,10 @@ export interface CalibrationScan {
   serial: string | null;
   created_at: string;
   note?: string | null;
+  /** The bench kind the photo was labelled as, when it was more specific than `truth`. */
+  truth_type?: Truth | null;
+  phone?: string | null;
+  light?: string | null;
 }
 
 export interface CalibrationSummary {
@@ -108,12 +198,19 @@ export function fetchSummary(passcode?: string): Promise<CalibrationSummary> {
   return call<CalibrationSummary>('/api/calibration/summary', {}, passcode ?? storedPasscode());
 }
 
-export async function submitScan(photo: Blob, truth: Truth, note = ''): Promise<ScanOutcome> {
+export async function submitScan(
+  photo: Blob,
+  truth: Truth,
+  note = '',
+  setting: BenchSetting = { phone: '', light: '' },
+): Promise<ScanOutcome> {
   const form = new FormData();
   // Prepared exactly like a shopper's scan, so the scores mean the same thing.
   form.append('captured', await preparePhoto(photo), 'securecode.jpg');
   form.append('truth', truth);
   if (note.trim()) form.append('note', note.trim());
+  if (setting.phone.trim()) form.append('phone', setting.phone.trim().slice(0, 40));
+  if (setting.light.trim()) form.append('light', setting.light.trim().slice(0, 40));
   return call<ScanOutcome>('/api/calibration/scans', { method: 'POST', body: form });
 }
 

@@ -12,6 +12,13 @@ import {
   setStoredPasscode,
   storedPasscode,
   submitScan,
+  BENCH_TRUTHS,
+  fetchBench,
+  setStoredBenchSetting,
+  storedBenchSetting,
+  truthWord,
+  type BenchSetting,
+  type BenchSummary,
   type CalibrationSummary,
   type CheckOutcome,
   type ScanOutcome,
@@ -61,6 +68,22 @@ export function Calibrate() {
   const standsId = useId();
   const [camera, setCamera] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [bench, setBench] = useState<BenchSetting>(storedBenchSetting);
+  const [benchSummary, setBenchSummary] = useState<BenchSummary | null>(null);
+
+  function changeBench(next: BenchSetting) {
+    setBench(next);
+    setStoredBenchSetting(next);
+  }
+
+  async function loadBench() {
+    try {
+      setBenchSummary(await fetchBench());
+    } catch {
+      // The bench summary is extra; the rest of the page works without it.
+      setBenchSummary(null);
+    }
+  }
 
   async function load(code?: string) {
     try {
@@ -76,7 +99,10 @@ export function Calibrate() {
   }
 
   useEffect(() => {
-    if (passcode) void load(passcode);
+    if (passcode) {
+      void load(passcode);
+      void loadBench();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [passcode]);
 
@@ -165,13 +191,15 @@ export function Calibrate() {
     setBusy(true);
     setError(null);
     try {
-      const result = await submitScan(photo, truth);
+      const result = await submitScan(photo, truth, '', bench);
       setOutcome(result);
       setPhoto(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That scan could not be added.');
     } finally {
+      // Every bench photo is kept, even one the engine refused, so the bench counts change either way.
+      void loadBench();
       setBusy(false);
     }
   }
@@ -409,14 +437,35 @@ export function Calibrate() {
         {preview && mode === 'teach' ? (
           <div className="mt-3 space-y-2.5">
             <img src={preview} alt="The label you just photographed" className="max-h-52 w-full rounded-lg object-contain" />
-            <p className="text-[0.85rem] font-semibold">Is this an original or a counterfeit?</p>
-            <div className="flex gap-2">
-              <button type="button" className={`${BTN} flex-1`} disabled={busy} onClick={() => void label('original')}>
-                {busy ? 'Checking…' : 'Original'}
-              </button>
-              <button type="button" className={`${BTN} flex-1`} disabled={busy} onClick={() => void label('counterfeit')}>
-                {busy ? 'Checking…' : 'Counterfeit'}
-              </button>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[0.75rem] font-semibold">
+                Phone
+                <input
+                  className="mt-1 w-full rounded-lg border border-line-strong px-2.5 py-1.5 font-normal"
+                  value={bench.phone}
+                  maxLength={40}
+                  placeholder="e.g. Android main camera"
+                  onChange={(e) => changeBench({ ...bench, phone: e.target.value })}
+                />
+              </label>
+              <label className="block text-[0.75rem] font-semibold">
+                Light
+                <input
+                  className="mt-1 w-full rounded-lg border border-line-strong px-2.5 py-1.5 font-normal"
+                  value={bench.light}
+                  maxLength={40}
+                  placeholder="e.g. daylight, warm indoor"
+                  onChange={(e) => changeBench({ ...bench, light: e.target.value })}
+                />
+              </label>
+            </div>
+            <p className="text-[0.85rem] font-semibold">What is this label?</p>
+            <div className="grid grid-cols-2 gap-2">
+              {BENCH_TRUTHS.map(({ truth, label: words }) => (
+                <button key={truth} type="button" className={BTN} disabled={busy} onClick={() => void label(truth)}>
+                  {busy ? 'Checking…' : words}
+                </button>
+              ))}
             </div>
           </div>
         ) : null}
@@ -479,7 +528,9 @@ export function Calibrate() {
 
       {outcome ? (
         <section className={CARD} aria-live="polite">
-          <h2 className="text-[0.9rem] font-semibold">Last scan · you said {outcome.scan.truth}</h2>
+          <h2 className="text-[0.9rem] font-semibold">
+            Last scan · you said {truthWord(outcome.scan.truth_type ?? outcome.scan.truth).toLowerCase()}
+          </h2>
           <dl className="mt-2 space-y-1.5 text-[0.8rem]">
             <div className="flex justify-between gap-3">
               <dt className="text-muted">Engine said</dt>
@@ -513,6 +564,42 @@ export function Calibrate() {
         </section>
       ) : null}
 
+      {benchSummary && benchSummary.total > 0 ? (
+        <section className={CARD} aria-label="Bench so far">
+          <h2 className="text-[0.9rem] font-semibold">Bench so far · {benchSummary.total} photos</h2>
+          <p className="mt-1 text-[0.72rem] text-muted">
+            Every photo is kept, including ones the engine refused. Score and pattern blur are the median, with the lowest and
+            highest in brackets.
+          </p>
+          <ul className="mt-2 divide-y divide-line text-[0.8rem]">
+            {BENCH_TRUTHS.map(({ truth, label: words }) => {
+              const group = benchSummary.by_truth[truth];
+              if (!group) return null;
+              const passed = group.kinds.pass ?? 0;
+              const score = group.measures.score;
+              const blur = group.measures.pattern_blur_blocks;
+              const reasons = Object.entries(group.reasons)
+                .sort((a, b) => b[1] - a[1])
+                .map(([code, n]) => `${code.replace(/_/g, ' ')} ${n}`)
+                .join(', ');
+              return (
+                <li key={truth} className="py-2">
+                  <b>{words}</b> · {group.photos} photo{group.photos === 1 ? '' : 's'}, {group.labels} label
+                  {group.labels === 1 ? '' : 's'} · passed {passed}
+                  {score ? (
+                    <span className="block text-muted">
+                      score {score.median} ({score.min}–{score.max})
+                      {blur ? ` · blur ${blur.median} (${blur.min}–${blur.max})` : ''}
+                    </span>
+                  ) : null}
+                  {reasons ? <span className="block text-muted">{reasons}</span> : null}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
+
       {summary && summary.scans.length > 0 ? (
         <section className={CARD}>
           <h2 className="text-[0.9rem] font-semibold">Recent calibration scans</h2>
@@ -520,7 +607,7 @@ export function Calibrate() {
             {summary.scans.map((scan) => (
               <li key={scan.id} className="flex items-center justify-between gap-3 py-2">
                 <span>
-                  <b>{scan.truth === 'original' ? 'Original' : 'Counterfeit'}</b> · engine {verdictWord(scan.engine_verdict).toLowerCase()}
+                  <b>{truthWord(scan.truth_type ?? scan.truth)}</b> · engine {verdictWord(scan.engine_verdict).toLowerCase()}
                   {scan.confidence !== null ? ` (${scan.confidence.toFixed(3)})` : ''}
                 </span>
                 <button

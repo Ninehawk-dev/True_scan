@@ -243,6 +243,10 @@ export interface ScanRow {
   confidence: number | null;
   location: ScanLocation | null;
   location_status: string;
+  /** Why the scan wasn't confirmed (server reason code); absent on older scans and on matches. */
+  reason?: string | null;
+  /** Which photo of the shopper's scan gave the answer (1 = first photo). */
+  session_try?: number | null;
 }
 
 /** Someone opened the printed QR address. Not a camera scan, so it has no verdict. */
