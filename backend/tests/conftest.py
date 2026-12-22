@@ -62,6 +62,15 @@ def _classic_reader_fresh():
     cdp_engine.CLASSIC_READER = True
 
 
+@pytest.fixture(autouse=True)
+def bench(tmp_path):
+    """Each test gets its own empty calibration/bench database: a SQLite file, never Postgres."""
+    import bench_store
+    bench_store.use(f"sqlite:///{tmp_path / 'bench.db'}")
+    yield bench_store.store()
+    bench_store.use(None)
+
+
 @pytest.fixture()
 def db(tmp_path):
     """A fresh database with the app's indexes, and fresh keys."""

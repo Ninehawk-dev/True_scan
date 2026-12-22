@@ -74,6 +74,14 @@ confidence (rule of three): 0 of 30 bounds it under 10 %, 0 of 60 under 5 %.
   scan history is the only defence there. That is written into the docs, not hidden.
 - A reprint of the brand's own file cannot be told from an original by any print check.
 
+## Where the bench data lives
+
+Calibration and bench rows are kept in their own Postgres database (a separate container on the
+server, `BENCH_DATABASE_URL`), never in the live MongoDB. The live scanner only sees a model when one
+is published from the calibration page. To look at the rows directly:
+
+    docker exec -it truescan-benchdb psql -U bench bench -c "select id, created_at, doc->'bench' from bench_photos"
+
 ## Privacy
 
 Bench photos stay on the server's private disk, never served. They are photos of labels only: no

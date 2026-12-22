@@ -64,6 +64,11 @@ BORDER_CELL_SIZE = 61
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 MONGODB_DB = os.environ.get("MONGODB_DB", "phonecdp")
 
+# Calibration and bench data live in their own SQL database, apart from MongoDB (bench_store.py):
+# postgresql://user:password@host:5432/name on the server. Unset in development, a SQLite file in
+# DATA_DIR is used; unset in production, the calibration section is switched off.
+BENCH_DATABASE_URL = os.environ.get("BENCH_DATABASE_URL", "").strip()
+
 # Cloudinary
 CLOUDINARY_CLOUD_NAME = os.environ.get("CLOUDINARY_CLOUD_NAME", "")
 CLOUDINARY_API_KEY = os.environ.get("CLOUDINARY_API_KEY", "")

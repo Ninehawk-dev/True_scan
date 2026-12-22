@@ -1,8 +1,10 @@
 """Calibration: a separate place to test whether labelled scans can beat the engine's own thresholds.
 
-Everything here is isolated from live scanning. It writes only to its own collections, never to
-verifications, patterns or anything a brand dashboard reads, and the rule it fits is applied only
-to calibration scans. /api/verify keeps the engine's built-in thresholds whatever happens here.
+Everything here is isolated from live scanning. Its data lives in a database of its own
+(bench_store: Postgres on the server), never in the live MongoDB, so it can't touch verifications,
+patterns or anything a brand dashboard reads; it only reads labels there to name the one in a
+photo. The rule it fits is applied only to calibration scans. /api/verify keeps the engine's
+built-in thresholds whatever happens here, until a model is deliberately published (publish_api).
 
 Reached with a passcode (CALIBRATION_PASSCODE on the engine), because it is a testing tool that
 happens to live in the shopper app.
@@ -22,11 +24,11 @@ import config
 from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
 from engine_runner import run_engine
+import bench_store
 import codes
-import scan_attempts
 import scan_decision
 import scan_result
-from database import get_db, get_next_id, keep_private_file, upload_to_cloudinary
+from database import get_db, keep_private_file, upload_to_cloudinary
 from texture import texture_of
 
 router = APIRouter()
@@ -51,18 +53,26 @@ def _check_passcode(request: Request) -> None:
         raise HTTPException(401, "Wrong calibration passcode.")
 
 
+def _store() -> bench_store.Store:
+    """The calibration and bench database, or a plain 503 when the server has none."""
+    try:
+        return bench_store.store()
+    except bench_store.NotConfigured as exc:
+        raise HTTPException(503, f"Calibration is switched off: {exc}")
+
+
 def _model() -> dict:
-    return get_db().calibration_models.find_one({"id": MODEL_ID}, {"_id": 0}) or {}
+    return _store().get("calibration_models", MODEL_ID) or {}
 
 
 def _samples() -> list[dict]:
-    return list(get_db().calibration_scans.find({}, {"_id": 0}))
+    return _store().all("calibration_scans")
 
 
 def _refit() -> dict:
     model = calibration.fit(_samples())
     model.update({"id": MODEL_ID, "updated_at": datetime.utcnow()})
-    get_db().calibration_models.update_one({"id": MODEL_ID}, {"$set": model}, upsert=True)
+    _store().put("calibration_models", MODEL_ID, model)
     return model
 
 
@@ -103,9 +113,8 @@ def _grid_read(result: dict, truth: str, note: str):
     if not matrix:
         return None
     grids = {k: v for k, v in matrix.items() if k != "points"}
-    get_db().calibration_grid_reads.insert_one({
-        "id": get_next_id("calibration_grid_reads"), "truth": truth, "note": note.strip() or None,
-        "grids": grids, "created_at": datetime.utcnow()})
+    _store().insert("calibration_grid_reads", {
+        "truth": truth, "note": note.strip() or None, "grids": grids, "created_at": datetime.utcnow()})
     status = grids.get("status")
     if status != "ok":
         reason = _GRID_MESSAGES.get(status) or (
@@ -137,6 +146,14 @@ def _keep_bench_photo(path: str, attempt_id: int) -> Optional[str]:
         return None
 
 
+def _record_bench(attempt: scan_decision.Attempt, label_format: Optional[str], bench: dict) -> int:
+    """One bench photo, as the scan decision sorted it, with what the person said it is."""
+    return _store().insert("bench_photos", {
+        "kind": attempt.kind, "reason": attempt.reason or None, "pattern_id": attempt.pattern_id,
+        "label_format": label_format, "measures": attempt.measures, "bench": bench,
+        "created_at": datetime.utcnow()})
+
+
 @router.post("/api/calibration/scans")
 async def add_scan(request: Request, captured: UploadFile = File(...),
                    truth: Literal[TRUTH_TYPES] = Form(...),
@@ -149,6 +166,7 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
     made of it (a retake, an unreadable label or a score), so the bench measures the whole ladder and
     not only the photos that reached a score."""
     _check_passcode(request)
+    _store()  # refuse before reading the photo when there is nowhere to keep it
     data = await captured.read(MAX_CAPTURE_BYTES + 1)
     if len(data) > MAX_CAPTURE_BYTES:
         raise HTTPException(413, "That photo is too large.")
@@ -165,11 +183,10 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
             attempt.pattern_id = named["id"] if named else None
         bench = {"truth": truth, "phone": phone.strip() or None, "light": light.strip() or None,
                  "note": note.strip() or None}
-        attempt_id = scan_attempts.record(session_id=None, decision=None, attempt=attempt, outcome="bench",
-                                          label_format=result.get("label_format"), bench=bench)
+        attempt_id = _record_bench(attempt, result.get("label_format"), bench)
         bench_photo = _keep_bench_photo(tmp.name, attempt_id)
         if bench_photo:
-            get_db().scan_attempts.update_one({"id": attempt_id}, {"$set": {"bench.photo": bench_photo}})
+            _store().update("bench_photos", attempt_id, {"bench": {**bench, "photo": bench_photo}})
         truth_type, truth = truth, _fit_truth(truth)
         if result.get("verdict") == "UNABLE_TO_VERIFY":
             raise HTTPException(422, (result.get("error") or "Couldn't read the SecureCode in that photo.")
@@ -183,7 +200,7 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
             photo_url = upload_to_cloudinary(tmp.name, folder="phonecdp/calibration")["secure_url"]
         except Exception:
             photo_url = None  # keeping the scan matters more than keeping the photo
-        scan = {"id": get_next_id("calibration_scans"), "truth": truth, "truth_type": truth_type,
+        scan = {"truth": truth, "truth_type": truth_type,
                 "phone": bench["phone"], "light": bench["light"], "note": note.strip() or None,
                 "texture": _texture_of(result),
                 "engine_verdict": result.get("verdict"), "confidence": result.get("confidence"), "scores": scores,
@@ -193,7 +210,7 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
         judged = (calibration.apply(before, scores, scan["confidence"], scan["texture"])
                   if before.get("ready") else {"verdict": None, "using": "none"})
         scan["calibrated_verdict"] = judged["verdict"]
-        get_db().calibration_scans.insert_one(dict(scan))
+        _store().insert("calibration_scans", scan)  # sets scan["id"]
         model = _refit()
         # A reprint is neither right nor wrong to pass: no print check can tell it from the original.
         expected = None if truth == "reprint" else truth == "original"
@@ -247,10 +264,10 @@ async def check_scan(request: Request, captured: UploadFile = File(...)):
         model = _model()
         texture = _texture_of(result)
         judged = calibration.apply(model, scores, result.get("confidence"), texture)
-        checked = {"id": get_next_id("calibration_checks"), "engine_verdict": result.get("verdict"),
+        checked = {"engine_verdict": result.get("verdict"),
                    "confidence": result.get("confidence"), "scores": scores, "calibrated_verdict": judged["verdict"],
                    "serial": (pattern or {}).get("serial_number"), "created_at": datetime.utcnow()}
-        get_db().calibration_checks.insert_one(dict(checked))
+        _store().insert("calibration_checks", checked)
         return {"engine": {"verdict": checked["engine_verdict"], "confidence": checked["confidence"]},
                 "calibrated": judged, "serial": checked["serial"], "model": _model_out(model)}
     finally:
@@ -267,7 +284,6 @@ def measure_stored(request: Request, limit: int = Query(5, ge=1, le=20)):
     Each one is re-scored from its stored photo. The labels and the live scanner are untouched.
     """
     _check_passcode(request)
-    db = get_db()
     pending = [s for s in _samples() if not calibration.has_texture(s) and s.get("photo_url")]
     done, failed = 0, 0
     for scan in pending[:limit]:
@@ -278,7 +294,7 @@ def measure_stored(request: Request, limit: int = Query(5, ge=1, le=20)):
             result = verify_pattern(tmp.name, uploads_dir=config.UPLOADS_DIR)
             texture = None if result.get("verdict") == "UNABLE_TO_VERIFY" else _texture_of(result)
             if texture:
-                db.calibration_scans.update_one({"id": scan["id"]}, {"$set": {"texture": texture}})
+                _store().update("calibration_scans", scan["id"], {"texture": texture})
                 done += 1
             else:
                 failed += 1
@@ -383,7 +399,7 @@ def bench_summary(request: Request):
     problem, no code), with which reasons, and the spread of each measure. Read this to see whether
     originals and each copy type separate before any line is moved."""
     _check_passcode(request)
-    rows = list(get_db().scan_attempts.find({"outcome": "bench"}, {"_id": 0}))
+    rows = _store().all("bench_photos")
     out = {}
     for truth in TRUTH_TYPES:
         mine = [r for r in rows if (r.get("bench") or {}).get("truth") == truth]
@@ -409,7 +425,7 @@ def bench_summary(request: Request):
 def list_checks(request: Request, limit: int = Query(10, ge=1, le=50)):
     """Recent test scans, newest first."""
     _check_passcode(request)
-    rows = sorted(get_db().calibration_checks.find({}, {"_id": 0}), key=lambda c: c["created_at"], reverse=True)[:limit]
+    rows = sorted(_store().all("calibration_checks"), key=lambda c: c["created_at"], reverse=True)[:limit]
     return [{k: _iso(v) for k, v in row.items() if k != "scores"} for row in rows]
 
 
@@ -417,21 +433,18 @@ def list_checks(request: Request, limit: int = Query(10, ge=1, le=50)):
 def remove_scan(sid: int, request: Request):
     """Drop a scan that was labelled wrongly, and refit without it."""
     _check_passcode(request)
-    db = get_db()
-    if not db.calibration_scans.find_one({"id": sid}):
+    if not _store().delete("calibration_scans", sid):
         raise HTTPException(404, "That calibration scan doesn't exist.")
-    db.calibration_scans.delete_one({"id": sid})
     return {"ok": True, "model": _model_out(_refit())}
 
 
 @router.post("/api/calibration/reset")
 def reset(request: Request):
-    """Throw the calibration away and start again. Live scanning is unaffected either way."""
+    """Throw the calibration away and start again. The bench photos and grid reads are kept: they
+    are the measurements, not the fit. Live scanning is unaffected either way."""
     _check_passcode(request)
-    db = get_db()
-    for scan in list(db.calibration_scans.find({}, {"_id": 0, "id": 1})):
-        db.calibration_scans.delete_one({"id": scan["id"]})
-    for check in list(db.calibration_checks.find({}, {"_id": 0, "id": 1})):
-        db.calibration_checks.delete_one({"id": check["id"]})
-    db.calibration_models.delete_one({"id": MODEL_ID})
+    store = _store()
+    store.clear("calibration_scans")
+    store.clear("calibration_checks")
+    store.delete("calibration_models", MODEL_ID)
     return {"ok": True, "model": _model_out(_refit())}

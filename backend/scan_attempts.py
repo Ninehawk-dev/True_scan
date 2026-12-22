@@ -61,7 +61,7 @@ def last_pattern_id(attempts: list[scan_decision.Attempt]) -> Optional[int]:
 def record(*, session_id: Optional[str], decision: Optional[scan_decision.Decision], outcome: str,
            attempt: Optional[scan_decision.Attempt] = None, label_format: Optional[str] = None,
            elapsed_ms: Optional[int] = None, note: Optional[str] = None,
-           verification_id: Optional[int] = None, bench: Optional[dict] = None) -> int:
+           verification_id: Optional[int] = None) -> int:
     """Keep one photo. `outcome` is "answered", "retake" or "unreadable"."""
     attempt = decision.attempt if decision is not None else attempt
     doc = {
@@ -80,8 +80,6 @@ def record(*, session_id: Optional[str], decision: Optional[scan_decision.Decisi
         "verification_id": verification_id,
         "created_at": datetime.utcnow(),
     }
-    if bench:
-        doc["bench"] = bench
     get_db().scan_attempts.insert_one(doc)
     return doc["id"]
 

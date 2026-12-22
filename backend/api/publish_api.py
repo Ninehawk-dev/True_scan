@@ -10,10 +10,10 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+import bench_store
 import config
 import published_model
 from auth import current_account
-from database import get_db
 
 router = APIRouter()
 
@@ -30,8 +30,12 @@ def _check_passcode(request: Request) -> None:
 
 
 def _candidate() -> dict:
-    """The calibration section's current model. Read only — never written from here."""
-    return get_db().calibration_models.find_one({"id": MODEL_ID}, {"_id": 0}) or {}
+    """The calibration section's current model, from its own database (bench_store). Read only —
+    never written from here. Publishing copies it into the live MongoDB: the one link between them."""
+    try:
+        return bench_store.store().get("calibration_models", MODEL_ID) or {}
+    except bench_store.NotConfigured as exc:
+        raise HTTPException(503, f"Calibration is switched off: {exc}")
 
 
 def _summary(model: dict) -> dict:

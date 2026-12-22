@@ -13,7 +13,8 @@ Where it runs
     Reading a colour-matrix label needs MATRIX_KEYS; without them every photo reads as no code.
 
 What it changes
-    Nothing. It reads scan_attempts (outcome "bench") and the photos they point to, and prints.
+    Nothing. It reads bench_photos from the bench database (BENCH_DATABASE_URL, the server's
+    Postgres) and the photos they point to, and prints.
     `--blur-limit` and `--line` only change this run's copy of the engine.
 
 Fit and check
@@ -45,10 +46,10 @@ PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 
 
 def photos_from_db():
-    """(kind, label id or None, photo path) for every kept bench photo."""
+    """(kind, label id or None, photo path) for every kept bench photo (bench database, bench_photos)."""
+    import bench_store
     import database
-    rows = database.get_db().scan_attempts.find({"outcome": "bench"}, {"_id": 0})
-    for row in sorted(rows, key=lambda r: r.get("id", 0)):
+    for row in bench_store.store().all("bench_photos"):
         bench = row.get("bench") or {}
         if not bench.get("photo"):
             continue

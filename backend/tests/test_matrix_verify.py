@@ -267,7 +267,7 @@ def _bench(world, monkeypatch, result, path="/api/calibration/scans", data=None)
                                   files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
 
 
-def test_the_bench_keeps_each_grid_read_and_its_accuracy(world, db, monkeypatch):
+def test_the_bench_keeps_each_grid_read_and_its_accuracy(world, db, bench, monkeypatch):
     row = _run(world, db)[0]
     confusion = {"R": {"R": 59, "G": 1, "B": 0, "none": 0}, "G": {"R": 0, "G": 60, "B": 0, "none": 0},
                  "B": {"R": 0, "G": 0, "B": 59, "none": 1}}
@@ -275,17 +275,17 @@ def test_the_bench_keeps_each_grid_read_and_its_accuracy(world, db, monkeypatch)
     answer = _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix=grids), data={"truth": "original"})
     assert answer.status_code == 200, answer.text
     assert answer.json()["grids"]["cells_wrong"] == 2 and "points" not in answer.json()["grids"]
-    assert db.calibration_scans.count_documents({}) == 1
-    kept = db.calibration_grid_reads.find_one({})
+    assert len(bench.all("calibration_scans")) == 1
+    kept = bench.all("calibration_grid_reads")[0]
     assert kept["truth"] == "original" and kept["grids"]["confusion"] == confusion
 
 
-def test_grids_that_stop_the_check_never_join_the_calibration_data(world, db, monkeypatch):
+def test_grids_that_stop_the_check_never_join_the_calibration_data(world, db, bench, monkeypatch):
     result = _engine(None, verdict="COUNTERFEIT", matrix={"status": "colour_missing"})
     answer = _bench(world, monkeypatch, result, data={"truth": "counterfeit"})
     assert answer.status_code == 422 and "no colour" in answer.json()["detail"]
-    assert db.calibration_scans.count_documents({}) == 0
-    assert db.calibration_grid_reads.find_one({})["grids"]["status"] == "colour_missing"
+    assert bench.all("calibration_scans") == []
+    assert bench.all("calibration_grid_reads")[0]["grids"]["status"] == "colour_missing"
 
 
 def test_the_demo_scan_words_colour_labels_like_a_live_scan(world, db, monkeypatch):

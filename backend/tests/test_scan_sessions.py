@@ -186,7 +186,7 @@ def test_with_the_classic_reader_off_a_photo_without_grids_is_answered_at_once(t
 
 # ── The bench ────────────────────────────────────────────────────────────────
 
-def test_every_bench_photo_is_kept_with_its_truth_even_when_refused(world, db, monkeypatch):
+def test_every_bench_photo_is_kept_with_its_truth_even_when_refused(world, db, bench, monkeypatch):
     from tests.test_matrix_verify import _bench, _engine
     row = _run(world, db)[0]
     ok = _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix={"status": "ok", "points": [[1, 0, 3, 2]]}),
@@ -199,11 +199,14 @@ def test_every_bench_photo_is_kept_with_its_truth_even_when_refused(world, db, m
     assert grey.status_code == 422                                        # not fitted, but kept
     reprint = _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix={"status": "ok"}), data={"truth": "reprint"})
     assert reprint.json()["engine"]["correct"] is None                    # neither right nor wrong to pass
-    kept = list(db.scan_attempts.find({"outcome": "bench"}).sort("id", 1))
+    kept = bench.all("bench_photos")
     assert [k["bench"]["truth"] for k in kept] == ["original", "copy_bw", "reprint"]
     assert kept[0]["bench"]["phone"] == "Moto Edge 60" and kept[0]["pattern_id"] == row["id"]
     assert kept[1]["reason"] == "colours_missing" and kept[1]["bench"]["photo"].startswith("local-private://")
-    assert db.calibration_scans.find_one({"truth_type": "reprint"})["truth"] == "reprint"
+    assert [s["truth"] for s in bench.all("calibration_scans") if s["truth_type"] == "reprint"] == ["reprint"]
+    # None of it is in the live MongoDB: the bench has a database of its own.
+    assert db.scan_attempts.count_documents({}) == 0
+    assert not {"calibration_scans", "calibration_grid_reads", "calibration_models"} & set(db.list_collection_names())
 
     summary = world.client.get("/api/calibration/bench", headers={"x-calibration-passcode": "pw"}).json()
     assert summary["total"] == 3
@@ -213,10 +216,37 @@ def test_every_bench_photo_is_kept_with_its_truth_even_when_refused(world, db, m
     assert summary["by_truth"]["original"]["measures"]["score"]["median"] == 0.9
 
 
-def test_an_unknown_bench_truth_is_refused(world, db, monkeypatch):
+def test_an_unknown_bench_truth_is_refused(world, db, bench, monkeypatch):
     from tests.test_matrix_verify import _bench, _engine
     answer = _bench(world, monkeypatch, _engine(None), data={"truth": "maybe"})
-    assert answer.status_code == 422 and db.scan_attempts.count_documents({}) == 0
+    assert answer.status_code == 422 and bench.all("bench_photos") == []
+
+
+def test_without_a_bench_database_production_switches_calibration_off(world, db, monkeypatch):
+    import bench_store
+    monkeypatch.setattr(config, "CALIBRATION_PASSCODE", "pw")
+    monkeypatch.setattr(config, "BENCH_DATABASE_URL", "")
+    monkeypatch.setattr(config, "IS_PRODUCTION", True)
+    bench_store.use(None)
+    answer = world.client.get("/api/calibration/summary", headers={"x-calibration-passcode": "pw"})
+    assert answer.status_code == 503 and "BENCH_DATABASE_URL" in answer.json()["detail"]
+    # Publishing reads its model from the bench database, so it is off too.
+    assert world.client.get("/api/publish/status", headers={"x-calibration-passcode": "pw"}).status_code == 503
+
+
+def test_the_bench_store_keeps_documents_and_times(bench):
+    from datetime import datetime as dt
+    when = dt(2026, 12, 22, 9, 30)
+    ident = bench.insert("calibration_checks", {"scores": {"moire": 0.5}, "created_at": when})
+    assert bench.get("calibration_checks", ident) == {"id": ident, "scores": {"moire": 0.5}, "created_at": when}
+    assert bench.update("calibration_checks", ident, {"serial": "S-1"}) is True
+    assert bench.get("calibration_checks", ident)["serial"] == "S-1"
+    bench.put("calibration_models", 1, {"kind": "threshold", "updated_at": when})
+    bench.put("calibration_models", 1, {"kind": "weights", "updated_at": when})
+    assert [m["kind"] for m in bench.all("calibration_models")] == ["weights"]
+    assert bench.delete("calibration_checks", ident) is True and bench.get("calibration_checks", ident) is None
+    with pytest.raises(ValueError):
+        bench.all("patterns")                       # only its own tables, never anything else
 
 def test_the_brand_sees_why_a_scan_was_not_confirmed(world, db):
     brand = world.brand()
