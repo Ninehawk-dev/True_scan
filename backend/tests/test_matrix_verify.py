@@ -207,6 +207,80 @@ def test_the_tone_measure_is_kept_on_the_scan_record(world, db, tmp_path):
     assert abs(measures["tone_light_grid"] - measures["tone_light"]) < 0.1
 
 
+def test_print_measures_are_kept_on_the_scan_record_and_change_no_answer(world, db, tmp_path):
+    import scan_decision
+    row = _run(world, db)[0]
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    m = result["matrix"]
+    for key in ("pm_red_L", "pm_red_C", "pm_red_S", "pm_red_dE", "pm_green_C", "pm_blue_C", "pm_edge_border",
+                "pm_edge_cell", "pm_edge_ratio", "pm_bleed", "pm_tone_shadow", "pm_tone_highlight", "pm_tone_contrast"):
+        assert isinstance(m.get(key), float), key
+    measures = scan_decision.measures_of(result)
+    assert all(measures[k] == m[k] for k in m if k.startswith("pm_"))
+    assert result["verdict"] == "AUTHENTIC" and m["status"] == "ok"           # observation only
+
+
+def _measure_photo(img):
+    """The grid measures of a photo of a rendered label, through the reader's own homography."""
+    import matrix_reader
+    import print_measures
+    read = matrix_reader.read_grids(img)
+    import matrix_code
+    import matrix_keys
+    dec = matrix_code.decode_grids(read.m1, read.m2, matrix_keys.key, read.weak)
+    return print_measures.grid_measures(img, read.homography, dec.m1, dec.m2)
+
+
+def test_camera_blur_widens_border_and_cell_edges_alike(world, db, tmp_path):
+    row = _run(world, db)[0]
+    sharp = cv2.imread(_label_photo(row, tmp_path, angle=4.0))
+    soft = cv2.GaussianBlur(sharp, (0, 0), 3)
+    a, b = _measure_photo(sharp), _measure_photo(soft)
+    assert b["pm_edge_border"] > a["pm_edge_border"] and b["pm_edge_cell"] > a["pm_edge_cell"]
+    assert abs(b["pm_edge_ratio"] - a["pm_edge_ratio"]) < 0.35 * a["pm_edge_ratio"]
+
+
+def test_colour_misregistration_widens_colour_edges_more_than_the_black_border(world, db, tmp_path):
+    """A copier lays cyan, magenta and yellow down separately; when they slip, colour edges widen
+    while the black border (one ink) does not."""
+    row = _run(world, db)[0]
+    img = cv2.imread(_label_photo(row, tmp_path, angle=4.0))
+    shifted = img.copy()
+    shifted[..., 2] = np.roll(img[..., 2], 6, axis=1)          # one colour ink slips 6 px (about 0.15 module)
+    shifted[..., 0] = np.roll(img[..., 0], -6, axis=0)
+    # The border is black ink only and the paper has no ink: neither slips.
+    keep = (img.max(axis=2) < 60) | (img.min(axis=2) > 200)
+    shifted[keep] = img[keep]
+    a, b = _measure_photo(img), _measure_photo(shifted)
+    assert abs(b["pm_edge_border"] - a["pm_edge_border"]) < 0.02
+    assert b["pm_edge_ratio"] > a["pm_edge_ratio"] * 1.3, (a, b)
+
+
+def test_washed_red_shows_in_the_per_colour_measures(world, db, tmp_path):
+    row = _run(world, db)[0]
+    img = cv2.imread(_label_photo(row, tmp_path, angle=4.0))
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    red = ((hsv[..., 0] < 10) | (hsv[..., 0] > 170)) & (hsv[..., 1] > 120)
+    washed = img.astype(np.float32)
+    grey = washed.mean(axis=2, keepdims=True)
+    washed[red] = (grey + 0.55 * (washed - grey))[red]
+    a, b = _measure_photo(img), _measure_photo(np.clip(washed, 0, 255).astype(np.uint8))
+    assert b["pm_red_C"] < a["pm_red_C"] - 5 and b["pm_red_S"] < a["pm_red_S"]
+    assert abs(b["pm_green_C"] - a["pm_green_C"]) < 3                       # the other inks untouched
+
+
+def test_dropped_highlights_lower_highlight_ink_but_not_shadow_ink():
+    import print_measures
+    _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
+    photo = (40 + (235 - 40) * cv2.GaussianBlur(ref, (0, 0), 2).astype(np.float32) / 255.0)
+    level = np.percentile(photo, 55)
+    copy = np.where(photo > level, 235.0, photo).astype(np.float32)          # pale tones go to paper
+    a = print_measures.tone_distribution(photo, ref, 235.0, 40.0)
+    b = print_measures.tone_distribution(copy, ref, 235.0, 40.0)
+    assert b["pm_tone_highlight"] < a["pm_tone_highlight"] - 0.05
+    assert abs(b["pm_tone_shadow"] - a["pm_tone_shadow"]) < 0.05
+
+
 def test_the_scan_record_shows_which_cells_were_misread(world, db, tmp_path):
     import matrix_keys
     import scan_decision

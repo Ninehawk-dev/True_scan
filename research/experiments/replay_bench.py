@@ -42,7 +42,7 @@ import scan_decision  # noqa: E402
 
 KINDS = ("original", "counterfeit", "copy_bw", "copy_colour", "copy_scan_print", "copy_screen", "reprint")
 MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread",
-            "tone_mid", "tone_light", "tone_light_grid")
+            "tone_mid", "tone_light", "tone_light_grid", "pm_tone_highlight", "pm_edge_ratio", "pm_bleed", "pm_red_C")
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 
 
@@ -64,7 +64,9 @@ def wire_engine():
 
 
 def photos_from_db():
-    """(kind, label id or None, photo path) for every kept bench photo (bench database, bench_photos)."""
+    """(kind, label id or None, photo path, bench details) for every kept bench photo (bench database,
+    bench_photos). The details are what the person said when uploading: phone, light, note (write
+    the printer and copier there, e.g. "printer=office laser copier=shop A"), and when."""
     import bench_store
     import database
     for row in bench_store.store().all("bench_photos"):
@@ -76,7 +78,9 @@ def photos_from_db():
         except FileNotFoundError:
             continue
         if os.path.exists(path):
-            yield bench.get("truth") or "unknown", row.get("pattern_id"), path
+            details = {k: bench.get(k) for k in ("phone", "light", "note")}
+            details["taken"] = str(row.get("created_at") or "")
+            yield bench.get("truth") or "unknown", row.get("pattern_id"), path, details
 
 
 def photos_from_dir(root):
@@ -86,7 +90,7 @@ def photos_from_dir(root):
             continue
         for name in sorted(os.listdir(folder)):
             if name.lower().endswith(PHOTO_TYPES):
-                yield kind, None, os.path.join(folder, name)
+                yield kind, None, os.path.join(folder, name), {}
 
 
 def spread(values):
@@ -114,6 +118,8 @@ def main():
     parser.add_argument("--half", choices=("fit", "check", "all"), default="all",
                         help="only labels with an even (fit) or odd (check) pattern id")
     parser.add_argument("--each", action="store_true", help="also print one line per photo")
+    parser.add_argument("--json", help="write every photo's truth, bench details and all measures here, "
+                                       "for signal_report.py")
     args = parser.parse_args()
 
     if args.blur_limit is not None:
@@ -132,9 +138,9 @@ def main():
         return
 
     by_kind = defaultdict(list)
-    each = []
+    each, rows = [], []
     with tempfile.TemporaryDirectory(prefix="replay_bench_") as scratch:
-        for n, (kind, label, path) in enumerate(photos, 1):
+        for n, (kind, label, path, details) in enumerate(photos, 1):
             try:
                 attempt = replay(path, line, scratch)
             except Exception as exc:  # one bad file must not stop the run
@@ -143,8 +149,15 @@ def main():
             by_kind[kind].append(attempt)
             if args.each:
                 each.append((kind, label, os.path.basename(path), attempt))
+            rows.append({"truth": kind, "pattern_id": label, "photo": os.path.basename(path), **details,
+                         "kind": attempt.kind, "reason": attempt.reason or None, "measures": attempt.measures})
             print(f"\r  {n}/{len(photos)}", end="", flush=True)
     print()
+    if args.json:
+        import json
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(rows, f, indent=1, default=str)
+        print(f"Wrote {len(rows)} photos to {args.json}")
     if each:
         print("\nkind             label  photo            sorted as  reason               " +
               " ".join(f"{m[:12]:>12}" for m in MEASURES))

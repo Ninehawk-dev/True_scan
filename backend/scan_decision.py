@@ -148,6 +148,9 @@ def measures_of(result: dict) -> dict:
         out["grid_status"] = matrix["status"]
     if isinstance(matrix.get("cells"), str):
         out["cells"] = matrix["cells"]        # which cells misread (cdp_engine._matrix_front); display only
+    # How the label was printed (algorithm/print_measures.py): every "pm_" number, observation only.
+    out.update({k: _round(v) for k, v in matrix.items()
+                if k.startswith("pm_") and isinstance(v, (int, float)) and not isinstance(v, bool)})
     # A pattern score exists only when the pattern was reached: not for a photo with no label, and
     # not when the colour grids stopped the check early.
     scored = result.get("verdict") not in (None, "UNABLE_TO_VERIFY") and matrix.get("status") in (None, "ok")

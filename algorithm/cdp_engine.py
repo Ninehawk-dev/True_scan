@@ -3561,6 +3561,12 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
                 else:
                     marks.append(":" if (g, r, c) in read.weak else ".")
     info["cells"] = "".join(marks)
+    # How the grids were printed (per-colour, edges, bleeding): observation only, no rule reads them.
+    try:
+        import print_measures
+        info.update(print_measures.grid_measures(captured_bgr, read.homography, decoded.m1, decoded.m2))
+    except Exception as _e:
+        print(f"[MATRIX] print measures failed ({_e})")
 
     pattern = PATTERN_LOOKUP(decoded.label_id)
     if not pattern:
@@ -3588,6 +3594,7 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         "detection":    detection,
         "info":         info,
         "paper_grid":   read.stats.get("paper"),
+        "black_grid":   read.stats.get("black"),
     }
 
 
@@ -3916,6 +3923,10 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
                 _grid = tone_transfer(captured_gray, reference_gray, _mx["paper_grid"])
                 _mx["info"].update(tone_paper_grid=_grid["tone_paper"], tone_mid_grid=_grid["tone_mid"],
                                    tone_light_grid=_grid["tone_light"])
+                if _mx.get("black_grid") is not None:
+                    import print_measures
+                    _mx["info"].update(print_measures.tone_distribution(
+                        captured_gray, reference_gray, _mx["paper_grid"], _mx["black_grid"]))
             print(f"[QUALITY] tone mid={_tone['tone_mid']:.3f} light={_tone['tone_light']:.3f} "
                   f"(paper {_tone['tone_paper']:.0f}, bars {_tone['tone_bar']:.0f})")
         except Exception as _e:
