@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import CellMap from '../../components/CellMap';
 import ScanMap from '../../components/ScanMap';
 import { Chip, Empty, ErrorNote, Loading, PageHead, VerdictChip, useToast } from '../../components/ui';
 import { errorText, saveBlob } from '../../lib/api';
@@ -85,6 +86,7 @@ function Detail({ id, onClose }: { id: number; onClose(): void }) {
               <dd>{formatConfidence(s.scores.gradient)}</dd>
             </dl>
           </div>
+          {s.cells ? <CellMap cells={s.cells} /> : null}
           {s.location ? (
             <ScanMap
               short

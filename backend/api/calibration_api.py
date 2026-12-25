@@ -383,7 +383,7 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
 
 
 _BENCH_MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread",
-                   "tone_mid", "tone_light")
+                   "tone_mid", "tone_light", "tone_light_grid")
 
 
 def _spread(values: list) -> Optional[dict]:

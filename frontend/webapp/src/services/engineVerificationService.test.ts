@@ -8,6 +8,7 @@ import {
 } from './engineVerificationService';
 import { notePhotoChecked, RetakeError, scanSessionId } from '../lib/retakes';
 import { noteCapture } from '../lib/captureNote';
+import { clearQrLink, linkScanToQr } from '../lib/qrLink';
 
 const BASE = 'https://engine.test/';
 const PRODUCT = {
@@ -76,6 +77,24 @@ describe('engine verification service', () => {
     await service.verifyImage(new Blob(['jpeg']));
     expect((fetchImpl.mock.calls[0]?.[1]?.body as FormData).get('notes')).toBe('path=still auto torch=on(1.40)');
     expect((fetchImpl.mock.calls[1]?.[1]?.body as FormData).get('notes')).toBeNull();
+  });
+
+  it('sends the QR a scan was started from until that scan has its answer', async () => {
+    clearQrLink();
+    const answers = [{ retake_requested: true, retake_reasons: [], reason: 'photo_soft', try: 1, max_tries: 3 }, VERIFY, VERIFY];
+    const { service, fetchImpl } = setup(() => json(answers.shift()));
+    const token = (call: number) => (fetchImpl.mock.calls[call]?.[1]?.body as FormData).get('qr_token');
+
+    linkScanToQr('ABCDEFGHIJKLMNOPQRST');
+    await expect(service.verifyImage(new Blob(['jpeg']))).rejects.toBeInstanceOf(RetakeError);
+    await service.verifyImage(new Blob(['jpeg']));        // the retake of the same scan: still linked
+    await service.verifyImage(new Blob(['jpeg']));        // a new scan, not started from a QR
+    expect([token(0), token(1), token(2)]).toEqual(['ABCDEFGHIJKLMNOPQRST', 'ABCDEFGHIJKLMNOPQRST', null]);
+  });
+
+  it('keeps the reason when the QR and the SecureCode are from two labels', () => {
+    const result = toVerificationResult({ ...VERIFY, state: 'not_confirmed', reason: 'codes_differ' });
+    expect(result).toMatchObject({ verdict: 'suspicious', state: 'not_confirmed', reason: 'codes_differ' });
   });
 
   it('marks a scan without location and counts offer events best-effort', async () => {

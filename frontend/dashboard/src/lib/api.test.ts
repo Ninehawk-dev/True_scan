@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultQr, footprintMm, placementProblem } from '../components/ArtworkEditor';
+import {
+  QR_SIDES, defaultJoinedQr, defaultQr, footprintMm, joinedQr, markSizeMm, placementProblem, withJoinedQr,
+} from '../components/ArtworkEditor';
 import { ApiError, buildUrl, detailMessage, filenameFrom, request, setStepUpHandler, setToken, setUnauthorizedHandler } from './api';
 import type { ArtworkPage, Placement } from './types';
 
@@ -123,6 +125,43 @@ describe('placement rules (mirror the engine)', () => {
     const qr = defaultQr(pages[0] as ArtworkPage, base);
     expect(qr.size_mm).toBeGreaterThanOrEqual(12);
     expect(placementProblem({ ...base, qr }, pages)).toBeNull();
+  });
+
+  // The same numbers as backend/tests/test_lifecycle.py (artwork.joined_qr): the two must agree.
+  it('joins a QR to the code as one mark, centred on it and touching its footprint', () => {
+    const small: Placement = { page: 0, x_mm: 30, y_mm: 30, size_mm: 7.5, rotation: 0, white_backing: true };
+    const foot = footprintMm(7.5, true);
+    const off = Math.round(((foot - 12) / 2) * 1000) / 1000;
+    expect(joinedQr(small, 'left')).toEqual({ joined: 'left', x_mm: 18, y_mm: 30 + off, size_mm: 12 });
+    expect(joinedQr(small, 'right')).toEqual({ joined: 'right', x_mm: Math.round((30 + foot) * 1000) / 1000, y_mm: 30 + off, size_mm: 12 });
+    expect(joinedQr(small, 'above')).toEqual({ joined: 'above', x_mm: 30 + off, y_mm: 18, size_mm: 12 });
+    // Beside the 15 mm pattern the QR stops at 16 mm; without the white margin it keeps 1 mm clear.
+    expect(joinedQr({ ...small, size_mm: 15 }, 'left')).toMatchObject({ size_mm: 16, x_mm: 14 });
+    expect(joinedQr({ ...small, white_backing: false }, 'left').x_mm).toBe(17);
+    const [w, h] = markSizeMm(small, joinedQr(small, 'left'));
+    expect(w).toBeCloseTo(25.34, 2);
+    expect(h).toBeCloseTo(13.34, 2);
+  });
+
+  it('a joined QR touching the code is not an overlap, and is refused where it has no room', () => {
+    const small: Placement = { page: 0, x_mm: 30, y_mm: 30, size_mm: 7.5, rotation: 0, white_backing: true };
+    for (const side of QR_SIDES) expect(placementProblem({ ...small, qr: joinedQr(small, side) }, pages)).toBeNull();
+    const edge = { ...small, x_mm: 5 };
+    expect(placementProblem({ ...edge, qr: joinedQr(edge, 'left') }, pages)).toMatch(/joined on that side runs off the page/);
+    // A new QR joins on the first side with room: left here has none, so it goes right.
+    expect(defaultJoinedQr(pages[0] as ArtworkPage, edge)?.joined).toBe('right');
+    expect(defaultJoinedQr(pages[0] as ArtworkPage, small)?.joined).toBe('left');
+  });
+
+  it('a joined QR follows the code when the code moves or changes size', () => {
+    const small: Placement = { page: 0, x_mm: 30, y_mm: 30, size_mm: 7.5, rotation: 0, white_backing: true };
+    const moved = withJoinedQr({ ...small, x_mm: 50, qr: joinedQr(small, 'left') });
+    expect(moved.qr?.x_mm).toBe(38);
+    const free = { x_mm: 5, y_mm: 5, size_mm: 14 };
+    expect(withJoinedQr({ ...small, x_mm: 50, qr: free }).qr).toEqual(free);      // a free QR stays where it was put
+    // What the QR opens stays as chosen when the code moves.
+    const common = withJoinedQr({ ...small, x_mm: 50, qr: { ...joinedQr(small, 'below'), link: 'common' } });
+    expect(common.qr).toMatchObject({ joined: 'below', link: 'common' });
   });
 });
 

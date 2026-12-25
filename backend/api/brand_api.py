@@ -324,7 +324,11 @@ def scan_detail(vid: int, request: Request, brand_id: Optional[int] = Query(None
     if not scan:
         raise HTTPException(404, "Scan not found")
     row = _scan_row(scan, _brand_patterns(scope))
+    cells = (scan.get("matrix") or {}).get("cells")
     row.update({
+        # Which cells of the two colour grids were misread (cdp_engine._matrix_front): 192 characters,
+        # top grid first. Absent on classic labels, older scans and grids that did not decode.
+        "cells": cells if isinstance(cells, str) and len(cells) == 192 else None,
         "scores": {k: scan.get(f"score_{k}") for k in ("moire", "color", "correlation", "gradient")},
         "photo_url": scan.get("captured_url") if str(scan.get("captured_url", "")).startswith("https://") else None,
         "retake_requested": scan.get("retake_requested", False),

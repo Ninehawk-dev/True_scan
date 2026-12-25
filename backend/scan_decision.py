@@ -69,6 +69,8 @@ COLOURS_MISSING = "colours_missing"
 COLOURS_UNREADABLE = "colours_unreadable"
 PRINT_MISMATCH = "print_mismatch"
 NOT_ISSUED = "not_issued"
+# The scan was started from one label's QR page, and the photo shows another label's SecureCode.
+CODES_DIFFER = "codes_differ"
 WITHDRAWN = "withdrawn"
 NOT_ACTIVE = "not_active"
 
@@ -84,7 +86,8 @@ _RETAKE_FLAGS = (("is_very_dark", PHOTO_DARK), ("is_low_light", PHOTO_DARK), ("i
                  ("is_too_far", PHOTO_FAR), ("is_blurry", PHOTO_SOFT), ("grid_unreadable", GRIDS_UNCLEAR))
 _MEASURES = ("px_per_cell", "chroma_separation", "unread", "weak", "pilot_mismatch", "corner_error",
              "pattern_fit", "pattern_blur_blocks", "cells_wrong", "corrected", "erasures",
-             "tone_dark", "tone_mid", "tone_light", "tone_paper", "tone_bar")
+             "tone_dark", "tone_mid", "tone_light", "tone_paper", "tone_bar",
+             "tone_paper_grid", "tone_mid_grid", "tone_light_grid")
 _QUALITY = ("mean_brightness", "laplacian_var", "bright_fraction", "dm_width_px")
 
 
@@ -143,6 +146,8 @@ def measures_of(result: dict) -> dict:
         out["colour_swaps"] = swaps
     if matrix.get("status"):
         out["grid_status"] = matrix["status"]
+    if isinstance(matrix.get("cells"), str):
+        out["cells"] = matrix["cells"]        # which cells misread (cdp_engine._matrix_front); display only
     # A pattern score exists only when the pattern was reached: not for a photo with no label, and
     # not when the colour grids stopped the check early.
     scored = result.get("verdict") not in (None, "UNABLE_TO_VERIFY") and matrix.get("status") in (None, "ok")
@@ -309,3 +314,17 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
         reason = _closing_reason(history + [attempt])
         return final(reason, scan_result.NOT_CONFIRMED, "SUSPICIOUS", reason, many)
     return Decision(False, attempt.reason, attempt, try_no)
+
+
+def codes_differ(decision: Decision) -> Decision:
+    """The answer when a scan started from one label's QR page shows another label's SecureCode.
+
+    The QR and the SecureCode are printed as one mark, so on a real pack they name the same label.
+    When they don't, neither is confirmed: a QR lifted from one label and a code from another would
+    otherwise each pass on its own. It is not counted as a sign of a copy (LABEL_REASONS), because a
+    shopper with two packs on the table can do the same by mistake; the app says what to do again.
+    A registry fact about the scanned code (withdrawn, not active, never issued) still stands."""
+    if decision.state in (scan_result.WITHDRAWN, scan_result.NOT_ACTIVE, scan_result.NOT_REGISTERED):
+        return decision
+    return replace(decision, final=True, reason=CODES_DIFFER, state=scan_result.NOT_CONFIRMED,
+                   verdict="SUSPICIOUS", decided_by=CODES_DIFFER)

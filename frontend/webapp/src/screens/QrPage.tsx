@@ -11,6 +11,7 @@ import { useLocationConsent } from '../hooks/useLocationConsent';
 import { useRecall } from '../hooks/useRecall';
 import { formatDate, formatMonthYear } from '../lib/format';
 import { locationForScan } from '../lib/location';
+import { linkScanToQr } from '../lib/qrLink';
 import { checkQr, type QrResult } from '../services/qrService';
 
 type View = { status: 'waiting' } | { status: 'loading' } | { status: 'done'; result: QrResult } | { status: 'error'; message: string };
@@ -102,6 +103,12 @@ export function QrPage() {
 
   const bad = result.state === 'withdrawn' || result.state === 'flagged' || result.state === 'not_registered';
   const product = result.product;
+  const startCameraCheck = () => {
+    // The scan that follows carries this QR's token, so the server can tell a QR from one label
+    // and a SecureCode from another. A QR we don't recognise names no label: nothing to link.
+    if (result.state !== 'not_registered') linkScanToQr(token);
+    navigate('/scan');
+  };
   return (
     <>
       <TopBar title="Label check" />
@@ -116,6 +123,18 @@ export function QrPage() {
             {HEADINGS[result.state]}
           </h2>
           <p className="text-[0.84rem]">{EXPLAIN[result.state]}</p>
+        </section>
+
+        {/* The QR and the SecureCode are one mark: the camera check is the next step, not an extra. */}
+        <section className="flex flex-col gap-2.5 rounded-xl bg-fill-2 p-3.5" aria-labelledby="qr-next">
+          <h3 id="qr-next" className="text-[0.95rem] font-semibold">
+            Now check the SecureCode beside the QR
+          </h3>
+          <p className="text-[0.82rem]">
+            Scan the coloured SecureCode printed next to this QR code with your camera. It reads a pattern that is hard to copy, which a QR
+            code cannot do, and checks that both belong to the same label.
+          </p>
+          <Button onClick={startCameraCheck}>Check the SecureCode with your camera</Button>
         </section>
 
         {product ? (
@@ -137,16 +156,6 @@ export function QrPage() {
               : `This label has now been checked ${result.timesChecked} times.${result.timesChecked > 3 ? ' A new pack is rarely checked this often: be careful with it.' : ''}`}
           </p>
         ) : null}
-
-        <section className="flex flex-col gap-2.5 rounded-xl bg-fill-2 p-3.5" aria-labelledby="qr-next">
-          <h3 id="qr-next" className="text-[0.95rem] font-semibold">
-            The stronger check
-          </h3>
-          <p className="text-[0.82rem]">
-            Scan the SecureCode printed on the pack with your camera. It reads a pattern that is hard to copy, which a QR code cannot do.
-          </p>
-          <Button onClick={() => navigate('/scan')}>Check the SecureCode with your camera</Button>
-        </section>
 
         {bad ? (
           <Button variant="ghost" onClick={() => navigate('/report')}>

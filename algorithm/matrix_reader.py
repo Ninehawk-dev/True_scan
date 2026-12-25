@@ -385,10 +385,15 @@ def _read_pair(bgr, top: _Candidate, right: _Candidate, xhat, yhat) -> tuple[Opt
     proj = cv2.perspectiveTransform(label_pts.reshape(-1, 1, 2), hom).reshape(-1, 2)
     module = min(top.module_px, right.module_px)
     error = float(np.max(np.hypot(*(proj - image_pts).T))) / module
+    # Paper white and border black beside the grids, as grey levels (0-255), for measures that need
+    # the label's own white and black rather than the whole photo's.
+    grey = lambda bgr3: float(bgr3 @ np.array([0.114, 0.587, 0.299], np.float32))      # noqa: E731
+    paper, ink = (grey(t_white) + grey(r_white)) / 2, (grey(t_black) + grey(r_black)) / 2
     return GridRead(m1=m1, m2=m2, weak=weak, top_quad=top_q, right_quad=right_q, homography=hom,
                     corner_error=error, px_per_cell=module, chroma_separation=sep, unread=unread,
                     pilot_mismatch=mismatch,
-                    stats={"border": (t_border, r_border), "weak": len(weak), "unread": unread}), coloured
+                    stats={"border": (t_border, r_border), "weak": len(weak), "unread": unread,
+                           "paper": round(paper, 1), "black": round(ink, 1)}), coloured
 
 
 def read_grids(image_bgr: np.ndarray) -> GridRead:

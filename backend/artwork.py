@@ -37,6 +37,10 @@ QUIET_MM = 1.0
 # The QR that carries the code's token. Its size includes the 4-module quiet zone every QR needs,
 # and below 12 mm common phones stop reading it once it is printed on a pack.
 MIN_QR_MM = 12.0
+# A QR joined to the SecureCode makes one mark with it: the same height as the code where that is
+# at least the minimum, and never larger than this beside the 15 mm pattern.
+MAX_JOINED_QR_MM = 16.0
+JOIN_SIDES = ("left", "right", "above", "below")
 # Stands in for the verification address on proofs, so placement can be checked before the real
 # address exists. It is never used on a real print file.
 PROOF_VERIFY_BASE = "https://verify.invalid"
@@ -196,7 +200,44 @@ def validate_placement(placement: dict, pages: list[dict]) -> Optional[str]:
 
 
 def _overlap(ax, ay, aw, ah, bx, by, bw, bh) -> bool:
-    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+    """Two boxes that only touch along an edge do not overlap. A joined QR touches the code, and its
+    position is kept to a thousandth of a mm, so anything under two of those is touching."""
+    eps = 2e-3
+    return ax < bx + bw - eps and bx < ax + aw - eps and ay < by + bh - eps and by < ay + ah - eps
+
+
+def joined_qr(placement: dict) -> dict:
+    """Where a QR joined to the SecureCode sits, so the two print as one mark.
+
+    The QR's white square touches the code's footprint on the chosen side and is centred on it. The
+    code's 1 mm white margin and the QR's own quiet zone leave over 2 mm of paper between the two
+    inks, which the grid reader needs beside each grid. The QR is as tall as the code block where
+    that is at least the smallest QR that scans, and at most MAX_JOINED_QR_MM. It is never turned
+    with the code: a QR reads at any angle."""
+    backing = placement.get("white_backing", True)
+    foot = footprint_mm(placement["size_mm"], backing)
+    size = max(MIN_QR_MM, min(placement["size_mm"] * BLOCK_PER_PATTERN, MAX_JOINED_QR_MM))
+    gap = 0.0 if backing else QUIET_MM
+    x, y, centred = placement["x_mm"], placement["y_mm"], (foot - size) / 2
+    qx, qy = {"left": (x - gap - size, y + centred), "right": (x + foot + gap, y + centred),
+              "above": (x + centred, y - gap - size), "below": (x + centred, y + foot + gap)}[placement["qr"]["joined"]]
+    return {"x_mm": round(qx, 3), "y_mm": round(qy, 3), "size_mm": round(size, 3)}
+
+
+def resolved_qr(placement: dict) -> Optional[dict]:
+    """The QR's position and size as printed: worked out from the code for a joined QR (whatever
+    numbers were stored with it), as placed for a free one, None when the label has no QR."""
+    qr = placement.get("qr")
+    if not qr:
+        return None
+    if qr.get("joined") in JOIN_SIDES:
+        return {**qr, **joined_qr(placement)}
+    return qr
+
+
+def with_resolved_qr(placement: dict) -> dict:
+    """The placement as it should be stored: a joined QR carries the position the server worked out."""
+    return {**placement, "qr": resolved_qr(placement)} if placement.get("qr") else placement
 
 
 def _check_qr(placement: dict, page: dict, block: float) -> Optional[str]:
@@ -204,12 +245,21 @@ def _check_qr(placement: dict, page: dict, block: float) -> Optional[str]:
     qr = placement.get("qr")
     if not qr:
         return None
+    joined = qr.get("joined")
+    if joined is not None and joined not in JOIN_SIDES:
+        return "A joined QR code sits left, right, above or below the SecureCode"
+    if qr.get("link", "label") not in QR_LINKS:
+        return "A QR code opens either this label's own page or the scanner"
+    qr = resolved_qr(placement)
     x, y, size = qr.get("x_mm"), qr.get("y_mm"), qr.get("size_mm")
     if not all(isinstance(v, (int, float)) for v in (x, y, size)):
         return "The QR code needs a position and a size in mm"
     if size < MIN_QR_MM:
         return f"The QR code must be at least {MIN_QR_MM:g} mm: smaller ones don't scan reliably once printed"
     if x < 0 or y < 0 or x + size > page["width_mm"] + 1e-6 or y + size > page["height_mm"] + 1e-6:
+        if joined:
+            return (f"The QR code joined on that side would run off the page: move the SecureCode, or join the QR "
+                    f"on another side (the page is {page['width_mm']} × {page['height_mm']} mm)")
         return f"The QR code would run off the page: keep it within {page['width_mm']} × {page['height_mm']} mm"
     if _overlap(x, y, size, size, placement["x_mm"], placement["y_mm"], block, block):
         return "The QR code would print on top of the SecureCode: move one of them apart"
@@ -217,6 +267,18 @@ def _check_qr(placement: dict, page: dict, block: float) -> Optional[str]:
     if band and _overlap(x, y, size, size, band["x_mm"], band["y_mm"], band["width_mm"], band["height_mm"]):
         return "The QR code would print on top of the seal band: move one of them apart"
     return None
+
+
+# What a QR may open: the label's own page (a different QR on every label, carrying its token), or
+# simply the TrueScan scanner (the same QR on every label: no token, nothing to secure, nothing counted).
+QR_LINKS = ("label", "common")
+COMMON_PATH = "/shop/scan"
+
+
+def common_link(base: Optional[str] = None) -> str:
+    """The plain link a common QR carries: the shopper app's scanner. Kept in lower case, because the
+    web server's paths are case-sensitive (only /q/<token> is matched either way)."""
+    return f"{(base or config.VERIFY_BASE_URL).rstrip('/')}{COMMON_PATH}"
 
 
 def qr_text(token: str, base: Optional[str] = None) -> str:
@@ -229,6 +291,11 @@ def qr_text(token: str, base: Optional[str] = None) -> str:
 def draw_qr(c: rl_canvas.Canvas, token: str, left_pt: float, bottom_pt: float, size_mm: float,
             base: Optional[str] = None) -> None:
     """A QR for `token` in a white square, `size_mm` across including its quiet zone."""
+    draw_qr_text(c, qr_text(token, base), left_pt, bottom_pt, size_mm)
+
+
+def draw_qr_text(c: rl_canvas.Canvas, text: str, left_pt: float, bottom_pt: float, size_mm: float) -> None:
+    """A QR carrying `text` in a white square, `size_mm` across including its quiet zone."""
     from reportlab.graphics import renderPDF
     from reportlab.graphics.barcode.qr import QrCodeWidget
     from reportlab.graphics.shapes import Drawing
@@ -238,7 +305,7 @@ def draw_qr(c: rl_canvas.Canvas, token: str, left_pt: float, bottom_pt: float, s
     c.saveState()
     c.setFillColorCMYK(0, 0, 0, 0)   # paper white under the code, so it reads on any artwork
     c.rect(left_pt, bottom_pt, size_pt, size_pt, stroke=0, fill=1)
-    widget = QrCodeWidget(qr_text(token, base), barLevel="M", barBorder=4, barFillColor=CMYKColor(0, 0, 0, 1))
+    widget = QrCodeWidget(text, barLevel="M", barBorder=4, barFillColor=CMYKColor(0, 0, 0, 1))
     x0, y0, x1, y1 = widget.getBounds()
     drawing = Drawing(size_pt, size_pt, transform=[size_pt / (x1 - x0), 0, 0, size_pt / (y1 - y0), 0, 0])
     drawing.add(widget)
@@ -248,6 +315,13 @@ def draw_qr(c: rl_canvas.Canvas, token: str, left_pt: float, bottom_pt: float, s
 
 def _draw_label_qr(c: rl_canvas.Canvas, pattern: dict, qr: dict, left_pt: float, top_pt: float) -> None:
     """The QR for one label at a placement whose top-left is (left_pt, top_pt) on the canvas."""
+    if qr.get("link") == "common":
+        # The same plain link on every label: it opens the scanner, which reads the SecureCode.
+        base = PROOF_VERIFY_BASE if pattern.get("proof") else None
+        if base is None and not config.VERIFY_BASE_URL:
+            raise ValueError("The verification address isn't set up yet (VERIFY_BASE_URL)")
+        draw_qr_text(c, common_link(base), left_pt, top_pt - qr["size_mm"] * mm, qr["size_mm"])
+        return
     token = pattern.get("token")
     if not token:
         raise ValueError("This label has no QR token (it was made before QR codes existed), so a placement "
@@ -386,7 +460,7 @@ def _overlay_page(page: PageObject, placement: dict, pattern: dict, pattern_png:
     draw_code(c, pattern, pattern_png, -code_pt / 2, -code_pt / 2, size_mm)
     c.restoreState()
 
-    qr = placement.get("qr")
+    qr = resolved_qr(placement)
     if qr:
         _draw_label_qr(c, pattern, qr, box_left - float(page.mediabox.left) + qr["x_mm"] * mm,
                        box_bottom - float(page.mediabox.bottom) + box_h - qr["y_mm"] * mm)
@@ -485,8 +559,8 @@ def build_sheet_pdf(artwork_path: str, placement: dict, sheet: dict, patterns: I
                     c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
                 draw_code(c, pattern, png, -code_pt / 2, -code_pt / 2, size_mm)
                 c.restoreState()
-                if placement.get("qr"):
-                    qr = placement["qr"]
+                qr = resolved_qr(placement)
+                if qr:
                     _draw_label_qr(c, pattern, qr, (left_mm + qr["x_mm"] * scale) * mm,
                                    (layout["paper_height_mm"] - top_mm - qr["y_mm"] * scale) * mm)
                 # The seal band is artwork, not a fixed-size security element, so it scales

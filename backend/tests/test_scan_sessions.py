@@ -17,11 +17,13 @@ from tests.test_matrix_verify import _run
 SESSION = "sess_ABCDEFGH12345678"
 
 
-def _post(world, results, session=SESSION):
+def _post(world, results, session=SESSION, qr_token=None):
     """Send one photo per engine result, in order, all in one scan session. Returns the answers."""
     answers = []
     for result in results:
         data = {"session_id": session} if session else {}
+        if qr_token:
+            data["qr_token"] = qr_token
         with mock.patch.object(app_module, "verify_pattern", return_value=result), \
                 mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
             answers.append(world.client.post("/api/verify", data=data,
@@ -128,6 +130,94 @@ def test_after_a_final_answer_the_next_photo_starts_a_new_scan(world, db):
     answers = _post(world, [_weak(), _weak(), _scored(seed)])
     assert answers[1].json()["reason"] == "colours_unreadable"
     assert answers[2].json()["state"] == scan_result.REGISTERED   # no doubt carried over
+
+
+def _doubted(seed, score=0.5):
+    """A decoded label whose print did not match: a doubt about that label, held for another photo."""
+    return _scored(seed, verdict="SUSPICIOUS", confidence=score)
+
+
+def test_a_doubt_about_one_label_is_not_held_against_the_next_label(world, db):
+    """22 Dec 12:11: a copy of one label, then another label, in one phone session. The second
+    label is a scan of its own: a pass just over the line counts, and it starts at try 1."""
+    first_row, second_row = _run(world, db, quantity=2)
+    just_over = _scored(codes.seed_of(second_row), confidence=0.66)      # passes, but not "clearly good"
+    doubt, answer = _post(world, [_doubted(codes.seed_of(first_row)), just_over])
+    assert doubt.json()["retake_requested"] is True and doubt.json()["reason"] == "print_mismatch"
+    body = answer.json()
+    assert body["state"] == scan_result.REGISTERED and body["pattern_id"] == second_row["id"]
+    assert db.verifications.find_one({"id": body["id"]})["session_try"] == 1
+    # The first label's photo is still kept, against its own label.
+    kept = db.scan_attempts.find_one({"session_id": SESSION, "outcome": "retake"})
+    assert kept["pattern_id"] == first_row["id"]
+
+
+def test_a_doubt_about_the_same_label_still_needs_a_clearly_good_photo(world, db):
+    row = _run(world, db)[0]
+    seed = codes.seed_of(row)
+    doubt, answer = _post(world, [_doubted(seed), _scored(seed, confidence=0.66)])
+    assert doubt.json()["retake_requested"] is True
+    # The pass just over the line is not taken: the doubt stands and another photo is asked for.
+    assert answer.json() == {"retake_requested": True, "retake_reasons": [], "reason": "print_mismatch",
+                             "try": 2, "max_tries": 3}
+
+
+def test_another_label_gets_its_own_three_tries(world, db):
+    first_row, second_row = _run(world, db, quantity=2)
+    a, b = codes.seed_of(first_row), codes.seed_of(second_row)
+    answers = _post(world, [_soft(a), _soft(a), _soft(b), _soft(b)])
+    assert [x.json().get("try") for x in answers] == [1, 2, 1, 2]          # not ended at the third photo
+
+
+# ── One mark: the QR a scan was started from, and the SecureCode in the photo ──
+
+def test_a_scan_started_from_the_labels_own_qr_is_answered_as_usual(world, db):
+    row = _run(world, db)[0]
+    (answer,) = _post(world, [_scored(codes.seed_of(row))], qr_token=codes.token_of(row))
+    body = answer.json()
+    assert body["state"] == scan_result.REGISTERED and body["reason"] is None
+    stored = db.verifications.find_one({"id": body["id"]})
+    assert stored["via_qr"] is True and stored["qr_pattern_id"] is None
+
+
+def test_a_qr_from_one_label_and_a_securecode_from_another_are_not_confirmed(world, db):
+    qr_row, code_row = _run(world, db, quantity=2)
+    (answer,) = _post(world, [_scored(codes.seed_of(code_row))], qr_token=codes.token_of(qr_row).lower())
+    body = answer.json()
+    assert body["state"] == scan_result.NOT_CONFIRMED and body["reason"] == "codes_differ"
+    assert body["pattern_id"] == code_row["id"]
+    stored = db.verifications.find_one({"id": body["id"]})
+    assert stored["via_qr"] is False and stored["qr_pattern_id"] == qr_row["id"]
+    # Neither label is marked as reaching a shopper, and neither is flagged as copied for it.
+    assert {r["status"] for r in db.patterns.find({"id": {"$in": [qr_row["id"], code_row["id"]]}})} == {codes.PRINTED_OK}
+
+
+def test_codes_that_differ_end_the_scan_even_on_a_photo_that_would_be_a_retake(world, db):
+    qr_row, code_row = _run(world, db, quantity=2)
+    (answer,) = _post(world, [_soft(codes.seed_of(code_row))], qr_token=codes.token_of(qr_row))
+    assert answer.json()["state"] == scan_result.NOT_CONFIRMED and answer.json()["reason"] == "codes_differ"
+
+
+def test_a_token_that_names_no_label_changes_nothing(world, db):
+    row = _run(world, db)[0]
+    seed = codes.seed_of(row)
+    for token in ("AAAAAAAAAAAAAAAAAAAA", "<script>", "x" * 64):
+        (answer,) = _post(world, [_scored(seed)], session=None, qr_token=token)
+        assert answer.json()["state"] == scan_result.REGISTERED, token
+        assert db.verifications.find_one({"id": answer.json()["id"]})["via_qr"] is None
+
+
+def test_a_withdrawn_code_stays_withdrawn_whatever_qr_started_the_scan(world, db):
+    qr_row, code_row = _run(world, db, quantity=2)
+    db.patterns.update_one({"id": code_row["id"]}, {"$set": {"status": codes.BLOCKED}})
+    (answer,) = _post(world, [_scored(codes.seed_of(code_row))], qr_token=codes.token_of(qr_row))
+    assert answer.json()["state"] == scan_result.WITHDRAWN and answer.json()["reason"] == "withdrawn"
+
+
+def test_a_photo_that_names_no_label_is_not_judged_against_the_qr(world, db):
+    row = _run(world, db)[0]
+    (answer,) = _post(world, [NO_LABEL], qr_token=codes.token_of(row))
+    assert answer.json()["retake_requested"] is True and answer.json()["reason"] == "label_not_found"
 
 
 def test_photos_with_no_label_are_retakes_in_a_session_and_end_after_three(world, db):
@@ -296,3 +386,10 @@ def test_the_brand_sees_why_a_scan_was_not_confirmed(world, db):
     assert [(r["id"], r["reason"], r["session_try"]) for r in rows] == [(901, "colours_missing", 2), (902, None, None)]
     detail = world.client.get("/api/brand/scans/901", headers=admin).json()
     assert detail["reason"] == "colours_missing" and detail["session_try"] == 2
+    assert detail["cells"] is None                                   # no grid read on this scan
+    # A decoded colour label carries the map of which cells misread; a malformed one is not passed on.
+    cells = "." * 100 + "x?" + ":" * 90
+    db.verifications.update_one({"id": 901}, {"$set": {"matrix": {"status": "ok", "cells": cells}}})
+    assert world.client.get("/api/brand/scans/901", headers=admin).json()["cells"] == cells
+    db.verifications.update_one({"id": 901}, {"$set": {"matrix": {"status": "ok", "cells": "..x"}}})
+    assert world.client.get("/api/brand/scans/901", headers=admin).json()["cells"] is None

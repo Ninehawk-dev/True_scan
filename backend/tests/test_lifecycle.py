@@ -1,4 +1,6 @@
 """A print job from offer to reconciliation, and what each role may and may not do on the way."""
+import pytest
+
 import audit
 import codes
 import config
@@ -356,3 +358,134 @@ def test_qr_placement_is_validated():
     assert "at least 12" in artwork.validate_placement({**base, "qr": {"x_mm": 40.0, "y_mm": 5.0, "size_mm": 8.0}}, page)
     assert "off the page" in artwork.validate_placement({**base, "qr": {"x_mm": 95.0, "y_mm": 5.0, "size_mm": 14.0}}, page)
     assert "on top of the SecureCode" in artwork.validate_placement({**base, "qr": {"x_mm": 6.0, "y_mm": 6.0, "size_mm": 14.0}}, page)
+
+
+# ── One mark: a QR joined to the SecureCode ──────────────────────────────────
+
+def test_a_joined_qr_sits_against_the_code_and_is_centred_on_it():
+    import artwork
+    base = {"page": 0, "x_mm": 30.0, "y_mm": 30.0, "rotation": 0, "white_backing": True}
+    small = {**base, "size_mm": 7.5}
+    foot = artwork.footprint_mm(7.5)                                   # 11.34 mm block + 1 mm white each side
+    got = {side: artwork.joined_qr({**small, "qr": {"joined": side}}) for side in artwork.JOIN_SIDES}
+    assert all(q["size_mm"] == 12.0 for q in got.values())              # never below the smallest QR that scans
+    off = round((foot - 12.0) / 2, 3)
+    assert got["left"] == {"x_mm": 18.0, "y_mm": 30.0 + off, "size_mm": 12.0}
+    assert got["right"] == {"x_mm": round(30.0 + foot, 3), "y_mm": 30.0 + off, "size_mm": 12.0}
+    assert got["above"] == {"x_mm": 30.0 + off, "y_mm": 18.0, "size_mm": 12.0}
+    assert got["below"] == {"x_mm": 30.0 + off, "y_mm": round(30.0 + foot, 3), "size_mm": 12.0}
+    # Beside the 15 mm pattern the QR stops at 16 mm; it does not grow to the 22.7 mm block.
+    big = artwork.joined_qr({**base, "size_mm": 15.0, "qr": {"joined": "left"}})
+    assert big["size_mm"] == 16.0 and big["x_mm"] == 14.0
+    # Without the white backing the code brings no margin, so the QR keeps 1 mm clear of it.
+    bare = artwork.joined_qr({**small, "white_backing": False, "qr": {"joined": "left"}})
+    assert bare["x_mm"] == 30.0 - artwork.QUIET_MM - 12.0
+    # The numbers stored with a joined QR are never what is printed.
+    stale = {**small, "qr": {"joined": "left", "x_mm": 70.0, "y_mm": 60.0, "size_mm": 30.0}}
+    assert artwork.resolved_qr(stale) == {"joined": "left", **got["left"]}
+    free = {"x_mm": 60.0, "y_mm": 5.0, "size_mm": 14.0}
+    assert artwork.resolved_qr({**small, "qr": free}) == free and artwork.resolved_qr(small) is None
+
+
+def test_a_joined_qr_is_validated_where_it_lands():
+    import artwork
+    page = [{"width_mm": 100.0, "height_mm": 80.0}]
+    base = {"page": 0, "x_mm": 30.0, "y_mm": 30.0, "size_mm": 7.5, "rotation": 0, "white_backing": True}
+    for side in artwork.JOIN_SIDES:
+        assert artwork.validate_placement({**base, "qr": {"joined": side}}, page) is None, side
+    # No room on that side of the code.
+    assert "run off the page" in artwork.validate_placement({**base, "x_mm": 5.0, "qr": {"joined": "left"}}, page)
+    assert "run off the page" in artwork.validate_placement({**base, "y_mm": 60.0, "qr": {"joined": "below"}}, page)
+    band = {"x_mm": 10.0, "y_mm": 30.0, "width_mm": 15.0, "height_mm": 12.0}
+    assert "seal band" in artwork.validate_placement({**base, "seam": band, "qr": {"joined": "left"}}, page)
+    assert "left, right, above or below" in artwork.validate_placement({**base, "qr": {"joined": "inside"}}, page)
+
+
+def test_saving_a_joined_qr_stores_where_the_server_put_it(world, monkeypatch):
+    import artwork
+    monkeypatch.setattr(config, "VERIFY_BASE_URL", "https://verify.example.test")
+    brand = world.brand()
+    cfg = world.artwork(brand)
+    admin = world.account("brand_admin", brand_id=brand)
+    placement = {"page": 0, "x_mm": 30.0, "y_mm": 30.0, "size_mm": 7.5, "rotation": 0, "white_backing": True,
+                 "qr": {"joined": "left", "x_mm": 70.0, "y_mm": 60.0, "size_mm": 30.0}}
+    saved = world.client.patch(f"/api/brand/artwork/{cfg}", headers=admin, json={"placement": placement})
+    assert saved.status_code == 200, saved.text
+    want = artwork.joined_qr(placement)
+    assert saved.json()["placement"]["qr"] == {"joined": "left", "link": "label", **want}
+    # A joined QR needs nothing but its side.
+    only_side = world.client.patch(f"/api/brand/artwork/{cfg}", headers=admin,
+                                   json={"placement": {**placement, "qr": {"joined": "right"}}})
+    assert only_side.json()["placement"]["qr"]["x_mm"] == artwork.joined_qr({**placement, "qr": {"joined": "right"}})["x_mm"]
+    no_room = world.client.patch(f"/api/brand/artwork/{cfg}", headers=admin,
+                                 json={"placement": {**placement, "x_mm": 5.0, "qr": {"joined": "left"}}})
+    assert no_room.status_code == 422 and "run off the page" in no_room.text
+
+
+@pytest.mark.parametrize("sheet", [False, True])
+def test_a_joined_qr_is_printed_where_joined_qr_says(world, monkeypatch, sheet):
+    import artwork
+    from reportlab.lib.units import mm
+    monkeypatch.setattr(config, "VERIFY_BASE_URL", "https://verify.example.test")
+    brand, vendor = world.brand(), world.vendor()
+    world.engage(brand, vendor)
+    press = world.press(vendor)
+    cfg = world.artwork(brand)
+    # Stored numbers that are wrong on purpose: the print must not use them.
+    placement = {"page": 0, "x_mm": 30.0, "y_mm": 30.0, "size_mm": 7.5, "rotation": 0, "white_backing": True, "seam": None,
+                 "qr": {"joined": "left", "x_mm": 70.0, "y_mm": 60.0, "size_mm": 30.0}}
+    changes = {"placement": placement}
+    if sheet:
+        changes["sheet"] = {**artwork.sheet_defaults(), "enabled": True}
+    world.db.artwork_configs.update_one({"id": cfg}, {"$set": changes})
+    admin, vendor_admin = world.account("brand_admin", brand_id=brand), world.account("vendor_admin", vendor_id=vendor)
+    job = world.job(admin, cfg, quantity=2, vendor_id=vendor).json()
+    world.client.post(f"/api/vendor/jobs/{job['id']}/accept", headers=vendor_admin, json={"press_id": press})
+
+    drawn = []
+    real_draw = artwork.draw_qr
+    monkeypatch.setattr(artwork, "draw_qr", lambda c, token, left, bottom, size, base=None:
+                        (drawn.append((left / mm, bottom / mm, size)), real_draw(c, token, left, bottom, size, base))[1])
+    got = world.client.get(f"/api/vendor/jobs/{job['id']}/files/0", headers=vendor_admin)
+    assert got.status_code == 200, got.text
+    want = artwork.joined_qr(placement)
+    assert len(drawn) == 2 and all(size == want["size_mm"] for _, _, size in drawn)
+    if sheet:
+        layout = artwork.sheet_layout(changes["sheet"], {"width_mm": 100.0, "height_mm": 80.0}, placement)
+        slots = artwork._slot_origins(layout)[:2]
+        expect = [(left + want["x_mm"], layout["paper_height_mm"] - top - want["y_mm"] - want["size_mm"]) for left, top in slots]
+    else:
+        expect = [(want["x_mm"], 80.0 - want["y_mm"] - want["size_mm"])] * 2
+    for (left, bottom, _), (want_left, want_bottom) in zip(drawn, expect):
+        assert abs(left - want_left) < 0.01 and abs(bottom - want_bottom) < 0.01
+
+def test_a_common_qr_opens_the_scanner_and_is_the_same_on_every_label(world, monkeypatch):
+    import artwork
+    monkeypatch.setattr(config, "VERIFY_BASE_URL", "https://verify.example.test")
+    assert artwork.common_link() == "https://verify.example.test/shop/scan"      # lower case: paths are case-sensitive
+    brand, vendor = world.brand(), world.vendor()
+    world.engage(brand, vendor)
+    press = world.press(vendor)
+    cfg = world.artwork(brand)
+    admin, vendor_admin = world.account("brand_admin", brand_id=brand), world.account("vendor_admin", vendor_id=vendor)
+    placement = {"page": 0, "x_mm": 30.0, "y_mm": 30.0, "size_mm": 7.5, "rotation": 0, "white_backing": True,
+                 "qr": {"joined": "left", "link": "common"}}
+    saved = world.client.patch(f"/api/brand/artwork/{cfg}", headers=admin, json={"placement": placement})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["placement"]["qr"]["link"] == "common"
+    job = world.job(admin, cfg, quantity=3, vendor_id=vendor).json()
+    world.client.post(f"/api/vendor/jobs/{job['id']}/accept", headers=vendor_admin, json={"press_id": press})
+
+    texts, tokens = [], []
+    real_text, real_qr = artwork.draw_qr_text, artwork.draw_qr
+    monkeypatch.setattr(artwork, "draw_qr_text", lambda c, text, *rest: (texts.append(text), real_text(c, text, *rest))[1])
+    monkeypatch.setattr(artwork, "draw_qr", lambda c, token, *rest, **kw: (tokens.append(token), real_qr(c, token, *rest, **kw))[1])
+    got = world.client.get(f"/api/vendor/jobs/{job['id']}/files/0", headers=vendor_admin)
+    assert got.status_code == 200, got.text
+    assert texts == ["https://verify.example.test/shop/scan"] * 3 and tokens == []   # no label's token in it
+    # A link that is neither is refused.
+    bad = world.client.patch(f"/api/brand/artwork/{cfg}", headers=admin,
+                             json={"placement": {**placement, "qr": {"joined": "left", "link": "elsewhere"}}})
+    assert bad.status_code == 422
+    assert "page or the scanner" in artwork.validate_placement(
+        {**placement, "qr": {"joined": "left", "link": "elsewhere"}}, [{"width_mm": 100.0, "height_mm": 80.0}])

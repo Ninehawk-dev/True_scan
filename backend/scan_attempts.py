@@ -70,6 +70,19 @@ def history(session_id: Optional[str], now: Optional[datetime] = None) -> list[s
             for r in rows]
 
 
+def since_label_change(attempts: list[scan_decision.Attempt], pattern_id: int) -> list[scan_decision.Attempt]:
+    """The earlier photos that belong to the scan of this label: those after the last photo that
+    named a different one. A shopper who points the phone at another label has started another
+    scan, even though the phone kept its session id. Without this, a doubt about one label was held
+    against the next (22 Dec 12:11: a copy of one label, then a different label, judged as one scan),
+    and the earlier label's tries used up the new label's three."""
+    for i in range(len(attempts) - 1, -1, -1):
+        other = attempts[i].pattern_id
+        if other is not None and other != pattern_id:
+            return attempts[i + 1:]
+    return attempts
+
+
 def last_pattern_id(attempts: list[scan_decision.Attempt]) -> Optional[int]:
     """The issued code the latest photo of this scan named, if any did."""
     for a in reversed(attempts):

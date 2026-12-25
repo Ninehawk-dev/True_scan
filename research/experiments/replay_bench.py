@@ -42,7 +42,7 @@ import scan_decision  # noqa: E402
 
 KINDS = ("original", "counterfeit", "copy_bw", "copy_colour", "copy_scan_print", "copy_screen", "reprint")
 MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread",
-            "tone_mid", "tone_light")
+            "tone_mid", "tone_light", "tone_light_grid")
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 
 

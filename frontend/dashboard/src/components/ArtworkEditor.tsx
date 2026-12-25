@@ -1,7 +1,10 @@
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { errorText } from '../lib/api';
-import { MIN_QR_MM, type ArtworkConfig, type ArtworkPage, type PatternSize, type Placement, type QrSpec, type Rotation, type SeamBand } from '../lib/types';
+import {
+  MAX_JOINED_QR_MM, MIN_QR_MM, type ArtworkConfig, type ArtworkPage, type PatternSize, type Placement, type QrLink, type QrSide,
+  type QrSpec, type Rotation, type SeamBand,
+} from '../lib/types';
 import { Chip } from './ui';
 
 /** The SecureCode block is 762 units square for a 504-unit pattern (engine layout). */
@@ -112,14 +115,58 @@ export function placementProblem(p: Placement, pages: ArtworkPage[], quietMm = 1
   return p.qr ? qrProblem(p.qr, p, page, quietMm) : null;
 }
 
+// Boxes that only touch along an edge don't overlap: a joined QR touches the code (artwork._overlap).
+const TOUCH_MM = 2e-3;
 const overlaps = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number) =>
-  ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
+  ax < bx + bw - TOUCH_MM && bx < ax + aw - TOUCH_MM && ay < by + bh - TOUCH_MM && by < ay + ah - TOUCH_MM;
+
+export const QR_SIDES: QrSide[] = ['left', 'right', 'above', 'below'];
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
+
+/**
+ * Mirrors artwork.joined_qr: a QR that makes one mark with the SecureCode. Its white square touches
+ * the code's footprint on that side and is centred on it. The server works the same numbers out
+ * again when it saves and prints, so these are for the preview.
+ */
+export function joinedQr(p: Placement, side: QrSide, quietMm = 1): QrSpec {
+  const foot = footprintMm(p.size_mm, p.white_backing, quietMm);
+  const size = Math.max(MIN_QR_MM, Math.min(p.size_mm * BLOCK_PER_PATTERN, MAX_JOINED_QR_MM));
+  const gap = p.white_backing ? 0 : quietMm;
+  const centred = (foot - size) / 2;
+  const at: Record<QrSide, [number, number]> = {
+    left: [p.x_mm - gap - size, p.y_mm + centred],
+    right: [p.x_mm + foot + gap, p.y_mm + centred],
+    above: [p.x_mm + centred, p.y_mm - gap - size],
+    below: [p.x_mm + centred, p.y_mm + foot + gap],
+  };
+  return { joined: side, x_mm: round3(at[side][0]), y_mm: round3(at[side][1]), size_mm: round3(size) };
+}
+
+/** The whole mark (code and joined QR) as width × height in mm, for the note under the switch. */
+export function markSizeMm(p: Placement, qr: QrSpec, quietMm = 1): [number, number] {
+  const foot = footprintMm(p.size_mm, p.white_backing, quietMm);
+  const gap = p.white_backing ? 0 : quietMm;
+  const long = foot + gap + qr.size_mm;
+  const short = Math.max(foot, qr.size_mm);
+  return qr.joined === 'above' || qr.joined === 'below' ? [short, long] : [long, short];
+}
+
+/** A placement whose joined QR follows the code: called after every change to the draft. */
+export function withJoinedQr(p: Placement, quietMm = 1): Placement {
+  return p.qr?.joined ? { ...p, qr: { ...p.qr, ...joinedQr(p, p.qr.joined, quietMm) } } : p;
+}
+
+/** A new QR opens the scanner: one plain link, the same on every label. */
+export const DEFAULT_QR_LINK: QrLink = 'common';
 
 /** Mirrors the engine's QR checks (artwork.py): size, on the page, clear of the code and the band. */
 export function qrProblem(qr: QrSpec, p: Placement, page: ArtworkPage, quietMm = 1): string | null {
   if (![qr.x_mm, qr.y_mm, qr.size_mm].every(Number.isFinite)) return 'The QR code needs a position and a size in mm.';
   if (qr.size_mm < MIN_QR_MM) return `The QR code must be at least ${MIN_QR_MM} mm: smaller ones don't scan reliably once printed.`;
   if (qr.x_mm < 0 || qr.y_mm < 0 || qr.x_mm + qr.size_mm > page.width_mm + 1e-6 || qr.y_mm + qr.size_mm > page.height_mm + 1e-6) {
+    if (qr.joined) {
+      return `The QR code joined on that side runs off the page. Move the SecureCode, or join the QR on another side (the page is ${page.width_mm} × ${page.height_mm} mm).`;
+    }
     return `The QR code runs off the page. Keep it within ${page.width_mm} × ${page.height_mm} mm.`;
   }
   const block = footprintMm(p.size_mm, p.white_backing, quietMm);
@@ -148,14 +195,25 @@ export function defaultQr(page: ArtworkPage, p: Placement, quietMm = 1): QrSpec 
   return { x_mm: 0, y_mm: 0, size_mm };
 }
 
+/** A QR joined to the code on the first side where it fits (left first), or null when no side has room. */
+export function defaultJoinedQr(page: ArtworkPage, p: Placement, quietMm = 1): QrSpec | null {
+  for (const side of QR_SIDES) {
+    const candidate = joinedQr(p, side, quietMm);
+    if (!qrProblem(candidate, p, page, quietMm)) return candidate;
+  }
+  return null;
+}
+
 const round05 = (v: number) => Math.round(v * 2) / 2;
 const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi)) * 100) / 100;
 // Placements saved before the white margin existed don't carry the flag; the engine treats them as on.
 const normal = (p: Placement): Placement => ({ ...p, white_backing: (p as Partial<Placement>).white_backing ?? true });
 const sameBand = (a?: SeamBand | null, b?: SeamBand | null) =>
   (!a && !b) || Boolean(a && b && a.x_mm === b.x_mm && a.y_mm === b.y_mm && a.width_mm === b.width_mm && a.height_mm === b.height_mm);
+// A joined QR is the same when it is joined on the same side: its numbers follow from the code.
 const sameQr = (a?: QrSpec | null, b?: QrSpec | null) =>
-  (!a && !b) || Boolean(a && b && a.x_mm === b.x_mm && a.y_mm === b.y_mm && a.size_mm === b.size_mm);
+  (!a && !b) || Boolean(a && b && (a.joined ?? null) === (b.joined ?? null) && (a.link ?? 'label') === (b.link ?? 'label') &&
+    (a.joined || (a.x_mm === b.x_mm && a.y_mm === b.y_mm && a.size_mm === b.size_mm)));
 const same = (a: Placement, b: Placement) =>
   a.page === b.page && a.x_mm === b.x_mm && a.y_mm === b.y_mm && a.size_mm === b.size_mm && a.rotation === b.rotation &&
   a.white_backing === b.white_backing && sameBand(a.seam, b.seam) && sameQr(a.qr, b.qr);
@@ -478,7 +536,7 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
   const dirty = !same(draft, normal(config.placement));
   const set = (changes: Partial<Placement>) => {
     setNotice(null);
-    setDraft((d) => ({ ...d, ...changes }));
+    setDraft((d) => withJoinedQr({ ...d, ...changes }, quiet));
   };
   const seam = draft.seam ?? null;
   const setBand = (changes: Partial<SeamBand>) => seam && set({ seam: { ...seam, ...changes } });
@@ -645,17 +703,81 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
             id="pl-qr"
             type="checkbox"
             checked={qr !== null}
-            onChange={(e) => set({ qr: e.target.checked ? defaultQr(page, draft, quiet) : null })}
+            onChange={(e) =>
+              set({
+                qr: e.target.checked
+                  ? { ...(defaultJoinedQr(page, draft, quiet) ?? defaultQr(page, draft, quiet)), link: DEFAULT_QR_LINK }
+                  : null,
+              })
+            }
           />
           <span>
             QR code for shoppers to scan
             <br />
             <span className="small muted">
-              Opens the verification page for this exact label. Keep it at least {MIN_QR_MM} mm square, flat and clear of folds, and print it black on white.
+              Any phone camera opens it. Keep it at least {MIN_QR_MM} mm square, flat and clear of folds, and print it black on white.
             </span>
           </span>
         </label>
         {qr ? (
+          <div className="field">
+            <label htmlFor="qr-link">What the QR opens</label>
+            <select id="qr-link" value={qr.link ?? 'label'} onChange={(e) => set({ qr: { ...qr, link: e.target.value as QrLink } })}>
+              <option value="common">The TrueScan scanner (the same QR on every label)</option>
+              <option value="label">This label's own page (a different QR on every label)</option>
+            </select>
+            <span className="small muted">
+              {(qr.link ?? 'label') === 'common'
+                ? 'A plain link to the scanner. The SecureCode does the checking; the QR carries nothing about the label.'
+                : "Shows this label's details before the camera check, and counts each time it is opened."}
+            </span>
+          </div>
+        ) : null}
+        {qr ? (
+          <label className="check" htmlFor="qr-join">
+            <input
+              id="qr-join"
+              type="checkbox"
+              checked={Boolean(qr.joined)}
+              onChange={(e) =>
+                set({
+                  qr: e.target.checked
+                    ? { ...(defaultJoinedQr(page, draft, quiet) ?? joinedQr(draft, 'left', quiet)), link: qr.link }
+                    : { ...qr, joined: null },
+                })
+              }
+            />
+            <span>
+              Join the QR to the SecureCode as one mark
+              <br />
+              <span className="small muted">
+                The QR sits against the code and moves with it, so the label shows one mark instead of two. Its size and position are set for you.
+              </span>
+            </span>
+          </label>
+        ) : null}
+        {qr?.joined ? (
+          <div className="grid" style={{ gap: 10 }}>
+            <div className="field">
+              <label htmlFor="qr-side">QR on which side of the code</label>
+              <select
+                id="qr-side"
+                value={qr.joined}
+                onChange={(e) => set({ qr: { ...joinedQr(draft, e.target.value as QrSide, quiet), link: qr.link } })}
+              >
+                {QR_SIDES.map((side) => (
+                  <option key={side} value={side}>
+                    {side.charAt(0).toUpperCase() + side.slice(1)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="small muted">
+              QR {qr.size_mm} mm. The whole mark is {markSizeMm(draft, qr, quiet).map((v) => v.toFixed(1)).join(' × ')} mm.
+            </p>
+          </div>
+        ) : null}
+        {qr && !qr.joined ? (
           <div className="grid" style={{ gap: 10 }}>
             <div className="inline">
               <div className="field">
@@ -678,7 +800,7 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
               </div>
             </div>
             <div className="actions">
-              <button type="button" className="btn" onClick={() => set({ qr: defaultQr(page, draft, quiet) })}>
+              <button type="button" className="btn" onClick={() => set({ qr: { ...defaultQr(page, draft, quiet), link: qr.link } })}>
                 Fit clear of the code
               </button>
             </div>

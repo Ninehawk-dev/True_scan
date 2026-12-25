@@ -1,5 +1,6 @@
 import { takeCaptureNote } from '../lib/captureNote';
 import { preparePhoto } from '../lib/preparePhoto';
+import { clearQrLink, linkedQrToken } from '../lib/qrLink';
 import { RetakeError, scanSessionId } from '../lib/retakes';
 import { createStore } from '../lib/storage';
 import type {
@@ -120,6 +121,7 @@ const RESULT_REASONS: readonly ResultReason[] = [
   'colours_missing',
   'colours_unreadable',
   'print_mismatch',
+  'codes_differ',
   'not_issued',
   'withdrawn',
   'not_active',
@@ -294,6 +296,9 @@ export function createEngineVerificationService({
       form.append('location_status', location?.status ?? 'unavailable');
       // Links the photos of one scan, so the server ends it with one answer within a few tries.
       form.append('session_id', scanSessionId());
+      // A scan started from a label's QR page: the server checks the photo shows that same label.
+      const qrToken = linkedQrToken();
+      if (qrToken) form.append('qr_token', qrToken);
       const note = takeCaptureNote();
       if (note) form.append('notes', note);
       if (location?.position) {
@@ -304,7 +309,9 @@ export function createEngineVerificationService({
       const response = await request('/api/verify', { method: 'POST', body: form }, VERIFY_TIMEOUT_MS);
       if (response.status === 422) throw new Error(await unreadableMessage(response));
       if (!response.ok) throw new Error(SERVICE_MESSAGE);
+      // A retake request throws here, keeping the QR link for the next photo of the same scan.
       const result = toVerificationResult(await response.json());
+      clearQrLink();
       record(result);
       return result;
     },

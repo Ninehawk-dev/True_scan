@@ -103,7 +103,9 @@ describe('camera permission denied', () => {
     const user = userEvent.setup();
     const { router } = renderApp('/scan');
 
-    const alert = await screen.findByRole('alert');
+    // The scanner takes about a second to give up on the camera, right at the default 1 s wait:
+    // the test passed or failed with the machine's load.
+    const alert = await screen.findByRole('alert', undefined, { timeout: 5000 });
     expect(within(alert).getByText('Camera access is blocked')).toBeInTheDocument();
     await user.click(within(alert).getByRole('button', { name: 'Enter code manually' }));
     expect(router.state.location.pathname).toBe('/scan/manual');

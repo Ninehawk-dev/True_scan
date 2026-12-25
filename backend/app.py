@@ -1074,6 +1074,9 @@ async def run_verify(
     # The phone's random id for one scan, so the photos of that scan are judged together
     # (scan_decision). Without one (an older app), each photo is judged on its own as before.
     session_id: Optional[str] = Form(None),
+    # Set when the scan was started from a label's QR page (/q/<token>): the QR and the SecureCode
+    # are one mark, so the photo must show the same label the QR named.
+    qr_token: Optional[str] = Form(None, max_length=64),
 ):
     db = get_db()
     location, location_status = clean_location(lat, lng, accuracy_m, location_status)
@@ -1141,6 +1144,9 @@ async def run_verify(
         attempt.measures.update(scan_attempts.photo_measures(cap_path))
     seed = attempt.label_id
     p = codes.find_by_seed(seed) if seed is not None else None
+    if p is not None:
+        # This photo names a label: earlier photos of another label are not part of its scan.
+        history = scan_attempts.since_label_change(history, p["id"])
     if p is None and seed is None:
         earlier = scan_attempts.last_pattern_id(history)
         p = db.patterns.find_one({"id": earlier}) if earlier is not None else None
@@ -1149,6 +1155,16 @@ async def run_verify(
                    if p else 0)
     decision = scan_decision.decide(attempt, p, history, single=session_id is None, prior_scans=prior_scans,
                                     line=cdp_engine.THRESHOLD_AUTHENTIC)
+    # The QR this scan was started from, against the label this photo itself named. A token that
+    # names no label, or a photo that named none, changes nothing.
+    via_qr, qr_pattern_id = None, None
+    if qr_token and p is not None and seed is not None:
+        linked = codes.find_by_token(qr_token, {"_id": 0, "id": 1})
+        if linked:
+            qr_pattern_id = linked["id"]
+            via_qr = qr_pattern_id == p["id"]
+            if not via_qr:
+                decision = scan_decision.codes_differ(decision)
     label_format = result.get("label_format") or ("NH-C1" if matrix else None)
 
     if not decision.final:
@@ -1222,6 +1238,10 @@ async def run_verify(
         # and on which photo of the scan it came.
         "reason":            decision.reason,
         "session_try":       decision.try_no,
+        # True when the scan was started from this label's own QR page, False when from another
+        # label's (then `qr_pattern_id` is that label), None when no QR was involved.
+        "via_qr":            via_qr,
+        "qr_pattern_id":     qr_pattern_id if via_qr is False else None,
         "print_size_mm":     print_size_mm,
         "notes":             notes,
         "created_at":        datetime.utcnow(),

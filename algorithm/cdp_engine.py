@@ -3547,6 +3547,20 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         for r, c in matrix_code.DATA_CELLS:
             confusion[names[want[r][c]]][names[got[r][c]]] += 1
     info["confusion"] = confusion
+    # The same read cell by cell, for staff to see where a label misreads (one corner, one colour,
+    # a glare patch): both grids row by row, top grid first. "." right, ":" right but only just,
+    # "x" another colour, "?" unread. 192 characters; pilot cells included.
+    marks = []
+    for g, (got, want) in enumerate(((read.m1, decoded.m1), (read.m2, decoded.m2))):
+        for r in range(matrix_code.ROWS):
+            for c in range(matrix_code.COLS):
+                if got[r][c] is None:
+                    marks.append("?")
+                elif got[r][c] != want[r][c]:
+                    marks.append("x")
+                else:
+                    marks.append(":" if (g, r, c) in read.weak else ".")
+    info["cells"] = "".join(marks)
 
     pattern = PATTERN_LOOKUP(decoded.label_id)
     if not pattern:
@@ -3573,6 +3587,7 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         "dbg_align":    dbg_align,
         "detection":    detection,
         "info":         info,
+        "paper_grid":   read.stats.get("paper"),
     }
 
 
@@ -3894,6 +3909,13 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
             _paper = float(np.percentile(cv2.cvtColor(captured_bgr, cv2.COLOR_BGR2GRAY), 90))
             _tone = tone_transfer(captured_gray, reference_gray, _paper)
             _mx["info"].update(_tone)
+            # The same measure against the paper white the grid reader found beside the grids. The
+            # whole photo's bright level moves with what else is in the frame (a QR beside the code,
+            # the desk); the bench decides which of the two is steadier.
+            if _mx.get("paper_grid"):
+                _grid = tone_transfer(captured_gray, reference_gray, _mx["paper_grid"])
+                _mx["info"].update(tone_paper_grid=_grid["tone_paper"], tone_mid_grid=_grid["tone_mid"],
+                                   tone_light_grid=_grid["tone_light"])
             print(f"[QUALITY] tone mid={_tone['tone_mid']:.3f} light={_tone['tone_light']:.3f} "
                   f"(paper {_tone['tone_paper']:.0f}, bars {_tone['tone_bar']:.0f})")
         except Exception as _e:

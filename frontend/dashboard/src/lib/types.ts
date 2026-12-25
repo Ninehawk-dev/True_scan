@@ -269,6 +269,9 @@ export interface ScanDetail extends ScanRow {
   scores: Record<'moire' | 'color' | 'correlation' | 'gradient', number | null>;
   photo_url: string | null;
   retake_requested: boolean;
+  /** How each cell of the two colour grids read, top grid first, 192 characters:
+   *  "." right, ":" right but only just, "x" another colour, "?" unread. Null when there is no such read. */
+  cells?: string | null;
 }
 
 export interface Report {
@@ -387,13 +390,23 @@ export interface SeamBand {
 }
 
 /** The scannable QR on the label. Smallest size that scans reliably on a pack is 12 mm. */
+export type QrSide = 'left' | 'right' | 'above' | 'below';
+
 export interface QrSpec {
   x_mm: number;
   y_mm: number;
   size_mm: number;
+  /** Set when the QR is joined to the SecureCode as one mark: the server then works out the three numbers. */
+  joined?: QrSide | null;
+  /** What the QR opens: 'common' the scanner, the same QR on every label; 'label' this label's own page. */
+  link?: QrLink;
 }
 
+export type QrLink = 'label' | 'common';
+
 export const MIN_QR_MM = 12;
+/** A joined QR is as tall as the code block, but never larger than this (artwork.py). */
+export const MAX_JOINED_QR_MM = 16;
 
 export interface Placement {
   page: number;

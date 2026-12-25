@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearQrLink, linkedQrToken } from '../lib/qrLink';
 import { renderApp } from '../test/renderApp';
 import type { Recall } from '../services/recallService';
 import type { QrResult } from '../services/qrService';
@@ -21,6 +22,7 @@ const REGISTERED: QrResult = {
 };
 
 beforeEach(() => {
+  clearQrLink();
   checkQr.mockReset();
   lookupRecall.mockReset();
   lookupRecall.mockResolvedValue(null);
@@ -41,8 +43,22 @@ describe('the page behind a printed QR', () => {
     // no GPS in this test browser: the check still goes ahead and says why there is no position
     expect(checkQr.mock.calls[0]?.[1]?.status).toBe('unavailable');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Check the SecureCode with your camera' }));
+    // The camera check is the next step, placed before the product details.
+    const check = screen.getByRole('button', { name: 'Check the SecureCode with your camera' });
+    expect(check.compareDocumentPosition(screen.getByText('Face Serum')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(linkedQrToken()).toBeUndefined();
+    await userEvent.click(check);
     expect(router.state.location.pathname).toBe('/scan');
+    // The scan that follows carries this QR's token, so the server can check both name one label.
+    expect(linkedQrToken()).toBe('ABCDEFGHIJKLMNOPQRST');
+  });
+
+  it('does not link a scan to a QR that names no label', async () => {
+    checkQr.mockResolvedValue({ state: 'not_registered' });
+    const { router } = renderApp('/q/AAAAAAAAAAAAAAAAAAAA');
+    await userEvent.click(await screen.findByRole('button', { name: 'Check the SecureCode with your camera' }));
+    expect(router.state.location.pathname).toBe('/scan');
+    expect(linkedQrToken()).toBeUndefined();
   });
 
   it('warns about a label that has been checked many times', async () => {

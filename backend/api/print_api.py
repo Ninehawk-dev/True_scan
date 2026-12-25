@@ -25,7 +25,7 @@ import matrix_keys
 import mfa
 from artwork import (MAX_ARTWORK_BYTES, MIN_GUTTER_MM, MIN_MARGIN_MM, MIN_QR_MM, PAPERS, PATTERN_SIZES_MM, PROOF_TOKEN, QUIET_MM,
                      build_print_pdf, build_sheet_pdf, describe_pdf, footprint_mm, sheet_defaults, sheet_layout,
-                     validate_placement)
+                     validate_placement, with_resolved_qr)
 from auth import current_account
 from api.brand_api import _label_tools, brand_scope, require_brand_admin
 from database import download_raw_file, get_db, get_next_id, reserve_ids, upload_raw_file
@@ -113,10 +113,17 @@ class SeamBand(BaseModel):
 class QrSpec(BaseModel):
     """Where the QR code goes on the label. At least 12 mm: smaller ones fail on common phones
     once printed on a pack. The QR links to the verification page; it carries no secret that the
-    scan itself doesn't also check."""
-    x_mm: float = Field(ge=0)
-    y_mm: float = Field(ge=0)
-    size_mm: float = Field(ge=MIN_QR_MM, le=60)
+    scan itself doesn't also check.
+
+    `joined` makes the QR one mark with the SecureCode: it sits on that side of the code, and its
+    position and size are worked out by the server (artwork.joined_qr), not taken from here."""
+    x_mm: float = Field(0.0, ge=0)
+    y_mm: float = Field(0.0, ge=0)
+    size_mm: float = Field(MIN_QR_MM, ge=MIN_QR_MM, le=60)
+    joined: Optional[Literal["left", "right", "above", "below"]] = None
+    # "label": this label's own page, a different QR on every label. "common": just the scanner, the
+    # same plain link on every label (artwork.common_link).
+    link: Literal["label", "common"] = "label"
 
 
 class Placement(BaseModel):
@@ -207,7 +214,7 @@ def _update_config(doc: dict, body: ArtworkPatch, who: str) -> dict:
     if body.placement is not None:
         placement = body.placement.model_dump()
         _check_placement(placement, doc["pages"])
-        changes["placement"] = placement
+        changes["placement"] = with_resolved_qr(placement)
     if body.sheet is not None:
         sheet = body.sheet.model_dump()
         _check_sheet(sheet, doc, changes.get("placement", doc["placement"]))

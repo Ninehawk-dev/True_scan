@@ -31,6 +31,8 @@ describe('the alert says why, in words that never call the product fake', () => 
     ['print_mismatch', 'Copy suspected', /doesn't match the brand's record/],
     ['no_clear_photo', 'Could not verify', /couldn't get a clear photo/],
     ['label_not_found', 'Could not verify', /couldn't find the label/],
+    // Two packs to hand can cause this by mistake, so it is not worded as a copy.
+    ['codes_differ', 'Could not verify', /QR you opened and the SecureCode you scanned belong to two different labels/],
   ])('%s', (reason, heading, line) => {
     const page = show(notConfirmed(reason));
     expect(page.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument();

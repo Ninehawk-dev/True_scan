@@ -201,6 +201,39 @@ def test_the_tone_measure_is_kept_on_the_scan_record(world, db, tmp_path):
     measures = scan_decision.measures_of(result)
     assert measures["tone_mid"] == result["matrix"]["tone_mid"]
     assert result["verdict"] == "AUTHENTIC"                       # recorded only: the answer is unchanged
+    # The same measure against the paper white found beside the grids (the label's own white, 255;
+    # the desk round it in this photo is 240).
+    assert abs(result["matrix"]["tone_paper_grid"] - 255) < 6
+    assert abs(measures["tone_light_grid"] - measures["tone_light"]) < 0.1
+
+
+def test_the_scan_record_shows_which_cells_were_misread(world, db, tmp_path):
+    import matrix_keys
+    import scan_decision
+    row = _run(world, db)[0]
+    path = _label_photo(row, tmp_path)
+    clean = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    cells = clean["matrix"]["cells"]
+    assert len(cells) == 192 and set(cells) <= {".", ":"}         # every cell right on a clean photo
+    assert scan_decision.measures_of(clean)["cells"] == cells
+
+    # Repaint the top grid's cell (row 2, column 5) in a colour it is not: that cell, and only that
+    # one, is marked. The photo is the label turned 12 degrees, so find the cell through the read.
+    import matrix_label
+    import matrix_reader
+    img = cv2.imread(path)
+    read = matrix_reader.read_grids(img)
+    issued = matrix_keys.grids(codes.seed_of(row), row["matrix_key_version"])[0][2][5]
+    other = next(v for v in (-1, 0, 1) if v != issued)
+    m = matrix_label.MODULE_PX
+    x, y = (5 + 1) * m, (2 + 1) * m                                # in label pixels; +1 for the border
+    corners = np.float32([[x, y], [x + m, y], [x + m, y + m], [x, y + m]]).reshape(-1, 1, 2)
+    quad = cv2.perspectiveTransform(corners, read.homography).reshape(-1, 2)
+    r, g, b = matrix_label.SRGB[matrix_label.INK[other]]
+    cv2.fillConvexPoly(img, np.round(quad).astype(np.int32), (b, g, r))
+    cv2.imwrite(path, img)
+    marked = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))["matrix"]["cells"]
+    assert marked[2 * 16 + 5] == "x" and marked.count("x") == 1 and "?" not in marked
 
 
 def test_a_photo_that_shows_no_pattern_is_unclear():

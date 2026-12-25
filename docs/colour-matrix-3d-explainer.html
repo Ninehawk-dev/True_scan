@@ -1,0 +1,1080 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The colour-matrix label as a box</title>
+<style>
+  :root {
+    --paper: #f2efe7; --plate: #fffdf8; --ink: #15171c; --soft: #5a5d65; --rule: rgba(21, 23, 28, .18);
+    --hi: #ffd84d; --on-hi: #15171c;
+    /* The drawing: the stage behind it, the printed sheet, the black frame of a grid. */
+    --stage: #e3dfd3; --sheet: #fbfaf5; --frame: #0c0c0e;
+    /* The three cell colours, brightened for the screen, and the three depths. */
+    --red: #ee2d35; --green: #0bab57; --blue: #3a43c4;
+    --d1: #b98900; --d2: #d4267a; --d3: #0095c8;
+    --display: Bahnschrift, "DIN Alternate", "Arial Narrow", "Segoe UI", system-ui, sans-serif;
+    --body: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper: #121317; --plate: #1a1c21; --ink: #eceae4; --soft: #a2a49d; --rule: rgba(236, 234, 228, .22); --stage: #0b0c0f; --sheet: #f3f1ea; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 var(--body); }
+  h1, h2, h3 { font-family: var(--display); font-stretch: 85%; letter-spacing: .01em; line-height: 1.12; margin: 0; text-wrap: balance; }
+  p { margin: 0 0 .8em; }
+  button, input { font: inherit; color: inherit; }
+  .mono { font-family: var(--mono); font-size: .88em; }
+  :focus-visible { outline: 3px solid var(--hi); outline-offset: 2px; box-shadow: 0 0 0 5px var(--ink); }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  main { max-width: 1180px; margin: 0 auto; padding: 0 16px 56px; }
+  header.top { padding: 34px 0 18px; }
+  .eyebrow { font: 600 .74rem var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--soft); margin: 0; }
+  h1 { font-size: clamp(1.9rem, 4.6vw, 3rem); margin: 8px 0 10px; }
+  .lede { font-size: 1.05rem; max-width: 62ch; margin: 0; }
+
+  .steps { list-style: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 0; margin: 0 0 12px; }
+  .steps button { width: 100%; min-height: 46px; padding: 6px 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: transparent; border: 1px solid var(--rule); cursor: pointer; }
+  .steps b { font: 700 1.1rem/1 var(--display); }
+  .steps span { font-size: .72rem; color: var(--soft); white-space: nowrap; }
+  .steps button:hover { border-color: var(--ink); }
+  .steps button[aria-current] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .steps button[aria-current] span { color: inherit; }
+
+  .stage { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr); gap: 24px; align-items: start; }
+  .view { position: sticky; top: 10px; }
+  #scene { display: block; width: 100%; aspect-ratio: 4 / 3; background: var(--stage); border: 1px solid var(--rule); cursor: grab; touch-action: pan-y; }
+  #scene:active { cursor: grabbing; }
+  .tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .btn { min-height: 40px; padding: 6px 13px; background: var(--plate); border: 1px solid var(--ink); cursor: pointer; font-size: .9rem; }
+  .btn:hover:not(:disabled) { background: var(--hi); color: var(--on-hi); }
+  .btn:disabled { opacity: .4; cursor: default; }
+  .btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  .btn.push { margin-left: auto; }
+  .hint { font-size: .8rem; color: var(--soft); margin: 8px 0 0; }
+
+  .panel { background: var(--plate); border: 1px solid var(--rule); padding: 18px 20px 8px; min-width: 0; }
+  .where { font: 600 .72rem var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--soft); margin: 0 0 6px; }
+  .panel h2 { font-size: 1.55rem; margin-bottom: 12px; }
+  .panel h3 { font-size: 1.02rem; margin: 16px 0 6px; }
+  .pane p, .pane li { max-width: 60ch; }
+  .sw { display: inline-block; width: 13px; height: 13px; vertical-align: -1px; border: 1px solid var(--rule); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+  .red { background: var(--red); } .green { background: var(--green); } .blue { background: var(--blue); }
+  .d1 { background: var(--d1); } .d2 { background: var(--d2); } .d3 { background: var(--d3); }
+
+  ol.parts { list-style: none; padding: 0; margin: 0 0 12px; counter-reset: part; }
+  ol.parts li { counter-increment: part; position: relative; padding: 7px 0 7px 34px; border-top: 1px solid var(--rule); }
+  ol.parts li::before { content: counter(part); position: absolute; left: 0; top: 9px; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--paper); font: 700 .78rem/22px var(--mono); text-align: center; }
+  ol.parts b { display: block; }
+
+  table { border-collapse: collapse; font-size: .92rem; margin: 4px 0 12px; }
+  th, td { text-align: left; padding: 5px 16px 5px 0; border-bottom: 1px solid var(--rule); }
+  th { font: 600 .68rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); }
+  td.num { font-family: var(--mono); text-align: right; }
+  td.on { font-weight: 700; box-shadow: inset 0 -3px 0 var(--hi); }
+
+  .ctl { display: grid; grid-template-columns: max-content minmax(0, 1fr) 2.2em; align-items: center; gap: 6px 10px; margin: 12px 0; font-size: .9rem; }
+  .ctl input { width: 100%; accent-color: var(--ink); }
+  .ctl output { font-family: var(--mono); text-align: right; }
+  .readout { margin: 0 0 10px; display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: .92rem; }
+  .readout dt { color: var(--soft); }
+  .readout dd { margin: 0; }
+  .verdict { border: 2px solid var(--ink); padding: 9px 12px; font-weight: 600; }
+  .verdict.yes { background: var(--ink); color: var(--paper); }
+  .big { font: 700 2.3rem/1 var(--display); margin: 4px 0 2px; }
+  .big small { font: 400 .95rem var(--body); color: var(--soft); }
+
+  ol.bars { list-style: none; padding: 0; margin: 10px 0 14px; font-size: .86rem; }
+  ol.bars li { display: grid; grid-template-columns: 3.6em minmax(0, 1fr) 2.4em; align-items: center; gap: 8px; padding: 2px 0; }
+  ol.bars i { display: block; height: 10px; background: var(--ink); }
+  ol.bars b { font-family: var(--mono); font-weight: 600; text-align: right; }
+
+  ol.chain { list-style: none; display: flex; flex-wrap: wrap; align-items: stretch; gap: 6px; padding: 0; margin: 4px 0 14px; font-size: .84rem; }
+  ol.chain li { border: 1px solid var(--rule); padding: 6px 10px; display: flex; flex-direction: column; justify-content: center; }
+  ol.chain li small { font: 600 .74rem var(--mono); color: var(--soft); }
+  ol.chain li.key { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  ol.chain li.op { border: 0; padding: 0 1px; color: var(--soft); font-size: 1.1rem; }
+  ol.chain li.out { border-color: var(--ink); }
+
+  fieldset { border: 1px solid var(--rule); margin: 0 0 12px; padding: 8px 12px 10px; }
+  legend { font: 600 .68rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--soft); padding: 0 6px; }
+  fieldset label { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; }
+  fieldset input { accent-color: var(--ink); }
+  .hex { font-family: var(--mono); font-size: .86rem; overflow-wrap: anywhere; }
+
+  ol.gates { padding-left: 1.4em; margin: 0 0 12px; }
+  ol.gates li { padding: 7px 0; border-top: 1px solid var(--rule); }
+  ol.gates li::marker { font: 700 1rem var(--display); }
+  ol.gates b { display: block; }
+  .stop { display: block; font-size: .88rem; color: var(--soft); margin-top: 2px; }
+  .ans { font-weight: 700; color: var(--ink); white-space: nowrap; }
+  .note { border: 2px solid var(--ink); padding: 12px 14px; margin: 0 0 12px; }
+  .note h3 { margin-top: 0; }
+  .note p:last-child { margin-bottom: 0; }
+
+  footer { margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--ink); font-size: .82rem; color: var(--soft); }
+  footer p { max-width: 90ch; margin: 0 0 .4em; }
+
+  @media (max-width: 900px) {
+    .stage { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+    .view { position: static; }
+    .steps span { display: none; }
+    .hint { display: none; }
+  }
+  /* On a phone held upright the drawing stays in view while the text scrolls under it. */
+  @media (max-width: 900px) and (orientation: portrait) and (min-height: 600px) {
+    .view { position: sticky; top: 0; z-index: 2; background: var(--paper); padding: 6px 0 8px; }
+  }
+  @media (max-width: 480px) {
+    .btn { padding: 6px 9px; font-size: .84rem; }
+    #back, #next { min-width: 40px; }
+    .btn .word { display: none; }                      /* the arrows alone, so the five buttons stay on one line */
+    .panel { padding: 14px 14px 4px; }
+    th, td { padding-right: 10px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <p class="eyebrow">Colour-matrix label · profile NH-C1</p>
+    <h1>Two grids, one box, one lock</h1>
+    <p class="lede">The label prints two colour grids and a pattern. This page shows, one step at a time, how the grids and the pattern are tied together so that one cannot be made without the other. Everything you see is worked out live from a label number.</p>
+  </header>
+
+  <nav aria-label="Steps"><ol class="steps" id="steps"></ol></nav>
+
+  <div class="stage">
+    <div class="view">
+      <canvas id="scene" tabindex="0" role="img" aria-label="Drawing of the label"></canvas>
+      <div class="tools">
+        <button class="btn" id="back" type="button" aria-label="Back">← <span class="word">Back</span></button>
+        <button class="btn" id="next" type="button" aria-label="Next"><span class="word">Next</span> →</button>
+        <button class="btn" id="play" type="button" aria-pressed="false">Play all</button>
+        <button class="btn" id="spin" type="button" aria-pressed="false">Spin</button>
+        <button class="btn push" id="another" type="button">Another label</button>
+      </div>
+      <p class="hint">Drag the drawing to turn it, or click it and use the arrow keys. Anywhere else, ← and → change the step. Everything the drawing shows is also written in the panel.</p>
+    </div>
+
+    <section class="panel" aria-label="What this step shows">
+      <div aria-live="polite">
+        <p class="where"><span id="where"></span> · label number <span id="labelNo"></span></p>
+        <h2 id="title"></h2>
+      </div>
+
+      <div class="pane" data-step="1">
+        <p>This is the whole mark as it prints. It has four parts.</p>
+        <ol class="parts">
+          <li><b>QR code: the link</b>A normal black QR code. It holds the link to this label's web page, so any phone camera can open it. It sits to the left of the colour code, centred on it and about as tall. The one drawn here is a stand-in. It will not scan.</li>
+          <li><b>Top grid</b>6 rows of 16 cells inside a solid black border. Every cell is red, green or blue.</li>
+          <li><b>Pattern</b>A square of fine detail with four round markers. It is drawn from a secret number. Step 6 shows how.</li>
+          <li><b>Right grid</b>A second grid of the same kind, printed turned a quarter turn clockwise.</li>
+        </ol>
+        <p>The corner above the right grid stays empty paper.</p>
+        <h3>What the two grids hold</h3>
+        <p>30 bytes in all. First 1 header byte, the label number (4 bytes) and a 2-byte signature made with the secret key. Then 23 repair bytes, so the label can still be read when some cells are misread. Each byte is printed as 6 cells.</p>
+        <p>Six more cells in each grid are pilot cells. They sit in fixed places and always have the same colours.</p>
+      </div>
+
+      <div class="pane" data-step="2" hidden>
+        <p>Picture each grid folded up along the edge that touches the pattern. The grids become two walls. The pattern is the floor of a box.</p>
+        <p>Both grids have the same 6 rows. Standing up, each row is a height level. Row 6 is at the bottom and row 1 is at the top, on both walls.</p>
+        <p>Nothing is folded on the real label. The box is a picture of how the two grids are read together.</p>
+      </div>
+
+      <div class="pane" data-step="3" hidden>
+        <p>Take one cell from each wall, on the same row. Each colour stands for a depth number. The numbers are different on the two walls.</p>
+        <table id="depths">
+          <thead><tr><th>Colour</th><th>On the top grid</th><th>On the right grid</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p>The two cells make a point only when their depth numbers are equal. So red meets green, green meets blue, and blue meets red.</p>
+        <div class="ctl">
+          <label for="row3">Row</label><input id="row3" type="range" min="1" max="6" step="1"><output id="row3o" for="row3"></output>
+          <label for="tx">Top grid column</label><input id="tx" type="range" min="1" max="16" step="1"><output id="txo" for="tx"></output>
+          <label for="rz">Right grid column</label><input id="rz" type="range" min="1" max="16" step="1"><output id="rzo" for="rz"></output>
+        </div>
+        <dl class="readout">
+          <dt>Top grid cell</dt><dd id="p3a"></dd>
+          <dt>Right grid cell</dt><dd id="p3b"></dd>
+        </dl>
+        <p class="verdict" id="p3v" role="status"></p>
+      </div>
+
+      <div class="pane" data-step="4" hidden>
+        <p>Now try every cell of the top grid against every cell of the right grid, on one row. That is 16 × 16 = 256 pairs.</p>
+        <div class="ctl">
+          <label for="row4">Row</label><input id="row4" type="range" min="1" max="6" step="1"><output id="row4o" for="row4"></output>
+        </div>
+        <p class="verdict" id="p4v" role="status"></p>
+        <table id="p4t">
+          <thead><tr><th>Top grid</th><th>Right grid</th><th>Depth</th><th>Points</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p>Each line counts the cells of one colour on the top grid, times the cells of its matching colour on the right grid.</p>
+      </div>
+
+      <div class="pane" data-step="5" hidden>
+        <p>Do the same for all 6 rows. There are 6 × 16 × 16 = 1,536 places where a point could be.</p>
+        <p class="big"><span id="p5n" aria-hidden="true"></span><span class="vh" id="p5sr"></span> <small>points, of 1,536 possible</small></p>
+        <ol class="bars" id="p5rows" aria-label="Points on each row"></ol>
+        <p>The points follow from the colours alone. Anyone holding the label can work them out. They are not the secret. The secret comes next.</p>
+        <p><span class="dot d1"></span>depth 1 &nbsp; <span class="dot d2"></span>depth 2 &nbsp; <span class="dot d3"></span>depth 3</p>
+      </div>
+
+      <div class="pane" data-step="6" hidden>
+        <p>The server writes both grids and every point into one long list of bytes, always in the same order. It runs the list through a keyed hash (HMAC-SHA256). A keyed hash is a one-way mixer: only someone who holds the secret key gets the right result. The result is 32 bytes, called the seed.</p>
+        <p>The seed draws the pattern on the floor: stripes, 32 × 32 grey blocks, small colour shifts and four round markers.</p>
+        <ol class="chain">
+          <li>Both grids<small>192 cells</small></li><li class="op" aria-hidden="true">+</li>
+          <li>Every point<small id="p6n"></small></li><li class="op" aria-hidden="true">+</li>
+          <li class="key">Secret key<small style="color:inherit">on the server only</small></li><li class="op" aria-hidden="true">→</li>
+          <li class="out">Seed<small>32 bytes</small></li><li class="op" aria-hidden="true">→</li>
+          <li class="out">Pattern<small>the floor</small></li>
+        </ol>
+        <fieldset>
+          <legend>Try it</legend>
+          <label><input type="radio" name="scenario" value="issued" checked> The label as it was issued</label>
+          <label><input type="radio" name="scenario" value="cell"> Change the colour of one cell</label>
+          <label><input type="radio" name="scenario" value="guess"> A label made by someone without the key</label>
+        </fieldset>
+        <dl class="readout">
+          <dt>Issued seed starts</dt><dd class="hex" id="p6a"></dd>
+          <dt>Seed shown now starts</dt><dd class="hex" id="p6b"></dd>
+        </dl>
+        <p id="p6v" role="status"></p>
+        <p><b>Without the key, nobody can make grids and a pattern that belong together.</b> A label made that way is answered <span class="ans">Not registered</span>.</p>
+      </div>
+
+      <div class="pane" data-step="7" hidden>
+        <p>The phone takes the photo. The server does the reading, because the key is kept there. The checks run in order. Each one is a gate, and the scan stops at the first gate it does not pass.</p>
+        <ol class="gates">
+          <li><b>Colours read</b>The server finds each grid by its black border. The pilot cells (circled in the drawing) show it what red, green and blue look like in this photo. Every other cell is given the nearest of the three.
+            <span class="stop">A poor photo: <span class="ans">Take the photo again</span>. A clear photo with no colour in the grids, or with weak colours and pilot cells that read wrong: <span class="ans">Copy suspected</span>.</span></li>
+          <li><b>Bytes repaired</b>Every 6 cells become a byte again. The 23 repair bytes rebuild the bytes that were misread or lost to glare.
+            <span class="stop">Too much lost: <span class="ans">Take the photo again</span>.</span></li>
+          <li><b>Signature</b>The 2 signature bytes must be the ones the secret key gives for this label number.
+            <span class="stop">If not: <span class="ans">Not registered</span>.</span></li>
+          <li><b>Registry and seed fingerprint</b>The label number must be one that was issued. The server works the seed out again from the grids as issued, and compares its fingerprint with the one on record.
+            <span class="stop">If not: <span class="ans">Not registered</span>.</span></li>
+          <li><b>Photo sharp enough</b>The server redraws the pattern from the seed and measures how blurred the pattern in the photo is. A photo that is too blurred is not judged.
+            <span class="stop">Too blurred: <span class="ans">Take the photo again</span>.</span></li>
+          <li><b>Print check</b>The pattern in the photo is compared with the redrawn one.
+            <span class="stop">It matches: <span class="ans">Registered</span>. It does not: <span class="ans">Copy suspected</span>, which the brand's dashboard lists as <span class="ans">Not confirmed</span>.</span></li>
+        </ol>
+        <p>A scan that never gets a usable photo also ends as <span class="ans">Not confirmed</span>.</p>
+        <div class="note">
+          <h3>What this does not settle yet</h3>
+          <p>A good colour photocopy carries the same colours. So everything up to the print check reads the same on a copy as on the original: the colours, the bytes, the signature, the registry and the seed.</p>
+          <p>Telling a copy from the original rests on the print check alone. That check is still being measured against real photocopies.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <noscript><p>This page needs JavaScript to draw the label.</p></noscript>
+
+  <footer>
+    <p>An illustration, made with a demo key. The colours and pattern here are not those of any printed label. Colours are brightened for the screen.</p>
+    <p>Worked out on this page with the same steps as <span class="mono">algorithm/matrix_core.py</span>, <span class="mono">matrix_code.py</span>, <span class="mono">matrix_label.py</span> and the pattern generator in <span class="mono">cdp_engine.py</span>. Works offline. Nothing is sent anywhere.</p>
+  </footer>
+</main>
+
+<script>
+/* The label maths: the same steps as algorithm/matrix_code.py, matrix_core.py and the pattern
+   generator in cdp_engine.py (regenerate_reference), as far as this page needs them. */
+const Core = (() => {
+  // ── SHA-256 and HMAC in plain JS: crypto.subtle is not available to a page opened from a file ──
+  const K = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
+    0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+    0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
+    0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08,
+    0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+
+  function sha256(bytes) {
+    const len = bytes.length;
+    const padded = new Uint8Array(((len + 9 + 63) >> 6) << 6);
+    padded.set(bytes);
+    padded[len] = 0x80;
+    const view = new DataView(padded.buffer);
+    view.setUint32(padded.length - 8, Math.floor((len * 8) / 4294967296));
+    view.setUint32(padded.length - 4, (len * 8) >>> 0);
+    const h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const w = new Uint32Array(64);
+    for (let off = 0; off < padded.length; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = view.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let [a, b, c, d, e, f, g, hh] = h;
+      for (let i = 0; i < 64; i++) {
+        const t1 = (hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+        const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+        hh = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+    const out = new Uint8Array(32);
+    const outView = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i]);
+    return out;
+  }
+
+  function hmac(key, message) {
+    const k = key.length > 64 ? sha256(key) : key;
+    const inner = new Uint8Array(64 + message.length).fill(0x36, 0, 64);
+    const outer = new Uint8Array(64 + 32).fill(0x5c, 0, 64);
+    for (let i = 0; i < k.length; i++) { inner[i] ^= k[i]; outer[i] ^= k[i]; }
+    inner.set(message, 64);
+    outer.set(sha256(inner), 64);
+    return sha256(outer);
+  }
+
+  const ascii = (text) => Uint8Array.from(text, (ch) => ch.charCodeAt(0));
+  const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+  // ── Layout (matrix_code) ──
+  const RED = -1, GREEN = 0, BLUE = 1;
+  const ROWS = 6, COLS = 16;
+  const PILOTS = [[0, 0, RED], [0, 15, GREEN], [5, 0, BLUE], [5, 15, RED], [2, 7, GREEN], [3, 8, BLUE]];
+  const pilotAt = (r, c) => PILOTS.find((p) => p[0] === r && p[1] === c);
+  const DATA_CELLS = [];
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (!pilotAt(r, c)) DATA_CELLS.push([r, c]);
+  const TRITS_PER_BYTE = 6, TOTAL_BYTES = 30, DATA_BYTES = 7, PARITY_BYTES = 23, PROFILE_NUMBER = 1;
+  const MASK = sha256(ascii('NH-C1 whitening v1')).slice(0, TOTAL_BYTES);
+
+  // ── Reed-Solomon encoding over GF(256), polynomial 0x11D ──
+  const EXP = new Array(512).fill(0), LOG = new Array(256).fill(0);
+  for (let i = 0, x = 1; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+  for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+  const mul = (a, b) => (a === 0 || b === 0 ? 0 : EXP[LOG[a] + LOG[b]]);
+  function generator(nsym) {
+    let g = [1];
+    for (let i = 0; i < nsym; i++) {
+      const next = new Array(g.length + 1).fill(0), root = EXP[i % 255];
+      g.forEach((a, j) => { next[j] ^= a; next[j + 1] ^= mul(a, root); });
+      g = next;
+    }
+    return g;
+  }
+  function rsEncode(data, nsym) {
+    const gen = generator(nsym);
+    const rem = [...data, ...new Array(nsym).fill(0)];
+    for (let i = 0; i < data.length; i++) {
+      const coef = rem[i];
+      if (coef) for (let j = 1; j < gen.length; j++) rem[i + j] ^= mul(gen[j], coef);
+    }
+    return [...data, ...rem.slice(data.length)];
+  }
+
+  // ── Bytes to cells ──
+  function byteToTrits(b) {
+    let v = Math.floor((b * 729) / 256);
+    const digits = [];
+    for (let i = 0; i < TRITS_PER_BYTE; i++) { digits.push(v % 3); v = Math.floor(v / 3); }
+    return digits.reverse().map((d) => d - 1);
+  }
+  const subkey = (key, purpose) => hmac(key, ascii('NH-C1 ' + purpose));
+  const tagOf = (key, head) => hmac(subkey(key, 'tag'), head).slice(0, 2);
+  function payloadOf(labelId, keyVersion, key) {
+    const head = Uint8Array.from([(PROFILE_NUMBER << 4) | keyVersion, (labelId >>> 24) & 255, (labelId >>> 16) & 255, (labelId >>> 8) & 255, labelId & 255]);
+    return Uint8Array.from([...head, ...tagOf(key, head)]);
+  }
+  function emptyGrid() {
+    const grid = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
+    for (const [r, c, colour] of PILOTS) grid[r][c] = colour;
+    return grid;
+  }
+  function encodeGrids(labelId, keyVersion, key) {
+    const payload = payloadOf(labelId, keyVersion, key);
+    const codeword = rsEncode([...payload], PARITY_BYTES);
+    const grids = [emptyGrid(), emptyGrid()];
+    codeword.forEach((b, i) => byteToTrits(b ^ MASK[i]).forEach((t, k) => {
+      const n = i * TRITS_PER_BYTE + k, [r, c] = DATA_CELLS[n % DATA_CELLS.length];
+      grids[n < DATA_CELLS.length ? 0 : 1][r][c] = t;
+    }));
+    return { payload, codeword, m1: grids[0], m2: grids[1] };
+  }
+
+  // ── Crossing points and the seed (matrix_core, profile NH-C1) ──
+  const CODE = { [RED]: 0, [GREEN]: 1, [BLUE]: 2 };
+  const DEPTH1 = { [RED]: 1, [GREEN]: 2, [BLUE]: 3 };     // top grid
+  const DEPTH2 = { [RED]: 3, [GREEN]: 1, [BLUE]: 2 };     // right grid
+  function intersections(m1, m2) {
+    const points = [];
+    for (let y = 0; y < ROWS; y++) {
+      const row2 = m2[y].map((v) => DEPTH2[v]);
+      for (let x = 0; x < COLS; x++) {
+        const d = DEPTH1[m1[y][x]];
+        for (let z = 0; z < COLS; z++) if (row2[z] === d) points.push([x, y, z, d]);
+      }
+    }
+    return points;
+  }
+  function serialize(m1, m2) {
+    const points = intersections(m1, m2);
+    const out = [...ascii('NH-C1'), ROWS, COLS, COLS];
+    for (const grid of [m1, m2]) for (const row of grid) for (const v of row) out.push(CODE[v]);
+    const n = points.length;
+    out.push((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
+    for (const p of points) out.push(p[0], p[1], p[2], p[3]);
+    return Uint8Array.from(out);
+  }
+  const matrixSeed = (m1, m2, key) => hmac(subkey(key, 'seed'), serialize(m1, m2));
+  function patternWords(seed) {
+    const view = new DataView(seed.buffer, seed.byteOffset, 32);
+    return Array.from({ length: 8 }, (_, i) => view.getUint32(i * 4));
+  }
+
+  // ── The random generator numpy's RandomState uses (MT19937, seeded by a list) ──
+  function mt19937(keyArray) {
+    const mt = new Uint32Array(624);
+    let idx = 624;
+    mt[0] = 19650218;
+    for (let i = 1; i < 624; i++) mt[i] = (Math.imul(1812433253, mt[i - 1] ^ (mt[i - 1] >>> 30)) + i) >>> 0;
+    let i = 1, j = 0;
+    for (let k = Math.max(624, keyArray.length); k > 0; k--) {
+      mt[i] = ((mt[i] ^ Math.imul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1664525)) + keyArray[j] + j) >>> 0;
+      i++; j++;
+      if (i >= 624) { mt[0] = mt[623]; i = 1; }
+      if (j >= keyArray.length) j = 0;
+    }
+    for (let k = 623; k > 0; k--) {
+      mt[i] = ((mt[i] ^ Math.imul(mt[i - 1] ^ (mt[i - 1] >>> 30), 1566083941)) - i) >>> 0;
+      i++;
+      if (i >= 624) { mt[0] = mt[623]; i = 1; }
+    }
+    mt[0] = 0x80000000;
+    const next = () => {
+      if (idx >= 624) {
+        for (let k = 0; k < 624; k++) {
+          const y = (mt[k] & 0x80000000) | (mt[(k + 1) % 624] & 0x7fffffff);
+          mt[k] = mt[(k + 397) % 624] ^ (y >>> 1) ^ (y & 1 ? 0x9908b0df : 0);
+        }
+        idx = 0;
+      }
+      let y = mt[idx++];
+      y ^= y >>> 11; y ^= (y << 7) & 0x9d2c5680; y ^= (y << 15) & 0xefc60000; y ^= y >>> 18;
+      return y >>> 0;
+    };
+    return {
+      /** RandomState.random(): a 53-bit float in [0, 1). */
+      random: () => { const a = next() >>> 5, b = next() >>> 6; return (a * 67108864 + b) / 9007199254740992; },
+      /** RandomState.randint(low, high) for small ranges: masked rejection on 32-bit draws. */
+      randint: (low, high) => {
+        const range = high - low - 1;
+        let mask = range;
+        mask |= mask >> 1; mask |= mask >> 2; mask |= mask >> 4; mask |= mask >> 8; mask |= mask >> 16;
+        let v;
+        do { v = next() & mask; } while (v > range);
+        return low + v;
+      },
+    };
+  }
+  const rng = (words, domain) => mt19937([...words, domain]);
+
+  // ── The pattern (regenerate_reference): stripes + grey blocks + colour shifts + four markers ──
+  const PATTERN = 512, BLOCK = 16, FID_INSET = 40, FID_RING = 22, FID_DISC = 13;
+  const FIDUCIALS = [[FID_INSET, FID_INSET], [PATTERN - FID_INSET, FID_INSET], [PATTERN - FID_INSET, PATTERN - FID_INSET], [FID_INSET, PATTERN - FID_INSET]];
+  function generatePattern(words) {
+    const n = PATTERN, blocks = n / BLOCK;
+    const g = rng(words, 2000);
+    const baseFreq = 8 + g.random() * 6, modFreq = 1.5 + g.random() * 2.5, modDepth = 0.05 + g.random() * 0.1;
+    const grating = new Uint8Array(n);                 // the same in every row
+    let sum = 0;
+    for (let x = 0; x < n; x++) {
+      sum += baseFreq * (1 + modDepth * Math.sin((2 * Math.PI * modFreq * x) / n));
+      grating[x] = Math.floor(((Math.sin((sum * 2 * Math.PI) / n) + 1) / 2) * 255);
+    }
+    const p = rng(words, 0);
+    const blockValues = new Uint8Array(blocks * blocks);
+    for (let i = 0; i < blockValues.length; i++) blockValues[i] = p.randint(0, 256);
+    const s = rng(words, 1000);
+    const shifts = new Int8Array(blocks * blocks * 3);
+    for (let i = 0; i < shifts.length; i++) shifts[i] = s.randint(-25, 25);
+
+    const rgb = new Uint8ClampedArray(n * n * 3);
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const b = (y >> 4) * blocks + (x >> 4);
+        const total = grating[x] + blockValues[b];
+        // cv2.addWeighted(…, 0.5, …, 0.5): a half rounds to the even number
+        const combined = total % 2 === 0 ? total / 2 : ((total - 1) / 2) % 2 === 0 ? (total - 1) / 2 : (total + 1) / 2;
+        const o = (y * n + x) * 3;
+        for (let ch = 0; ch < 3; ch++) rgb[o + ch] = combined + shifts[b * 3 + ch];
+      }
+    }
+    for (const [cx, cy] of FIDUCIALS) {
+      for (let y = cy - FID_RING; y <= cy + FID_RING; y++) {
+        for (let x = cx - FID_RING; x <= cx + FID_RING; x++) {
+          const d2 = (x - cx) ** 2 + (y - cy) ** 2;
+          if (d2 > FID_RING * FID_RING) continue;
+          const v = d2 <= FID_DISC * FID_DISC ? 255 : 0;
+          const o = (y * n + x) * 3;
+          rgb[o] = rgb[o + 1] = rgb[o + 2] = v;
+        }
+      }
+    }
+    return { rgb, size: n };
+  }
+
+  return {
+    RED, GREEN, BLUE, ROWS, COLS, PILOTS, DATA_CELLS, TOTAL_BYTES, DATA_BYTES, PARITY_BYTES, DEPTH1, DEPTH2,
+    sha256, hmac, ascii, hex, subkey, tagOf, pilotAt, encodeGrids, intersections, serialize, matrixSeed, patternWords, generatePattern,
+  };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+
+/* The page: one drawing, seven steps. World units are modules (one grid cell = 1). The pattern is the
+   floor, x runs along the top grid's columns, z along the right grid's columns, and y is height. */
+if (typeof document !== 'undefined') (() => {
+  'use strict';
+  const KEY = Core.ascii('demo key for the explainer page!');
+  const GUESS_KEY = Core.ascii('a guess, not the real demo key!!');
+  const COLOURS = [Core.RED, Core.GREEN, Core.BLUE];
+  const NAME = { [Core.RED]: 'red', [Core.GREEN]: 'green', [Core.BLUE]: 'blue' };
+  const TOTAL_PLACES = Core.ROWS * Core.COLS * Core.COLS;
+  const STEPS = [
+    { nav: 'The mark', title: 'The printed mark, seen from above', alt: 'The printed mark seen from above: a black QR code on the left, then the top grid above the pattern, and the right grid beside the pattern.' },
+    { nav: 'Two walls', title: 'Stand the two grids up', alt: 'The two grids folded up into two walls of a box. The pattern is the floor.' },
+    { nav: 'One point', title: 'Two cells, one point', alt: 'One cell on each wall, on the same row, with a line from each into the box. The panel says whether they meet at a point.' },
+    { nav: 'One level', title: 'Fill one level', alt: 'Every point of one row, drawn as dots on one level of the box.' },
+    { nav: 'Whole box', title: 'Fill the whole box', alt: 'Every point of all six rows, drawn as dots filling the box.' },
+    { nav: 'The lock', title: 'The lock: grids, points and key make the pattern', alt: 'The box with its points faded, and the pattern on the floor drawn from the seed.' },
+    { nav: 'The check', title: 'Checking a photo', alt: 'The printed mark seen from above again, with the pilot cells of both grids circled.' },
+  ];
+
+  // Layout, from matrix_label.py: 28 px modules, a 34 px white gap, blocks of 8 x 18 modules.
+  const SIDE = 18, WALL = 8, GAP = 34 / 28, BLOCK = SIDE + GAP + WALL;
+  // The joined QR (backend/artwork.py): 12 mm beside the 7.5 mm pattern, 1 mm of paper between, centred on the block.
+  const MM = BLOCK / (7.5 * 762 / 504);
+  const QR = 12 * MM, QR_X = -(MM + QR), QR_Z = (SIDE - GAP - WALL) / 2 - QR / 2;
+  const SHEET = { x: QR_X - 2, z: QR_Z - 2, w: BLOCK - QR_X + 4, h: QR + 4 };
+  const FLAT_CENTRE = [SHEET.x + SHEET.w / 2, 0, SHEET.z + SHEET.h / 2], BOX_CENTRE = [9.6, 3.4, 8.4];
+
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, attrs = {}, ...kids) => {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    node.append(...kids);
+    return node;
+  };
+  const swatch = (v) => el('i', { class: `sw ${NAME[v]}` });
+  const hexBytes = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+  const fmt = (n) => n.toLocaleString('en-IN');
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  const state = { id: 1234567, step: 1, row: 2, tx: 4, rz: 11, scenario: 'issued', spin: !still.matches, playing: false };
+  let label = null, variant = null;
+
+  // ── The label and its step-6 variants ──
+  function floorCanvas(seed) {
+    const p = Core.generatePattern(Core.patternWords(seed)), c = document.createElement('canvas');
+    c.width = c.height = p.size;
+    const g = c.getContext('2d'), img = g.createImageData(p.size, p.size);
+    for (let i = 0, o = 0, s = 0; i < p.size * p.size; i++, o += 4, s += 3) {
+      img.data[o] = p.rgb[s]; img.data[o + 1] = p.rgb[s + 1]; img.data[o + 2] = p.rgb[s + 2]; img.data[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+  function assemble(m1, m2, key) {
+    const seed = Core.matrixSeed(m1, m2, key);
+    return { m1, m2, seed, points: Core.intersections(m1, m2), floor: floorCanvas(seed) };
+  }
+  function makeLabel() {
+    const e = Core.encodeGrids(state.id, 1, KEY);
+    label = { ...assemble(e.m1, e.m2, KEY), payload: e.payload };
+    // Start step 3 on a pair that meets, so the first thing it shows is a point.
+    const want = Core.DEPTH1[label.m1[state.row][state.tx]];
+    const meeting = label.m2[state.row].map((v, z) => z).filter((z) => Core.DEPTH2[label.m2[state.row][z]] === want);
+    if (meeting.length) state.rz = meeting.reduce((best, z) => (Math.abs(z - 11) < Math.abs(best - 11) ? z : best));
+    makeVariant();
+  }
+  function makeVariant() {
+    variant = null;
+    if (state.scenario === 'cell') {
+      let c = state.tx;
+      while (Core.pilotAt(state.row, c)) c = (c + 1) % Core.COLS;      // a pilot cell never changes
+      const m1 = label.m1.map((row) => [...row]), was = m1[state.row][c];
+      m1[state.row][c] = ((was + 2) % 3) - 1;                           // red → green → blue → red
+      variant = { ...assemble(m1, label.m2, KEY), flipped: [state.row, c], was, now: m1[state.row][c] };
+    } else if (state.scenario === 'guess') {
+      const e = Core.encodeGrids(state.id, 1, GUESS_KEY);
+      variant = { ...assemble(e.m1, e.m2, GUESS_KEY), payload: e.payload };
+    }
+  }
+  const shown = () => (state.step === 6 && variant) || label;
+
+  /** Which right-grid colour each top-grid colour meets (equal depths), from the profile's two tables. */
+  const MEETS = COLOURS.map((a) => [a, COLOURS.find((b) => Core.DEPTH2[b] === Core.DEPTH1[a])]);
+  const countOf = (row) => row.reduce((n, v) => { n[v]++; return n; }, { [Core.RED]: 0, [Core.GREEN]: 0, [Core.BLUE]: 0 });
+  const rowPoints = (L, y) => L.points.reduce((n, p) => n + (p[1] === y ? 1 : 0), 0);
+
+  // ── The panel ──
+  function fillPanel() {
+    $('where').textContent = `Step ${state.step} of ${STEPS.length}`;
+    $('labelNo').textContent = String(state.id);
+    if ($('title').textContent !== STEPS[state.step - 1].title) $('title').textContent = STEPS[state.step - 1].title;
+    document.querySelectorAll('.pane').forEach((pane) => { pane.hidden = Number(pane.dataset.step) !== state.step; });
+    document.querySelectorAll('#steps button').forEach((b, i) => { if (i + 1 === state.step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
+    $('back').disabled = state.step === 1;
+    $('next').disabled = state.step === STEPS.length;
+    $('play').setAttribute('aria-pressed', String(state.playing));
+    $('play').textContent = state.playing ? 'Pause' : 'Play all';
+    $('spin').setAttribute('aria-pressed', String(state.spin));
+    canvas.setAttribute('aria-label', STEPS[state.step - 1].alt);
+
+    // Step 3: one cell from each wall.
+    for (const id of ['row3', 'row4']) { $(id).value = String(state.row + 1); $(id + 'o').textContent = String(state.row + 1); }
+    $('tx').value = String(state.tx + 1); $('txo').textContent = String(state.tx + 1);
+    $('rz').value = String(state.rz + 1); $('rzo').textContent = String(state.rz + 1);
+    const a = label.m1[state.row][state.tx], b = label.m2[state.row][state.rz], da = Core.DEPTH1[a], db = Core.DEPTH2[b];
+    $('p3a').replaceChildren(swatch(a), ` ${NAME[a]}, so depth ${da}`);
+    $('p3b').replaceChildren(swatch(b), ` ${NAME[b]}, so depth ${db}`);
+    $('p3v').textContent = da === db ? `Both are depth ${da}. They meet: a point.` : `Depth ${da} and depth ${db} are not equal. No point here.`;
+    $('p3v').className = da === db ? 'verdict yes' : 'verdict';
+    document.querySelectorAll('#depths td[data-wall]').forEach((td) => {
+      td.classList.toggle('on', Number(td.dataset.colour) === (td.dataset.wall === '1' ? a : b));
+    });
+
+    // Step 4: one row.
+    const top = countOf(label.m1[state.row]), right = countOf(label.m2[state.row]), inRow = rowPoints(label, state.row);
+    $('p4v').textContent = `Row ${state.row + 1} has ${inRow} points, out of 256 pairs.`;
+    $('p4t').tBodies[0].replaceChildren(...MEETS.map(([p, q]) => el('tr', {},
+      el('td', {}, swatch(p), ` ${top[p]} ${NAME[p]}`), el('td', {}, swatch(q), ` ${right[q]} ${NAME[q]}`),
+      el('td', {}, el('span', { class: `dot d${Core.DEPTH1[p]}` }), String(Core.DEPTH1[p])),
+      el('td', { class: 'num' }, `${top[p]} × ${right[q]} = ${top[p] * right[q]}`))));
+
+    // Step 5: the whole box.
+    $('p5sr').textContent = fmt(label.points.length);
+    if (state.step !== 5 || reveal >= 1) $('p5n').textContent = fmt(label.points.length);
+    $('p5rows').replaceChildren(...Array.from({ length: Core.ROWS }, (_, y) => {
+      const n = rowPoints(label, y);
+      return el('li', {}, el('span', {}, `Row ${y + 1}`), el('span', {}, el('i', { style: `width:${(n / 256) * 100}%` })), el('b', {}, String(n)));
+    }));
+
+    // Step 6: the lock.
+    const L = variant || label;
+    $('p6n').textContent = `${fmt(L.points.length)} points`;
+    $('p6a').textContent = `${hexBytes(label.seed.slice(0, 8))} …`;
+    $('p6b').textContent = `${hexBytes(L.seed.slice(0, 8))} …`;
+    const differ = label.seed.reduce((n, byte, i) => n + (byte !== L.seed[i] ? 1 : 0), 0);
+    let text = 'This is the label as the server made it. Its grids, its points and the key give this seed, and the seed draws this pattern. Pick another line above and watch the floor.';
+    if (state.scenario === 'cell') {
+      const [r, c] = variant.flipped;
+      text = `One cell of the top grid (row ${r + 1}, column ${c + 1}) went from ${NAME[variant.was]} to ${NAME[variant.now]}. The points went from ${fmt(label.points.length)} to ${fmt(L.points.length)}. `
+        + `${differ} of the seed's 32 bytes are now different, so the pattern is a different one. On a real scan a misread cell is repaired first, and the seed is always worked out from the grids as issued.`;
+    } else if (state.scenario === 'guess') {
+      const carried = variant.payload.slice(5, 7), wanted = label.payload.slice(5, 7);
+      const same = carried[0] === wanted[0] && carried[1] === wanted[1];
+      text = `These grids and this pattern were made with a guessed key. The grids carry the signature bytes ${hexBytes(carried)}. The real key gives ${hexBytes(wanted)} for this label number. `
+        + (same ? 'By chance the two are the same here, which a guess manages about once in 65,536 tries. The pattern is still not the one the real key draws.'
+          : 'They do not match, so the answer is Not registered. The check never gets as far as the pattern.');
+    }
+    $('p6v').textContent = text;
+  }
+
+  // ── The drawing ──
+  const canvas = $('scene'), ctx = canvas.getContext('2d');
+  let W = 0, H = 0, dpr = 1, col = {};
+  const PI = Math.PI;
+  /* What each step shows. lift: 0 flat on the paper, 1 walls up. veil: how far the pattern is paled
+     so the points stand out. The rest are the opacities of parts of the drawing. */
+  const VIEW = {
+    1: { lift: 0, pitch: PI / 2, veil: 0, pts: 1, tags: 1, names: 0, slab: 0, pilots: 0 },
+    2: { lift: 1, pitch: 0.5, veil: 0.5, pts: 1, tags: 0, names: 1, slab: 0, pilots: 0 },
+    3: { lift: 1, pitch: 0.5, veil: 0.5, pts: 1, tags: 0, names: 1, slab: 1, pilots: 0 },
+    4: { lift: 1, pitch: 0.5, veil: 0.5, pts: 1, tags: 0, names: 1, slab: 1, pilots: 0 },
+    5: { lift: 1, pitch: 0.5, veil: 0.5, pts: 1, tags: 0, names: 1, slab: 0, pilots: 0 },
+    6: { lift: 1, pitch: 0.85, veil: 0, pts: 0.3, tags: 0, names: 1, slab: 0, pilots: 0 },
+    7: { lift: 0, pitch: PI / 2, veil: 0, pts: 1, tags: 0, names: 0, slab: 0, pilots: 1 },
+  };
+  const HOME_YAW = -0.6;      // from the front left, so both walls show their printed side
+  const cam = { yaw: 0, ...VIEW[1] };
+  let tween = null, reveal = 1, revealFor = 0, floorNow = null, floorOld = null, fadeFrom = 0, visibleCount = 0;
+  let P, D, depthOf, eye;     // set by aim(): world → screen point, world direction → screen, depth, direction to the eye
+
+  function readColours() {
+    const css = getComputedStyle(document.documentElement), v = (name) => css.getPropertyValue(name).trim();
+    col = {
+      ink: v('--ink'), soft: v('--soft'), plate: v('--plate'), paper: v('--paper'), rule: v('--rule'), hi: v('--hi'), sheet: v('--sheet'), frame: v('--frame'),
+      cell: { [Core.RED]: v('--red'), [Core.GREEN]: v('--green'), [Core.BLUE]: v('--blue') }, depth: [null, v('--d1'), v('--d2'), v('--d3')], mono: v('--mono'),
+    };
+  }
+
+  function aim() {
+    const ca = Math.cos(cam.yaw), sa = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const lin = (x, y, z) => [x * ca - z * sa, (x * sa + z * ca) * sp - y * cp];
+    // The box is fitted for every turn at once (13.6 is its half-diagonal), so it does not swell and shrink as it spins.
+    const flatK = Math.min(W / (SHEET.w + 3), H / (SHEET.h + 3)), boxK = Math.min(W / 31, H / (2 * (13.6 * sp + 4.5 * cp) + 4));
+    const k = flatK + (boxK - flatK) * cam.lift;
+    const centre = FLAT_CENTRE.map((f, i) => f + (BOX_CENTRE[i] - f) * cam.lift), [cx, cy] = lin(...centre);
+    P = (x, y, z) => { const [sx, sy] = lin(x, y, z); return [W / 2 + (sx - cx) * k, H / 2 + (sy - cy) * k]; };
+    D = (x, y, z) => { const [sx, sy] = lin(x, y, z); return [sx * k, sy * k]; };
+    depthOf = (x, y, z) => (x * sa + z * ca) * cp + y * sp;
+    eye = [sa * cp, sp, ca * cp];
+    return k;
+  }
+
+  /** Draw in the units of a flat surface in the world: origin o, and the directions u and v along it. */
+  function onPlane(o, u, v, paint) {
+    const [ox, oy] = P(...o), [ux, uy] = D(...u), [vx, vy] = D(...v);
+    if (Math.abs(ux * vy - uy * vx) < 1e-3) return;       // seen edge-on: nothing to draw
+    ctx.save();
+    ctx.transform(ux, uy, vx, vy, ox, oy);
+    paint();
+    ctx.restore();
+  }
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+  }
+  function path(points, close) {
+    ctx.beginPath();
+    points.forEach((p, i) => { const [x, y] = P(...p); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    if (close) ctx.closePath();
+  }
+  function tag(text, at, alpha = 1, look = {}) {
+    if (alpha < 0.03) return;
+    let [x, y] = Array.isArray(at[0]) ? at[0] : P(...at);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = `600 11px ${col.mono}`;
+    const w = Math.max(18, ctx.measureText(text).width + 12);
+    x = Math.min(W - w / 2 - 3, Math.max(w / 2 + 3, x));   // a word never runs off the edge of the drawing
+    y = Math.min(H - 12, Math.max(12, y));
+    roundRect(x - w / 2, y - 9, w, 18, 9);
+    ctx.fillStyle = look.fill || col.plate; ctx.fill();
+    ctx.strokeStyle = look.line || col.soft; ctx.lineWidth = look.line ? 2 : 1; ctx.stroke();
+    ctx.fillStyle = look.text || col.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+  }
+
+  /** A stand-in for the QR: three corner squares and a regular weave, so nobody takes it for a code that scans. */
+  function drawQr(alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(QR_X, QR_Z);
+    ctx.scale(QR / 33, QR / 33);                           // 25 modules and a 4-module white edge
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 33, 33);
+    ctx.fillStyle = col.frame;
+    for (let j = 0; j < 25; j++) {
+      for (let i = 0; i < 25; i++) {
+        const corner = (i < 8 && j < 8) || (i > 16 && j < 8) || (i < 8 && j > 16), middle = i > 7 && i < 17 && j > 8 && j < 16;
+        if (!corner && !middle && (i % 4 < 2) !== (j % 4 < 2)) ctx.fillRect(4 + i, 4 + j, 1.03, 1.03);
+      }
+    }
+    for (const [x, y] of [[4, 4], [22, 4], [4, 22]]) {
+      ctx.fillStyle = col.frame; ctx.fillRect(x, y, 7, 7);
+      ctx.fillStyle = '#fff'; ctx.fillRect(x + 1, y + 1, 5, 5);
+      ctx.fillStyle = col.frame; ctx.fillRect(x + 2, y + 2, 3, 3);
+    }
+    ctx.restore();
+  }
+
+  function drawFloor(L, now) {
+    if (L.floor !== floorNow) { floorOld = floorNow; floorNow = L.floor; fadeFrom = now; }
+    const mix = still.matches || !floorOld ? 1 : Math.min(1, (now - fadeFrom) / 400);
+    ctx.imageSmoothingQuality = 'high';
+    if (mix < 1) ctx.drawImage(floorOld, 0, 0, SIDE, SIDE);
+    ctx.globalAlpha = mix;
+    ctx.drawImage(floorNow, 0, 0, SIDE, SIDE);
+    ctx.globalAlpha = cam.veil;
+    ctx.fillStyle = col.sheet; ctx.fillRect(0, 0, SIDE, SIDE);
+    ctx.globalAlpha = 1;
+    return mix < 1;
+  }
+
+  /** One grid block on its own surface: u runs along the columns, v away from the edge that touches the pattern. */
+  function drawWall(wall, alpha) {
+    const cellAt = (x, y, wide = 1) => [1 + x, 6 - y, wide, 1];
+    const outline = (rect, width) => {
+      ctx.lineJoin = 'miter';
+      ctx.strokeStyle = '#15171c'; ctx.lineWidth = width * 1.9; ctx.strokeRect(...rect);
+      ctx.strokeStyle = col.hi; ctx.lineWidth = width; ctx.strokeRect(...rect);
+    };
+    onPlane(wall.o, wall.u, wall.v, () => {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = col.frame; ctx.fillRect(0, 0, SIDE, WALL);
+      for (let y = 0; y < Core.ROWS; y++) {
+        for (let x = 0; x < Core.COLS; x++) {
+          ctx.fillStyle = col.cell[wall.grid[y][x]];
+          ctx.fillRect(1 + x - 0.02, 6 - y - 0.02, 1.04, 1.04);         // a hair of overlap hides the seams
+        }
+      }
+      if (cam.pilots > 0.03) {
+        ctx.globalAlpha = alpha * cam.pilots;
+        for (const [r, c] of Core.PILOTS) {
+          ctx.beginPath(); ctx.arc(1.5 + c, 6.5 - r, 0.34, 0, 2 * PI);
+          ctx.strokeStyle = '#15171c'; ctx.lineWidth = 0.3; ctx.stroke();
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 0.16; ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = alpha * cam.slab;
+      if (cam.slab > 0.03) outline(cellAt(0, state.row, Core.COLS), 0.1);
+      if (state.step === 3 && cam.slab > 0.03) outline(cellAt(wall.top ? state.tx : state.rz, state.row), 0.2);
+      if (state.step === 6 && wall.top && variant && variant.flipped) { ctx.globalAlpha = alpha; outline(cellAt(variant.flipped[1], variant.flipped[0]), 0.2); }
+    });
+  }
+
+  function drawInside(L, k) {
+    const y = 6.5 - state.row;
+    if (cam.slab > 0.03) {
+      path([[1, y, 1], [17, y, 1], [17, y, 17], [1, y, 17]], true);
+      ctx.globalAlpha = 0.2 * cam.slab; ctx.fillStyle = col.hi; ctx.fill();
+      ctx.globalAlpha = 0.55 * cam.slab; ctx.strokeStyle = '#15171c'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    if (state.step === 3 && cam.slab > 0.03) {
+      const a = L.m1[state.row][state.tx], b = L.m2[state.row][state.rz], da = Core.DEPTH1[a], db = Core.DEPTH2[b];
+      const meet = [1.5 + state.tx, y, 1.5 + state.rz], fromTop = [meet[0], y, -GAP], fromRight = [SIDE + GAP, y, meet[2]];
+      ctx.globalAlpha = cam.slab; ctx.lineCap = 'round';
+      for (const [from, d] of [[fromTop, da], [fromRight, db]]) {
+        path([from, meet]); ctx.strokeStyle = '#15171c'; ctx.lineWidth = 5; ctx.stroke();
+        ctx.strokeStyle = col.depth[d]; ctx.lineWidth = 3; ctx.stroke();
+      }
+      const [mx, my] = P(...meet);
+      ctx.beginPath(); ctx.arc(mx, my, 8, 0, 2 * PI);
+      ctx.fillStyle = da === db ? col.depth[da] : '#fbfaf5'; ctx.fill();
+      ctx.strokeStyle = '#15171c'; ctx.lineWidth = 2; ctx.stroke();
+      if (da !== db) { ctx.beginPath(); ctx.moveTo(mx - 3.5, my - 3.5); ctx.lineTo(mx + 3.5, my + 3.5); ctx.moveTo(mx + 3.5, my - 3.5); ctx.lineTo(mx - 3.5, my + 3.5); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      const half = (p, q) => [P(...p.map((v, i) => (v + q[i]) / 2))];
+      tag(String(da), half(fromTop, meet), cam.slab, { line: col.depth[da], fill: '#fbfaf5', text: '#15171c' });
+      tag(String(db), half(fromRight, meet), cam.slab, { line: col.depth[db], fill: '#fbfaf5', text: '#15171c' });
+    }
+
+    // The points, far ones first. Steps 4 and 5 let them arrive a few at a time.
+    visibleCount = 0;
+    if (state.step < 4 || state.step > 6 || cam.lift < 0.5) return;
+    const dots = [];
+    for (const [px, py, pz, d] of L.points) {
+      const inView = state.step === 4 ? py === state.row && px < reveal * 16 : (5 - py + px / 16) / 6 < reveal;
+      if (inView) dots.push([depthOf(1.5 + px, 6.5 - py, 1.5 + pz), d, ...P(1.5 + px, 6.5 - py, 1.5 + pz)]);
+    }
+    visibleCount = dots.length;
+    dots.sort((p, q) => p[0] - q[0]);
+    const r = Math.max(1.7, k * 0.2);
+    ctx.globalAlpha = cam.pts; ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 0.75;
+    for (const [, d, x, yy] of dots) {
+      ctx.beginPath(); ctx.arc(x, yy, r, 0, 2 * PI);
+      ctx.fillStyle = col.depth[d]; ctx.fill();
+      if (r > 2.4) ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function draw(now) {
+    if (!W) return false;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const k = aim(), L = shown(), turn = (cam.lift * PI) / 2, s = Math.sin(turn), c = Math.cos(turn);
+    let fading = false;
+
+    onPlane([0, 0, 0], [1, 0, 0], [0, 0, 1], () => {
+      roundRect(SHEET.x, SHEET.z, SHEET.w, SHEET.h, 1.4);
+      ctx.fillStyle = col.sheet; ctx.fill();
+      ctx.strokeStyle = 'rgba(21,23,28,.25)'; ctx.lineWidth = 0.08; ctx.stroke();
+      if (cam.lift > 0.03) {                               // where the grids lie on the paper
+        ctx.globalAlpha = cam.lift * 0.45; ctx.setLineDash([0.5, 0.4]); ctx.strokeStyle = '#15171c'; ctx.lineWidth = 0.08;
+        ctx.strokeRect(0, -GAP - WALL, SIDE, WALL); ctx.strokeRect(SIDE + GAP, 0, WALL, SIDE);
+        ctx.setLineDash([]); ctx.globalAlpha = 1;
+      }
+      drawQr(1 - 0.7 * cam.lift);
+      fading = drawFloor(L, now);
+    });
+
+    // Each grid turns about the edge that touches the pattern. n is the way its printed side faces.
+    const walls = [
+      { top: true, grid: L.m1, o: [0, 0, -GAP], u: [1, 0, 0], v: [0, s, -c], n: [0, c, s] },
+      { top: false, grid: L.m2, o: [SIDE + GAP, 0, 0], u: [0, 0, 1], v: [c, s, 0], n: [-s, c, 0] },
+    ];
+    // A wall whose printed side faces away stands between the eye and the box: draw it last, see-through.
+    for (const w of walls) w.inFront = w.n[0] * eye[0] + w.n[1] * eye[1] + w.n[2] * eye[2] < 0;
+    walls.filter((w) => !w.inFront).forEach((w) => drawWall(w, 1));
+    drawInside(L, k);
+    walls.filter((w) => w.inFront).forEach((w) => drawWall(w, 0.3));
+
+    // Words, always upright.
+    const wide = W >= 560, dark = { fill: '#15171c', text: '#fbfaf5', line: '#fbfaf5' };
+    tag(wide ? '1 · QR link' : '1', [QR_X + QR / 2, 0, QR_Z + QR / 2], cam.tags, dark);
+    tag(wide ? '2 · Top grid' : '2', [SIDE / 2, 0, -GAP - WALL / 2], cam.tags, dark);
+    tag(wide ? '3 · Pattern' : '3', [SIDE / 2, 0, SIDE / 2], cam.tags, dark);
+    tag(wide ? '4 · Right grid' : '4', [SIDE + GAP + WALL / 2, 0, SIDE / 2], cam.tags, dark);
+    if (cam.tags > 0.03) {
+      const [x, y] = P(SIDE + GAP + WALL / 2, 0, -GAP - WALL / 2);
+      ctx.globalAlpha = cam.tags; ctx.fillStyle = '#6b6d73'; ctx.font = `600 10px ${col.mono}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('empty', x, y); ctx.globalAlpha = 1;
+    }
+    tag('Top grid', [SIDE / 2, 9 * s, -GAP - 9 * c], cam.names);
+    tag('Right grid', [SIDE + GAP + 9 * c, 9 * s, SIDE / 2], cam.names);
+    const rowTag = (row) => tag(`row ${row + 1}`, [-1.6, (6.5 - row) * s, -GAP - (6.5 - row) * c], cam.names);
+    if (state.step === 3 || state.step === 4) rowTag(state.row); else { rowTag(0); rowTag(5); }
+    if (cam.pilots > 0.03) {                               // what the photo is of: the colour code, not the QR
+      const x0 = -1.2, x1 = BLOCK + 1.2, z0 = -GAP - WALL - 1.2, z1 = SIDE + 1.2, arm = 3.2;
+      ctx.globalAlpha = cam.pilots; ctx.lineCap = 'square';
+      for (const [x, z, dx, dz] of [[x0, z0, 1, 1], [x1, z0, -1, 1], [x1, z1, -1, -1], [x0, z1, 1, -1]]) {
+        path([[x + dx * arm, 0, z], [x, 0, z], [x, 0, z + dz * arm]]);
+        ctx.strokeStyle = '#15171c'; ctx.lineWidth = 5; ctx.stroke();
+        ctx.strokeStyle = col.hi; ctx.lineWidth = 2.5; ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    return fading;
+  }
+
+  // ── Motion: one loop that runs only while something is moving ──
+  let raf = 0, lastTime = 0, drag = null;
+  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
+  function frame(now) {
+    raf = 0;
+    const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+    lastTime = now;
+    let moving = false;
+    if (tween) {
+      const t = Math.min(1, (now - tween.start) / tween.ms), e = ease(t);
+      for (const key of Object.keys(tween.to)) cam[key] = tween.from[key] + (tween.to[key] - tween.from[key]) * e;
+      if (t < 1) moving = true; else tween = null;
+    } else if (state.spin && VIEW[state.step].lift === 1 && !drag) {
+      cam.yaw += dt * 0.24;
+      moving = true;
+    }
+    if (reveal < 1) { reveal = Math.min(1, reveal + dt / revealFor); moving = true; }
+    if (draw(now)) moving = true;
+    if (state.step === 5) $('p5n').textContent = fmt(reveal < 1 ? visibleCount : label.points.length);
+    if (moving) kick();
+  }
+
+  function setStep(n, byPlayer) {
+    n = Math.min(STEPS.length, Math.max(1, n));
+    if (!byPlayer) stopPlaying();
+    const before = state.step;
+    state.step = n;
+    if (n === 6) makeVariant();
+    const to = { ...VIEW[n] }, wasUp = cam.lift > 0.5;
+    if (to.lift === 1) to.yaw = wasUp ? cam.yaw : HOME_YAW;               // keep the angle the viewer chose
+    else { cam.yaw = Math.atan2(Math.sin(cam.yaw), Math.cos(cam.yaw)); to.yaw = 0; }
+    const animate = !still.matches && before !== n;
+    if (animate) tween = { from: { ...cam }, to, start: performance.now(), ms: wasUp === (to.lift === 1) ? 650 : 1400 };
+    else { tween = null; Object.assign(cam, to); }
+    reveal = 1;
+    if (animate && n > before && (n === 4 || n === 5)) { reveal = 0; revealFor = n === 4 ? 1.3 : 3.4; }
+    fillPanel();
+    if (before !== n && !byPlayer) showPanelTop();
+    try { history.replaceState(null, '', `#${n}`); } catch (error) { /* a page opened from a file may not allow it */ }
+    kick();
+  }
+  /** After a step change the new text starts at the top of the panel: bring that into view if it has scrolled away. */
+  function showPanelTop() {
+    const panel = document.querySelector('.panel').getBoundingClientRect(), view = document.querySelector('.view');
+    // On a narrow screen the drawing is pinned above the panel and covers the top of the window.
+    const pinnedAbove = panel.left < view.getBoundingClientRect().right - 10 && getComputedStyle(view).position === 'sticky';
+    const top = panel.top - (pinnedAbove ? view.offsetHeight : 0);
+    if (top < -1) window.scrollBy({ top, behavior: still.matches ? 'auto' : 'smooth' });
+  }
+
+  let playTimer = 0;
+  const DWELL = [0, 5000, 5000, 6500, 5500, 7500, 8000];
+  function stopPlaying() { state.playing = false; clearTimeout(playTimer); }
+  function playOn() {
+    clearTimeout(playTimer);
+    if (!state.playing) return;
+    if (state.step === STEPS.length) { stopPlaying(); fillPanel(); return; }
+    playTimer = setTimeout(() => { setStep(state.step + 1, true); playOn(); }, DWELL[state.step]);
+  }
+
+  // ── Wiring ──
+  STEPS.forEach((step, i) => {
+    const button = el('button', { type: 'button', 'aria-label': `Step ${i + 1}: ${step.nav}` }, el('b', {}, String(i + 1)), el('span', {}, step.nav));
+    button.addEventListener('click', () => setStep(i + 1));
+    $('steps').append(el('li', {}, button));
+  });
+  $('depths').tBodies[0].append(...COLOURS.map((v) => el('tr', {},
+    el('td', {}, swatch(v), ` ${NAME[v]}`),
+    el('td', { 'data-wall': '1', 'data-colour': String(v) }, el('span', { class: `dot d${Core.DEPTH1[v]}` }), `depth ${Core.DEPTH1[v]}`),
+    el('td', { 'data-wall': '2', 'data-colour': String(v) }, el('span', { class: `dot d${Core.DEPTH2[v]}` }), `depth ${Core.DEPTH2[v]}`))));
+
+  $('back').addEventListener('click', () => setStep(state.step - 1));
+  $('next').addEventListener('click', () => setStep(state.step + 1));
+  $('play').addEventListener('click', () => {
+    if (state.playing) { stopPlaying(); fillPanel(); return; }
+    if (state.step === STEPS.length) setStep(1);
+    state.playing = true; fillPanel(); playOn();
+  });
+  $('spin').addEventListener('click', () => { state.spin = !state.spin; fillPanel(); kick(); });
+  $('another').addEventListener('click', () => { state.id = Math.floor(Math.random() * 2147483648); makeLabel(); fillPanel(); kick(); });
+  for (const [id, key] of [['row3', 'row'], ['row4', 'row'], ['tx', 'tx'], ['rz', 'rz']]) {
+    $(id).addEventListener('input', (event) => { state[key] = Number(event.target.value) - 1; reveal = 1; fillPanel(); kick(); });
+  }
+  document.querySelectorAll('input[name=scenario]').forEach((radio) => radio.addEventListener('change', () => {
+    if (!radio.checked) return;
+    state.scenario = radio.value; makeVariant(); fillPanel(); kick();
+  }));
+
+  canvas.addEventListener('pointerdown', (event) => {
+    drag = { x: event.clientX, y: event.clientY };
+    if (tween) { delete tween.to.yaw; delete tween.to.pitch; }           // the hand wins over a move in progress
+    if (state.spin) { state.spin = false; fillPanel(); }
+    if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!drag) return;
+    cam.yaw += (event.clientX - drag.x) * 0.008;
+    cam.pitch = Math.min(PI / 2, Math.max(0.2, cam.pitch + (event.clientY - drag.y) * 0.006));
+    drag = { x: event.clientX, y: event.clientY };
+    kick();
+  });
+  for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, () => { drag = null; kick(); });
+  canvas.addEventListener('keydown', (event) => {
+    const turn = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.08], ArrowDown: [0, -0.08] }[event.key];
+    if (!turn) return;
+    if (tween) { delete tween.to.yaw; delete tween.to.pitch; }
+    if (state.spin) { state.spin = false; fillPanel(); }
+    cam.yaw += turn[0];
+    cam.pitch = Math.min(PI / 2, Math.max(0.2, cam.pitch + turn[1]));
+    event.preventDefault(); event.stopPropagation();
+    kick();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName)) return;
+    if (event.key === 'ArrowLeft') setStep(state.step - 1); else if (event.key === 'ArrowRight') setStep(state.step + 1);
+  });
+  window.addEventListener('hashchange', () => { const n = Number(location.hash.slice(1)); if (n >= 1 && n <= STEPS.length && n !== state.step) setStep(n); });
+
+  function resize() {
+    const box = canvas.getBoundingClientRect();
+    if (!box.width) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = box.width; H = box.height;
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    kick();
+  }
+  if ('ResizeObserver' in window) new ResizeObserver(resize).observe(canvas); else window.addEventListener('resize', resize);
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColours(); kick(); });
+  still.addEventListener('change', () => { if (still.matches) { state.spin = false; fillPanel(); } });
+
+  readColours();
+  makeLabel();
+  const first = Number(location.hash.slice(1));
+  state.step = first >= 1 && first <= STEPS.length ? first : 1;
+  setStep(state.step);
+  resize();
+})();
+</script>
+</body>
+</html>

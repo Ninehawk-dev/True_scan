@@ -100,6 +100,13 @@ const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'a
     status: 'Print not confirmed',
     advicePhoto: COPY_ADVICE,
   },
+  // Not worded as a copy: a shopper with two packs to hand can open one's QR and scan the other.
+  codes_differ: {
+    reason: () => 'The QR you opened and the SecureCode you scanned belong to two different labels',
+    status: 'Codes differ',
+    advicePhoto:
+      "Open the QR on this pack again, then scan the SecureCode printed beside it. If the two still don't belong together, report it so the brand can look.",
+  },
 };
 
 /** The result when a code could not be confirmed, in the calibrated demo's materials. A shopper is never told the product is fake. */
