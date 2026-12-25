@@ -164,6 +164,45 @@ def test_the_pattern_blur_fit_measures_blur_in_blocks_whatever_the_size(native):
     assert soft["pattern_unclear"] and 0.4 <= soft["pattern_blur_blocks"] <= 0.7
 
 
+def _printed(ref, paper=235.0, ink=40.0):
+    """The reference as a phone sees a print of it: paper is not pure white, ink is not pure black."""
+    return (ink + (paper - ink) * ref.astype(np.float32) / 255.0).astype(np.float32), paper
+
+
+def test_the_tone_measure_reads_a_faithful_print_as_its_reference():
+    _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
+    photo, paper = _printed(cv2.GaussianBlur(ref, (0, 0), 2))
+    tone = cdp_engine.tone_transfer(photo, ref, paper)
+    assert 1 >= tone["tone_dark"] > tone["tone_mid"] > tone["tone_light"] >= 0
+    # Brightness and exposure change the photo and its paper alike: the measure stays put.
+    lit = cdp_engine.tone_transfer(photo * 0.8 + 20, ref, paper * 0.8 + 20)
+    assert abs(lit["tone_mid"] - tone["tone_mid"]) < 0.01
+
+
+def test_a_copy_that_drops_the_pale_texture_reads_lighter_in_the_middle_tones():
+    _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
+    photo, paper = _printed(cv2.GaussianBlur(ref, (0, 0), 2))
+    # An office copier's background removal: everything paler than a mid grey goes to paper white.
+    level = np.percentile(photo, 45)
+    copy = np.where(photo > level, paper, photo).astype(np.float32)
+    original = cdp_engine.tone_transfer(photo, ref, paper)
+    copied = cdp_engine.tone_transfer(cv2.GaussianBlur(copy, (0, 0), 1), ref, paper)
+    assert copied["tone_mid"] < original["tone_mid"] - 0.1
+    # The overall score is blind to the same change, which is why this measure is kept.
+    assert cdp_engine.test_prng_correlation(copy.astype(np.uint8), ref, 16)[0] > 0.9
+
+
+def test_the_tone_measure_is_kept_on_the_scan_record(world, db, tmp_path):
+    import scan_decision
+    row = _run(world, db)[0]
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    for key in ("tone_dark", "tone_mid", "tone_light", "tone_paper", "tone_bar"):
+        assert isinstance(result["matrix"][key], float), key
+    measures = scan_decision.measures_of(result)
+    assert measures["tone_mid"] == result["matrix"]["tone_mid"]
+    assert result["verdict"] == "AUTHENTIC"                       # recorded only: the answer is unchanged
+
+
 def test_a_photo_that_shows_no_pattern_is_unclear():
     _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
     noise = np.random.default_rng(1).integers(0, 255, (512, 512), dtype=np.uint8)

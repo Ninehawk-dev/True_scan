@@ -41,8 +41,26 @@ import cdp_engine  # noqa: E402
 import scan_decision  # noqa: E402
 
 KINDS = ("original", "counterfeit", "copy_bw", "copy_colour", "copy_scan_print", "copy_screen", "reprint")
-MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread")
+MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread",
+            "tone_mid", "tone_light")
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def wire_engine():
+    """Give the engine what the server gives it at start-up (backend/app.py): the label lookup, the
+    colour-matrix keys and the stored-seed check. Without them every colour label reads as no code.
+    Reads only."""
+    try:
+        import codes
+        import database
+        import matrix_keys
+        database.init_db()
+    except Exception as exc:  # a computer without the database: grids read, but name no label
+        print(f"Engine not connected to the label registry ({exc!r}); colour labels will read as no code.")
+        return
+    cdp_engine.PATTERN_LOOKUP = codes.find_by_seed
+    cdp_engine.MATRIX_KEY_LOOKUP = matrix_keys.key
+    cdp_engine.MATRIX_SEED_CHECK = codes.matrix_seed_matches
 
 
 def photos_from_db():
@@ -95,6 +113,7 @@ def main():
     parser.add_argument("--line", type=float, help="try another registered line (THRESHOLD_AUTHENTIC) for this run")
     parser.add_argument("--half", choices=("fit", "check", "all"), default="all",
                         help="only labels with an even (fit) or odd (check) pattern id")
+    parser.add_argument("--each", action="store_true", help="also print one line per photo")
     args = parser.parse_args()
 
     if args.blur_limit is not None:
@@ -103,6 +122,7 @@ def main():
     if args.line is not None:
         cdp_engine.THRESHOLD_AUTHENTIC = args.line
 
+    wire_engine()
     photos = list(photos_from_dir(args.dir) if args.dir else photos_from_db())
     if args.half != "all":
         want = 0 if args.half == "fit" else 1
@@ -112,6 +132,7 @@ def main():
         return
 
     by_kind = defaultdict(list)
+    each = []
     with tempfile.TemporaryDirectory(prefix="replay_bench_") as scratch:
         for n, (kind, label, path) in enumerate(photos, 1):
             try:
@@ -120,8 +141,17 @@ def main():
                 print(f"  {os.path.basename(path)}: engine error {exc!r}")
                 continue
             by_kind[kind].append(attempt)
+            if args.each:
+                each.append((kind, label, os.path.basename(path), attempt))
             print(f"\r  {n}/{len(photos)}", end="", flush=True)
     print()
+    if each:
+        print("\nkind             label  photo            sorted as  reason               " +
+              " ".join(f"{m[:12]:>12}" for m in MEASURES))
+        for kind, label, name, a in sorted(each, key=lambda e: (e[0], e[1] or 0, e[2])):
+            vals = " ".join(f"{a.measures[m]:12.3f}" if isinstance(a.measures.get(m), (int, float)) else f"{'-':>12}"
+                            for m in MEASURES)
+            print(f"{kind:16} {label if label is not None else '-':>5}  {name:16} {a.kind:10} {a.reason or '':20} {vals}")
 
     print(f"\nLimits: blur {cdp_engine.MAX_PATTERN_BLUR_BLOCKS}, line {line}, half {args.half}\n")
     for kind in [k for k in KINDS if k in by_kind] + [k for k in by_kind if k not in KINDS]:

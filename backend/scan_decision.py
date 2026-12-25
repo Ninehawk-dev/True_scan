@@ -83,7 +83,8 @@ _DECODE_NO_CODE = ("bad_tag", "unknown_key")
 _RETAKE_FLAGS = (("is_very_dark", PHOTO_DARK), ("is_low_light", PHOTO_DARK), ("is_overexposed", PHOTO_GLARE),
                  ("is_too_far", PHOTO_FAR), ("is_blurry", PHOTO_SOFT), ("grid_unreadable", GRIDS_UNCLEAR))
 _MEASURES = ("px_per_cell", "chroma_separation", "unread", "weak", "pilot_mismatch", "corner_error",
-             "pattern_fit", "pattern_blur_blocks", "cells_wrong", "corrected", "erasures")
+             "pattern_fit", "pattern_blur_blocks", "cells_wrong", "corrected", "erasures",
+             "tone_dark", "tone_mid", "tone_light", "tone_paper", "tone_bar")
 _QUALITY = ("mean_brightness", "laplacian_var", "bright_fraction", "dm_width_px")
 
 

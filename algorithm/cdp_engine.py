@@ -2327,6 +2327,42 @@ def pattern_blur_fit(captured_gray: np.ndarray, reference_gray: np.ndarray, bloc
     }
 
 
+_TONE_MARGIN = 72 / 512          # edge of the scored crop left out, as in the bench study
+_TONE_SIGMA = 3 / 512            # reference blurred to about the phone's resolution
+_TONE_BINS = 8
+
+
+def tone_transfer(captured_gray: np.ndarray, reference_gray: np.ndarray, paper: float) -> dict:
+    """How dark the pattern's light and middle tones print, against its darkest bars and the paper.
+
+    The reference is blurred and cut into 8 tone bins (equal shares of the pattern, darkest first).
+    For each bin, the median of the photo there is placed on a scale from paper white (0) to the
+    darkest bin (1). An office colour copier drops the pale texture between the bars, so a copy's
+    middle bins come out nearer to paper than an original's. Every other score is blind to this:
+    all of them divide out brightness and contrast.
+
+    Bench of 2026-12-22 (one Android phone, 10 originals, 10 colour copies, then 5 copies scanned
+    live): `tone_mid` (bin 5) was 0.53-0.80 on originals and 0.33-0.47 on copies, but 0.57 on one
+    blurred copy, so blur lifts it. Recorded only: no rule uses it until a wider bench sets a line
+    and a sharpness gate. `paper` is the photo's paper white on the same 0-255 scale."""
+    h, w = captured_gray.shape[:2]
+    if reference_gray.shape[:2] != (h, w):
+        reference_gray = cv2.resize(reference_gray, (w, h), interpolation=cv2.INTER_AREA)
+    m = int(round(_TONE_MARGIN * w))
+    cap = captured_gray[m:h - m, m:w - m].astype(np.float32)
+    ref = cv2.GaussianBlur(reference_gray[m:h - m, m:w - m].astype(np.float32), (0, 0), _TONE_SIGMA * w)
+    edges = np.percentile(ref, np.linspace(0, 100, _TONE_BINS + 1))
+    levels = []
+    for k in range(_TONE_BINS):
+        sel = cap[(ref >= edges[k]) & (ref <= edges[k + 1])]
+        levels.append(float(np.median(sel)) if sel.size else float("nan"))
+    bar = levels[0]
+    span = max(float(paper) - bar, 1.0)
+    ink = lambda k: round((float(paper) - levels[k]) / span, 3)       # noqa: E731
+    return {"tone_dark": ink(3), "tone_mid": ink(5), "tone_light": ink(7),
+            "tone_paper": round(float(paper), 1), "tone_bar": round(bar, 1)}
+
+
 # ==========================================================================
 # VERIFICATION — FULL PIPELINE
 # ==========================================================================
@@ -3853,6 +3889,15 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
         _mx["info"]["pattern_blur_blocks"] = _fit["pattern_blur_blocks"]
         print(f"[QUALITY] pattern fit={_fit['pattern_fit']:.3f}  "
               f"blur={_fit['pattern_blur_blocks']:.3f} blocks  unclear={_fit['pattern_unclear']}")
+        # Copy signs on the print's tone, kept on the scan record; no answer depends on them yet.
+        try:
+            _paper = float(np.percentile(cv2.cvtColor(captured_bgr, cv2.COLOR_BGR2GRAY), 90))
+            _tone = tone_transfer(captured_gray, reference_gray, _paper)
+            _mx["info"].update(_tone)
+            print(f"[QUALITY] tone mid={_tone['tone_mid']:.3f} light={_tone['tone_light']:.3f} "
+                  f"(paper {_tone['tone_paper']:.0f}, bars {_tone['tone_bar']:.0f})")
+        except Exception as _e:
+            print(f"[QUALITY] tone measure failed ({_e})")
     if capture_quality["hints"]:
         for _h in capture_quality["hints"]:
             print(f"[QUALITY] {_h}")
