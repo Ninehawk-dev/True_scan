@@ -309,6 +309,20 @@ def test_washed_red_shows_in_the_per_colour_measures(world, db, tmp_path):
     a, b = _measure_photo(img), _measure_photo(np.clip(washed, 0, 255).astype(np.uint8))
     assert b["pm_red_C"] < a["pm_red_C"] - 5 and b["pm_red_S"] < a["pm_red_S"]
     assert abs(b["pm_green_C"] - a["pm_green_C"]) < 3                       # the other inks untouched
+    # The distances between the reference colours say the same: red moves in, green and blue stay apart.
+    import matrix_reader
+    before, after = (matrix_reader.read_grids(i).stats for i in (img, np.clip(washed, 0, 255).astype(np.uint8)))
+    assert after["sep_rg"] < 0.8 * before["sep_rg"] and after["sep_rb"] < 0.8 * before["sep_rb"]
+    assert abs(after["sep_gb"] - before["sep_gb"]) < 0.03
+
+
+def test_the_three_colour_distances_are_kept_on_the_scan_record(world, db, tmp_path):
+    import scan_decision
+    row = _run(world, db)[0]
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    kept = scan_decision.measures_of(result)
+    distances = [kept[k] for k in ("sep_rg", "sep_rb", "sep_gb")]
+    assert kept["chroma_separation"] <= min(distances) + 0.001             # it is the smallest, over both grids
 
 
 def test_dropped_highlights_lower_highlight_ink_but_not_shadow_ink():
@@ -474,6 +488,25 @@ def test_grids_that_stop_the_check_never_join_the_calibration_data(world, db, be
     assert answer.status_code == 422 and "no colour" in answer.json()["detail"]
     assert bench.all("calibration_scans") == []
     assert bench.all("calibration_grid_reads")[0]["grids"]["status"] == "colour_missing"
+
+
+def test_a_colour_doubt_is_told_apart_by_how_the_photo_was_taken(world, db, bench, monkeypatch):
+    """The same weak colours: from the live video a photo to take again, from a photo a doubt."""
+    seed = codes.seed_of(_run(world, db)[0])
+    weak = {"status": "ok", "points": POINTS, "chroma_separation": 0.11, "pilot_mismatch": 3, "unread": 20}
+    for note in ("path=frame auto torch=on(1.17)", "path=app"):
+        _bench(world, monkeypatch, _engine(seed, matrix=weak), data={"truth": "original", "phone": "iPhone", "capture": note})
+        # Live: the note arrives as `notes`, and the scan log keeps the path.
+        with mock.patch.object(app_module, "verify_pattern", return_value=_engine(seed, matrix=weak)), \
+                mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+            world.client.post("/api/verify", data={"session_id": "session-" + note[5:8], "notes": note},
+                              files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
+    assert [r["reason"] for r in bench.all("bench_photos")] == ["photo_video", "colours_unreadable"]
+    assert bench.all("bench_photos")[0]["bench"]["capture"] == "path=frame auto torch=on(1.17)"
+    live = list(db.scan_attempts.find({}).sort("id", 1))
+    assert [(r["capture_path"], r["outcome"], r["reason"]) for r in live] == [
+        ("frame", "retake", "photo_video"), ("app", "answered", "colours_unreadable")]
+    assert db.verifications.find_one({})["capture_path"] == "app"
 
 
 def test_the_demo_scan_words_colour_labels_like_a_live_scan(world, db, monkeypatch):

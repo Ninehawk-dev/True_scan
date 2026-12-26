@@ -108,6 +108,7 @@ const RETAKE_ADVICE: Record<RetakeReason, string> = {
   photo_glare: 'There is glare on the label. Tilt the pack a little, or turn off the torch.',
   photo_far: 'The label is too small in the photo. Move a little closer.',
   photo_soft: 'The photo is soft. Hold the phone about 10–15 cm away and keep it steady.',
+  photo_video: "The live video isn't clear enough for this check. Tap “Take the photo” to use your phone's camera.",
   grids_unclear: "The label's squares aren't clear. Hold steady, in good light, about 10–15 cm away.",
   colours_missing: "The label's colours didn't show. Try again in daylight, without the torch.",
   colours_unreadable: "The label's colours can't be read clearly. Try again in daylight, without the torch.",

@@ -2,6 +2,7 @@
 import pytest
 
 import codes
+import scan_attempts
 import scan_decision as sd
 import scan_result
 
@@ -80,12 +81,12 @@ def test_a_decoded_label_with_copy_like_colours_is_a_doubt_not_a_pass():
 
 # Live, 26 Dec: a colour copy of BN7-009 whose colours read cleanly, and the original BN7-004.
 COPY_26_DEC = {"status": "ok", "chroma_separation": 0.095, "unread": 22, "pilot_mismatch": 0,
-               "pattern_blur_blocks": 0.325, "tc_4": 0.528, "tone_light": 0.137}
+               "pattern_blur_blocks": 0.325, "tc_4": 0.528, "tone_light": 0.137, "pm_red_C": 27.78}
 ORIGINAL_26_DEC = {"status": "ok", "chroma_separation": 0.194, "unread": 0, "pilot_mismatch": 0,
-                   "pattern_blur_blocks": 0.325, "tc_4": 0.650, "tone_light": 0.378}
+                   "pattern_blur_blocks": 0.325, "tc_4": 0.650, "tone_light": 0.378, "pm_red_C": 42.16}
 
 
-def test_a_copy_whose_pattern_printed_pale_is_answered_copy_suspected_on_its_first_photo():
+def test_a_copy_showing_two_signs_is_answered_copy_suspected_on_its_first_photo():
     a = sd.assess(_engine("AUTHENTIC", 0.824, COPY_26_DEC))
     assert (a.kind, a.reason, a.label_id) == ("label", sd.PRINT_PALE, 123)
     d = sd.decide(a, ACTIVE, [])
@@ -95,28 +96,81 @@ def test_a_copy_whose_pattern_printed_pale_is_answered_copy_suspected_on_its_fir
     assert sd.assess(_engine("AUTHENTIC", 0.925, ORIGINAL_26_DEC)).kind == "pass"
 
 
-@pytest.mark.parametrize("mid, light, kind", [
-    (0.57, 0.29, "label"),
-    (0.57, 0.33, "pass"),      # pale middle tones alone: not enough
-    (0.61, 0.25, "pass"),      # pale light tones alone: not enough
-    (None, 0.13, "pass"),      # no tone curve (a classic label, or the measure failed)
-    (0.53, None, "pass"),
+def _print(tc_4, red, rg, rb, blur, chroma=0.15, pilots=0, unread=5):
+    return {"status": "ok", "chroma_separation": chroma, "pilot_mismatch": pilots, "unread": unread, "tc_4": tc_4,
+            "pm_red_C": red, "sep_rg": rg, "sep_rb": rb, "pattern_blur_blocks": blur}
+
+
+# Kept bench photos, by number: the ones nearest each limit.
+@pytest.mark.parametrize("matrix, signs", [
+    (_print(0.664, 41.7, 0.369, 0.409, 0.300), 1),                      # 7, Android original: red alone
+    (_print(0.689, 40.2, 0.400, 0.437, 0.350, 0.136, 1, 7), 1),         # 21, Android original
+    (_print(0.569, 51.9, 0.375, 0.393, 0.175, 0.126, 2, 16), 0),        # 35, iPhone original, sharp
+    (_print(0.571, 54.7, 0.437, 0.436, 0.200, 0.139, 0, 8), 1),         # 36, iPhone original: pale alone
+    (_print(0.572, 53.29, 0.433, 0.423, 0.250, 0.159, 0, 0), 1),        # iPhone camera, live 18:19:12
+    (_print(0.549, 50.7, 0.426, 0.428, 0.200, 0.162, 0, 0), 1),         # iPhone camera, live 18:19:40
+    (_print(0.520, 42.01, 0.343, 0.394, 0.250, 0.205, 0, 9), 2),        # 23, colour copy
+    (_print(0.640, 32.9, 0.292, 0.323, 0.325, 0.132, 0, 21), 2),        # 26, colour copy the first rule passed
+    (_print(0.528, 37.4, 0.377, 0.408, 0.350, 0.143, 0, 8), 2),         # 32, colour copy
 ])
-def test_only_both_tones_pale_together_count(mid, light, kind):
-    matrix = {"status": "ok", "chroma_separation": 0.2, "unread": 0, "pilot_mismatch": 0, "pattern_blur_blocks": 0.3}
-    if mid is not None:
-        matrix["tc_4"] = mid
-    if light is not None:
-        matrix["tone_light"] = light
-    assert sd.assess(_engine("AUTHENTIC", 0.9, matrix)).kind == kind
+def test_a_copy_needs_two_signs_that_agree(matrix, signs):
+    a = sd.assess(_engine("AUTHENTIC", 0.8, matrix))
+    assert sd.copy_signs(a.measures) == signs
+    assert (a.kind, a.reason) == (("label", sd.PRINT_PALE) if signs >= 2 else ("pass", ""))
 
 
-def test_a_photo_sharper_than_the_bench_is_not_judged_on_tone():
-    # A very sharp photo reads paler middle tones on an original too: the rule leaves it alone.
-    sharp = dict(COPY_26_DEC, pattern_blur_blocks=0.1)
-    assert sd.assess(_engine("AUTHENTIC", 0.9, sharp)).kind == "pass"
-    assert sd.assess(_engine("AUTHENTIC", 0.9, {k: v for k, v in COPY_26_DEC.items()
-                                                  if k != "pattern_blur_blocks"})).kind == "pass"
+def test_a_number_the_engine_did_not_measure_is_not_a_sign():
+    assert sd.copy_signs({}) == 0
+    assert sd.copy_signs({"tc_4": 0.5, "sep_rg": 0.2}) == 0             # no blur, no red-blue distance
+    assert sd.copy_signs({"tc_4": 0.5, "pattern_blur_blocks": 0.1, "pm_red_C": 30.0}) == 1   # too sharp for tone
+
+
+# ── A frame of the live video ────────────────────────────────────────────────
+
+# Originals on an iPhone's video, live on 26 Dec: 18:25:44 (decoded) and 18:18:41 (not decoded).
+VIDEO_ORIGINAL = {"status": "ok", "chroma_separation": 0.110, "pilot_mismatch": 3, "unread": 20,
+                  "pattern_blur_blocks": 0.175, "tc_4": 0.585, "pm_red_C": 43.85}
+VIDEO_UNREAD = {"status": "grids_unreadable", "chroma_separation": 0.084, "pilot_mismatch": 4, "unread": 43}
+
+
+def _video(matrix, verdict="AUTHENTIC", score=0.9, path="frame"):
+    a = sd.assess(_engine(verdict, score, matrix, seed=123 if matrix["status"] == "ok" else None), capture_path=path)
+    a.pattern_id = 7 if matrix["status"] == "ok" else None
+    return a
+
+
+@pytest.mark.parametrize("matrix, reason", [
+    (VIDEO_ORIGINAL, sd.COLOURS_UNREADABLE), (VIDEO_UNREAD, sd.COLOURS_UNREADABLE), (COPY_26_DEC, sd.PRINT_PALE)])
+def test_a_colour_doubt_about_a_video_frame_asks_for_a_photo_and_never_ends_as_a_copy(matrix, reason):
+    video = _video(matrix)
+    assert (video.kind, video.reason) == ("photo", sd.PHOTO_VIDEO)
+    assert not sd.decide(video, ACTIVE, []).final
+    ended = sd.decide(video, ACTIVE, [video, video])
+    assert ended.final and ended.state == scan_result.NOT_CONFIRMED and ended.reason == sd.NO_CLEAR_PHOTO
+    # The same numbers from a real photo are still a doubt about the label.
+    for path in ("still", "app", "upload", None):
+        assert _video(matrix, path=path).reason == reason
+
+
+def test_a_clean_video_frame_still_registers_and_no_colour_is_still_an_answer():
+    assert sd.decide(_video(ORIGINAL_26_DEC), ACTIVE, []).state == scan_result.REGISTERED
+    assert _video({"status": "colour_missing", "chroma_separation": 0.02}).reason == sd.COLOURS_MISSING
+
+
+def test_after_a_doubtful_video_frame_only_a_clearly_good_photo_registers():
+    doubt = _video(VIDEO_ORIGINAL)
+    clear, barely = (_video(ORIGINAL_26_DEC, score=n, path="app") for n in (0.90, 0.67))
+    assert sd.decide(clear, ACTIVE, [doubt]).state == scan_result.REGISTERED
+    again = sd.decide(barely, ACTIVE, [doubt])
+    assert not again.final and again.attempt.kind == "photo"
+    assert sd.decide(barely, ACTIVE, [doubt, doubt]).reason == sd.NO_CLEAR_PHOTO
+
+
+@pytest.mark.parametrize("note, path", [
+    ("path=still auto base(0.97,7.6px) torch=back", "still"), ("path=frame tap", "frame"), ("path=app", "app"),
+    ("path=still auto still=failed", "frame"), ("path=upload", "upload"), ("path=other", None), ("", None), (None, None)])
+def test_the_capture_path_is_read_from_the_phones_note(note, path):
+    assert scan_attempts.capture_path(note) == path
 
 
 def test_a_soft_photo_of_a_pale_print_asks_for_another_photo_first():

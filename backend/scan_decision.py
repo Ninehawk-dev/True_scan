@@ -17,8 +17,10 @@ its earlier tries):
      on the next photo with a similar measurement, or when the scan reaches its last try. A shaking
      hand changes between photos; a print does not. A label with no colour at all on a well-lit
      photo (a black-and-white copy), or with weak colour and several of its reference (pilot)
-     colours read wrong (a colour copy), is final at once, and so is a pattern printed too pale (a
-     colour copy whose colours read cleanly).
+     colours read wrong (a colour copy), is final at once, and so is a label that decodes but shows
+     two or more signs of a copied print (a colour copy whose colours read cleanly).
+     A frame of the live video is not a photo: it can never lead to one of these colour answers,
+     only to a request for a real photo (PHOTO_VIDEO).
   4. After a label problem, a later pass counts only if it is clearly good, so one lucky photo of a
      doubtful label cannot override two bad ones.
   5. At the last try, a scan that never got a usable photo ends as "could not verify" with the most
@@ -54,21 +56,32 @@ DOUBT_UNREAD = 30
 # wrong (chroma 0.027-0.087). Holding such a photo as a doubt let the next photo, of another label,
 # answer for it (22 Dec 11:24 and 11:28). Provisional: set again from the bench.
 COPY_PILOT_MISMATCH = 2
-# A colour copy can read its colours cleanly and score like an original, but its pattern's middle and
-# light tones print paler (cdp_engine.tone_transfer: 0 = paper, 1 = the darkest bars). Both must be
-# low, on a photo sharp enough to pass the blur gate; answered on the first photo. Owner's choice on
-# 26 Dec, before the wider bench, to stop the copies that passed that day. Set on the kept bench
-# (one Android phone, one printer, one copier, in-sample): originals tc_4 0.61-0.84 and tone_light
-# 0.33-0.69 (15 photos); colour copies tc_4 0.50-0.56 and tone_light 0.13-0.25 on 9 of 10, the tenth
-# blurred (0.64, 0.44) and not caught. Live the same day: original 0.65 / 0.38, copies 0.53 / 0.13.
-# A worn or faded original, a lighter printer or another phone may also read pale: provisional, set
-# again from the bench of BN7-026..040.
-# Sharpness changes the curve: the sharper the photo, the paler its middle tones read (a near-perfect
-# rendering, 0.075 blocks of blur, reads as pale as a copy). Every bench photo had 0.20-0.375 blocks,
-# so the rule judges only photos at least that soft; a sharper one is left to the other checks.
+# A colour copy can read its colours cleanly and score like an original. Three things in its print give
+# it away, but each alone also turns up on some original, so a copy is claimed only when COPY_SIGNS of
+# them agree; answered on the first photo.
+#   PALE_TC4        the pattern's middle tone printed pale (cdp_engine.tone_transfer: 0 = paper, 1 = the
+#                   darkest bars). A very sharp photo reads paler middle tones on an original too, so
+#                   this sign is read only at PALE_MIN_BLUR blocks of blur or more.
+#   RED_WEAK        the red cells' colour strength (Lab chroma, print_measures): copies wash out red.
+#   RED_SEPARATION  the smaller distance from the red reference cells to the green or the blue ones.
+# Kept bench of 22 and 26 Dec, one printer, one copier, the photos the limits were chosen on:
+#                       Android originals (15)  iPhone originals (6)  decoded Android copies (10)
+#   tc_4 < 0.58                  0                      2                      9
+#   red strength < 43            3                      0                     10
+#   red separation < 0.32        0                      0                      5
+#   two or more                  0                      0                     10
+# No iPhone copy has decoded yet. Provisional: research/experiments/replay_bench.py prints the gate
+# (each phone, 10 originals and 10 copies, two copiers) these limits must pass to stay. The first
+# version of this rule (tc_4 with tone_light, 26 Dec) was set on one Android phone and called iPhone
+# originals copies.
 PALE_TC4 = 0.58
-PALE_LIGHT = 0.30
 PALE_MIN_BLUR = 0.20
+RED_WEAK = 43.0
+RED_SEPARATION = 0.32
+COPY_SIGNS = 2
+# How the phone took the photo, from its own note (scan_attempts.capture_path). "frame" is a frame of
+# the live video, which iPhone browsers give instead of a photo.
+VIDEO_FRAME = "frame"
 # Two photos show "the same" label problem when their measures are this close.
 SAME_CHROMA = 0.03
 SAME_SCORE = 0.10
@@ -79,12 +92,14 @@ PHOTO_DARK = "photo_dark"
 PHOTO_GLARE = "photo_glare"
 PHOTO_FAR = "photo_far"
 PHOTO_SOFT = "photo_soft"
+# A frame of the live video whose colours can't be trusted: take a real photo with the phone's camera.
+PHOTO_VIDEO = "photo_video"
 GRIDS_UNCLEAR = "grids_unclear"
 NO_CLEAR_PHOTO = "no_clear_photo"
 COLOURS_MISSING = "colours_missing"
 COLOURS_UNREADABLE = "colours_unreadable"
 PRINT_MISMATCH = "print_mismatch"
-# The pattern's tones printed too pale for an original (PALE_TC4, PALE_LIGHT): a colour copy.
+# The label decodes and scores well, but its print shows COPY_SIGNS signs of a copy: a colour copy.
 PRINT_PALE = "print_pale"
 NOT_ISSUED = "not_issued"
 # The scan was started from one label's QR page, and the photo shows another label's SecureCode.
@@ -92,7 +107,7 @@ CODES_DIFFER = "codes_differ"
 WITHDRAWN = "withdrawn"
 NOT_ACTIVE = "not_active"
 
-PHOTO_REASONS = (LABEL_NOT_FOUND, PHOTO_DARK, PHOTO_GLARE, PHOTO_FAR, PHOTO_SOFT, GRIDS_UNCLEAR)
+PHOTO_REASONS = (LABEL_NOT_FOUND, PHOTO_DARK, PHOTO_GLARE, PHOTO_FAR, PHOTO_SOFT, PHOTO_VIDEO, GRIDS_UNCLEAR)
 LABEL_REASONS = (COLOURS_MISSING, COLOURS_UNREADABLE, PRINT_MISMATCH, PRINT_PALE)
 
 # Grid statuses that mean the label read cleanly but names no issued code.
@@ -105,7 +120,7 @@ _RETAKE_FLAGS = (("is_very_dark", PHOTO_DARK), ("is_low_light", PHOTO_DARK), ("i
 _MEASURES = ("px_per_cell", "chroma_separation", "unread", "weak", "pilot_mismatch", "corner_error",
              "pattern_fit", "pattern_blur_blocks", "cells_wrong", "corrected", "erasures",
              "tone_dark", "tone_mid", "tone_light", "tone_paper", "tone_bar",
-             "tone_paper_grid", "tone_mid_grid", "tone_light_grid")
+             "tone_paper_grid", "tone_mid_grid", "tone_light_grid", "sep_rg", "sep_rb", "sep_gb")
 _QUALITY = ("mean_brightness", "laplacian_var", "bright_fraction", "dm_width_px")
 
 
@@ -182,9 +197,21 @@ def measures_of(result: dict) -> dict:
     return out
 
 
-def assess(result: dict, score_verdict: Optional[str] = None) -> Attempt:
+def assess(result: dict, score_verdict: Optional[str] = None, capture_path: Optional[str] = None) -> Attempt:
     """Sort one engine result. `score_verdict` is the verdict on the pattern score (the engine's own,
-    or a published calibration model's)."""
+    or a published calibration model's); `capture_path` is how the phone took the photo.
+
+    Video washes out colour much as a copier does (26 Dec: iPhone originals read up to 4 reference
+    colours wrong on a video frame, none on the same phone's own photos), so a colour doubt about a
+    video frame is a photo problem. The path is the phone's word, but it can't help a copy pass:
+    `decide` still asks a clearly good photo of such a scan."""
+    attempt = _sort(result, score_verdict)
+    if capture_path == VIDEO_FRAME and attempt.kind == "label" and attempt.reason in (COLOURS_UNREADABLE, PRINT_PALE):
+        return replace(attempt, kind="photo", reason=PHOTO_VIDEO)
+    return attempt
+
+
+def _sort(result: dict, score_verdict: Optional[str]) -> Attempt:
     measures = measures_of(result)
     matrix = result.get("matrix") or {}
     status = matrix.get("status")
@@ -216,8 +243,8 @@ def assess(result: dict, score_verdict: Optional[str] = None) -> Attempt:
         if _colours_doubtful(matrix):
             # The print score passed, but the colours read like a copy's: a doubt, never a pass.
             return Attempt("label", COLOURS_UNREADABLE, measures, label_id=seed)
-        if _print_pale(measures):
-            # Clean colours and a passing score, but the pattern printed as pale as a copy's.
+        if copy_signs(measures) >= COPY_SIGNS:
+            # Clean colours and a passing score, but the print shows several signs of a copy.
             return Attempt("label", PRINT_PALE, measures, label_id=seed)
         return Attempt("pass", "", measures, label_id=seed)
     return Attempt("label", PRINT_MISMATCH, measures, label_id=seed)
@@ -252,13 +279,16 @@ def _copy_colours(measures: dict) -> bool:
     return pilot is not None and pilot >= COPY_PILOT_MISMATCH and chroma is not None and chroma < LOW_CHROMA
 
 
-def _print_pale(measures: dict) -> bool:
-    """Whether the pattern's middle and light tones both printed as pale as a colour copy's. A label
-    without the tone numbers (classic labels, or a photo the measure failed on) is never pale."""
-    mid, light = _number(measures.get("tc_4")), _number(measures.get("tone_light"))
-    blur = _number(measures.get("pattern_blur_blocks"))
-    return (mid is not None and light is not None and blur is not None and blur >= PALE_MIN_BLUR
-            and mid < PALE_TC4 and light < PALE_LIGHT)
+def copy_signs(measures: dict) -> int:
+    """How many of the three signs of a copied print a decoded label shows (see PALE_TC4). A number the
+    engine didn't measure (classic labels, a measure that failed) is never a sign."""
+    mid, blur = _number(measures.get("tc_4")), _number(measures.get("pattern_blur_blocks"))
+    red = _number(measures.get("pm_red_C"))
+    distances = [_number(measures.get(k)) for k in ("sep_rg", "sep_rb")]
+    pale = mid is not None and blur is not None and blur >= PALE_MIN_BLUR and mid < PALE_TC4
+    weak_red = red is not None and red < RED_WEAK
+    red_close = None not in distances and min(distances) < RED_SEPARATION
+    return int(pale) + int(weak_red) + int(red_close)
 
 
 def _clearly_good(attempt: Attempt, line: float) -> bool:
@@ -323,6 +353,10 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
     doubted = any(h.kind == "label" for h in history)
     if attempt.kind == "pass" and doubted and not _clearly_good(attempt, line):
         attempt = replace(attempt, kind="label", reason=PRINT_MISMATCH)
+    # The same after a doubtful video frame, but that was no evidence about the print: ask again.
+    elif (attempt.kind == "pass" and any(h.reason == PHOTO_VIDEO for h in history)
+          and not _clearly_good(attempt, line)):
+        attempt = replace(attempt, kind="photo", reason=GRIDS_UNCLEAR)
 
     if attempt.kind == "pass":
         reg = _registry(pattern, "AUTHENTIC", prior_scans)
@@ -335,7 +369,7 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
         # 0.02-0.08 apart and no original below 0.097; colour_missing means under 0.03.
         # Colours that read like a copy's beyond doubt are final at once too (COPY_PILOT_MISMATCH).
         repeated = bool(history) and _same_problem(history[-1], attempt)
-        # A pattern printed too pale is final at once as well (PALE_TC4).
+        # A print with several signs of a copy is final at once as well (COPY_SIGNS).
         at_once = attempt.reason in (COLOURS_MISSING, PRINT_PALE) or (attempt.reason == COLOURS_UNREADABLE
                                                                       and _copy_colours(attempt.measures))
         if single or repeated or last_try or at_once:

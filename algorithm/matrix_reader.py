@@ -287,7 +287,10 @@ def _grid_like(blocks) -> tuple[bool, bool]:
 
 def _classify(blocks):
     """blocks: for the top and right grid, (normalised 8 x 18 x 3, spread 8 x 18, white-black span).
-    Returns (grids, weak, unread, separation, pilot_mismatch) or raises colour_missing."""
+    Returns (grids, weak, unread, separation, pilot_mismatch, pilot_distances) or raises
+    colour_missing. `pilot_distances` are the three distances between the pilot colours' centres:
+    red-green, red-blue and green-blue. Green-blue is nearly always the smallest (both inks are
+    dark), so `separation` mostly reports that one; a colour copy loses its red first."""
     inner = [(n[1:-1, 1:-1], sp[1:-1, 1:-1], span) for n, sp, span in blocks]
     planes = [_plane(n) for n, _, _ in inner]
     bright = [n.mean(axis=-1) for n, _, _ in inner]
@@ -300,7 +303,8 @@ def _classify(blocks):
     if any(not pts for pts in pilot_pts.values()):
         raise MatrixReadError("grids_unreadable", "pilot cells lost to glare")
     base = np.array([np.mean(pilot_pts[k], axis=0) for k in COLOURS])
-    sep = min(float(np.hypot(*(base[i] - base[j]))) for i in range(3) for j in range(i + 1, 3))
+    pairs = {name: float(np.hypot(*(base[i] - base[j]))) for name, i, j in (("rg", 0, 1), ("rb", 0, 2), ("gb", 1, 2))}
+    sep = min(pairs.values())
     # Even faint colour is read: a dull print still carries its code, and the caller decides on
     # "colour_missing" only once the code has failed to decode.
 
@@ -337,7 +341,7 @@ def _classify(blocks):
             if grid[r][c] != colour:
                 mismatch += 1
         grids.append(grid)
-    return grids, weak, unread, min(seps + [sep]), mismatch
+    return grids, weak, unread, min(seps + [sep]), mismatch, pairs
 
 
 # ── 3. Pair, then read ────────────────────────────────────────────────────────
@@ -377,7 +381,7 @@ def _read_pair(bgr, top: _Candidate, right: _Candidate, xhat, yhat) -> tuple[Opt
         return None, coloured
     if t_white.mean() < t_black.mean() + 40 or r_white.mean() < r_black.mean() + 40:
         return None, coloured
-    (m1, m2), weak, unread, sep, mismatch = _classify(blocks)
+    (m1, m2), weak, unread, sep, mismatch, pairs = _classify(blocks)
 
     label_pts = np.concatenate([_TOP_CORNERS, _RIGHT_CORNERS])
     image_pts = np.concatenate([top_q, right_q]).astype(np.float32)
@@ -393,7 +397,9 @@ def _read_pair(bgr, top: _Candidate, right: _Candidate, xhat, yhat) -> tuple[Opt
                     corner_error=error, px_per_cell=module, chroma_separation=sep, unread=unread,
                     pilot_mismatch=mismatch,
                     stats={"border": (t_border, r_border), "weak": len(weak), "unread": unread,
-                           "paper": round(paper, 1), "black": round(ink, 1)}), coloured
+                           "paper": round(paper, 1), "black": round(ink, 1),
+                           "sep_rg": round(pairs["rg"], 3), "sep_rb": round(pairs["rb"], 3),
+                           "sep_gb": round(pairs["gb"], 3)}), coloured
 
 
 def read_grids(image_bgr: np.ndarray) -> GridRead:
@@ -430,7 +436,8 @@ def read_grids(image_bgr: np.ndarray) -> GridRead:
         return best
     # What was measured on the best pair, so the server can tell a colourless print from a poor photo.
     info = ({"chroma_separation": round(best.chroma_separation, 3), "px_per_cell": round(best.px_per_cell, 2),
-             "unread": best.unread, "weak": len(best.weak), "pilot_mismatch": best.pilot_mismatch}
+             "unread": best.unread, "weak": len(best.weak), "pilot_mismatch": best.pilot_mismatch,
+             **{k: best.stats[k] for k in ("sep_rg", "sep_rb", "sep_gb") if k in best.stats}}
             if best is not None else {})
     if best is not None and best.chroma_separation < MIN_CHROMA_SEPARATION and not best_coloured:
         raise MatrixReadError("colour_missing", f"pilot colours {best.chroma_separation:.3f} apart", info)

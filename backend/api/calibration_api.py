@@ -25,6 +25,7 @@ from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
 from engine_runner import run_engine
 import bench_store
+import scan_attempts
 import codes
 import scan_decision
 import scan_result
@@ -159,9 +160,11 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
                    truth: Literal[TRUTH_TYPES] = Form(...),
                    note: str = Form("", max_length=200),
                    phone: str = Form("", max_length=40),
-                   light: str = Form("", max_length=40)):
+                   light: str = Form("", max_length=40),
+                   capture: str = Form("", max_length=200)):
     """Score a test scan with the engine's own pipeline, keep it with its label, and refit.
 
+    `capture` is the scanner's own account of how it took the photo (path, torch, zoom).
     Every bench photo is kept as a scan attempt with its truth, phone and light, whatever the engine
     made of it (a retake, an unreadable label or a score), so the bench measures the whole ladder and
     not only the photos that reached a score."""
@@ -177,12 +180,13 @@ async def add_scan(request: Request, captured: UploadFile = File(...),
     try:
         classic_reader.apply()
         result = await run_engine(verify_pattern, tmp.name, uploads_dir=config.UPLOADS_DIR)
-        attempt = scan_decision.assess(result)
+        capture = scan_attempts.clean_note(capture)
+        attempt = scan_decision.assess(result, capture_path=scan_attempts.capture_path(capture))
         if attempt.label_id is not None:
             named = codes.find_by_seed(attempt.label_id, {"_id": 0, "id": 1})
             attempt.pattern_id = named["id"] if named else None
         bench = {"truth": truth, "phone": phone.strip() or None, "light": light.strip() or None,
-                 "note": note.strip() or None}
+                 "note": note.strip() or None, "capture": capture}
         attempt_id = _record_bench(attempt, result.get("label_format"), bench)
         bench_photo = _keep_bench_photo(tmp.name, attempt_id)
         if bench_photo:
@@ -384,7 +388,7 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
 
 _BENCH_MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread",
                    "tone_mid", "tone_light", "tone_light_grid", "pm_tone_highlight", "pm_edge_ratio", "pm_bleed",
-                   "pm_red_C", "tc_3", "tc_4", "tc_shape_6")
+                   "pm_red_C", "sep_rg", "sep_rb", "sep_gb", "tc_3", "tc_4", "tc_shape_6")
 
 
 def _spread(values: list) -> Optional[dict]:

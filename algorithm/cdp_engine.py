@@ -3531,7 +3531,9 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
 
     info = {"px_per_cell": round(read.px_per_cell, 2), "weak": len(read.weak), "unread": read.unread,
             "pilot_mismatch": read.pilot_mismatch, "corner_error": round(read.corner_error, 3),
-            "chroma_separation": round(read.chroma_separation, 3)}
+            "chroma_separation": round(read.chroma_separation, 3),
+            # The three distances between the label's own reference colours (matrix_reader._classify).
+            **{k: read.stats[k] for k in ("sep_rg", "sep_rb", "sep_gb") if k in read.stats}}
     print(f"[MATRIX] grids read: {info}")
 
     dbg_align = {}

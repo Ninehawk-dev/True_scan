@@ -26,7 +26,9 @@ import {
 } from '../services/calibrationService';
 import { isCalibratedDemo, setCalibratedDemo } from '../services/demoMode';
 import { PublishPanel } from '../features/PublishPanel';
+import { noteCapture, takeCaptureNote } from '../lib/captureNote';
 import { cx } from '../lib/cx';
+import { phoneName } from '../lib/phoneName';
 
 // The consumer scanner's own camera, reused exactly as it is.
 const LabelCapture = lazy(() => import('../features/LabelCapture').then((m) => ({ default: m.LabelCapture })));
@@ -59,6 +61,8 @@ export function Calibrate() {
   const [summary, setSummary] = useState<CalibrationSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [photo, setPhoto] = useState<Blob | null>(null);
+  /** How the photo in hand was taken: kept with it, so the bench can be split by capture path. */
+  const [captureNote, setCaptureNote] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<ScanOutcome | null>(null);
@@ -139,6 +143,7 @@ export function Calibrate() {
     setOutcome(null);
     setChecked(null);
     setCamera(false);
+    setCaptureNote(takeCaptureNote());
     setPhoto(file);
     if (file && mode === 'test') void test(file);
   }
@@ -191,12 +196,15 @@ export function Calibrate() {
     setBusy(true);
     setError(null);
     try {
-      const result = await submitScan(photo, truth, '', bench);
+      const result = await submitScan(photo, truth, '', { ...bench, phone: bench.phone.trim() || phoneName() }, captureNote);
       setOutcome(result);
       setPhoto(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That scan could not be added.');
+      // 422: kept as a bench photo though the engine couldn't read it. Leaving it here invited a second
+      // tap, which stored the same photo again.
+      if (err instanceof CalibrationError && err.status === 422) setPhoto(null);
     } finally {
       // Every bench photo is kept, even one the engine refused, so the bench counts change either way.
       void loadBench();
@@ -431,6 +439,7 @@ export function Calibrate() {
           onChange={(e) => {
             const file = e.target.files?.[0] ?? null;
             e.target.value = '';
+            if (file) noteCapture('path=app');
             takePhoto(file);
           }}
         />

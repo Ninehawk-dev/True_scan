@@ -9,6 +9,7 @@ import {
   choosePath,
   chooseZoom,
   currentZoom,
+  needsCameraApp,
   setTorch,
   streamSize,
   takeStill,
@@ -70,6 +71,7 @@ const MEASURE_LOOKS = 3;
 const MEASURE_GAP_MS = 100;
 /** A colour label seen this recently counts as in view when the photo is taken. */
 const COLOUR_FRESH_MS = 1500;
+const USE_CAMERA_HINT = 'SecureCode found — tap “Take the photo”';
 
 type CaptureStatus =
   | { kind: 'starting' }
@@ -288,6 +290,8 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
   const [torchOn, setTorchOn] = useState(false);
   /** After retakes in a row, the phone's own camera app is put forward: it focuses closer and has a flash. */
   const [cameraAppFirst] = useState(() => retakesSoFar() >= TRIES_BEFORE_CAMERA_APP);
+  /** This browser gives only video, so a colour label's photo has to come from the phone's own camera. */
+  const [videoOnly, setVideoOnly] = useState(() => choosePath() === 'frame');
 
   useEffect(() => {
     onCaptureRef.current = onCapture;
@@ -330,6 +334,10 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       let usedTorch = userTorch;
       // The colour label was on the live video just now, so the photo should show it too.
       const colourSeen = performance.now() - colourSeenAtRef.current <= COLOUR_FRESH_MS;
+      if (needsCameraApp(pathRef.current, colourSeen)) {
+        send({ kind: 'retake', hint: USE_CAMERA_HINT });
+        return;
+      }
 
       // A colour label: try the other light and another zoom on the live video, keep the best, then
       // take one photo under it. (A classic label is read by its DataMatrix codes and needs none of this.)
@@ -386,6 +394,12 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         // No still, or too slow: frames from now on, from the largest stream the camera gives.
         noteCapture(`${note} still=failed`);
         pathRef.current = 'frame';
+        setVideoOnly(true);
+        if (needsCameraApp(pathRef.current, colourSeen)) {
+          restoreTorch();
+          send({ kind: 'retake', hint: USE_CAMERA_HINT });
+          return;
+        }
         const { width, height } = streamSize('frame');
         void applyControl(track, { width, height });
       }
@@ -437,7 +451,10 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           return;
         }
       }
-      send(await prepareLabelPhoto(full, { otherwise: 'whole' }));
+      const prepared = await prepareLabelPhoto(full, { otherwise: 'whole' });
+      // A colour label the live view had missed.
+      if (prepared.kind === 'photo' && needsCameraApp('frame', prepared.colour)) send({ kind: 'retake', hint: USE_CAMERA_HINT });
+      else send(prepared);
     },
     [send],
   );
@@ -479,6 +496,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     let looks = 0;
     let guide: CodeGuide = { kind: 'none' };
     let guideAt = 0;
+    let guideColour = false;
     const analysis = makeCanvas(ANALYSIS_PX);
     const decode = makeCanvas(DECODE_PX);
 
@@ -503,6 +521,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
               if (cancelled) return;
               guide = seen.guide;
               guideAt = performance.now();
+              guideColour = seen.colour;
               if (seen.colour && seen.guide.kind !== 'none') colourSeenAtRef.current = guideAt;
               const key = codesKey(seen.codes);
               if (key !== shownCodes) {
@@ -521,8 +540,10 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         let problem: string | null;
         let autoCapture = false;
         if (seen.kind === 'ok') {
-          problem = null;
-          autoCapture = true;
+          // iPhone: the photo comes from the phone's camera, which only a tap can open.
+          const byHand = needsCameraApp(pathRef.current, guideColour);
+          problem = byHand ? USE_CAMERA_HINT : null;
+          autoCapture = !byHand;
         } else if (seen.kind === 'none' && readerState === 'loading') problem = 'Loading the scanner…';
         else if (seen.kind === 'none' && readerState === 'failed') problem = null;
         else problem = guideHint(seen);
@@ -545,17 +566,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       frame = requestAnimationFrame(tick);
     };
 
-    resumeRef.current = () => {
-      if (cancelled) return;
-      passingSince = null;
-      previous = null;
-      aimingRef.current = true;
-      setStatus({ kind: 'aiming' });
-      frame = requestAnimationFrame(tick);
-    };
-
-    // Deferred a tick so React's dev double-mount doesn't open two camera streams.
-    const timer = window.setTimeout(() => {
+    const openCamera = () => {
       const { width, height } = streamSize(pathRef.current);
       navigator.mediaDevices
         .getUserMedia({
@@ -592,12 +603,44 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
             setStatus({ kind: 'unavailable', reason: 'No camera was found on this device.' });
           } else setStatus({ kind: 'unavailable', reason: "The camera couldn't be started." });
         });
-    }, 0);
+    };
+
+    resumeRef.current = () => {
+      if (cancelled) return;
+      cancelAnimationFrame(frame);
+      passingSince = null;
+      previous = null;
+      const track = streamRef.current?.getVideoTracks()[0];
+      if (track && (track.readyState === 'ended' || track.muted)) {
+        // The phone's own camera took the lens away (iPhone): the old stream stays frozen, so ask again.
+        streamRef.current?.getTracks().forEach((old) => old.stop());
+        streamRef.current = null;
+        aimingRef.current = false;
+        setStatus({ kind: 'starting' });
+        openCamera();
+        return;
+      }
+      void video.play().catch(() => undefined);
+      aimingRef.current = true;
+      setStatus({ kind: 'aiming' });
+      frame = requestAnimationFrame(tick);
+    };
+
+    // Closing the phone's camera without a photo comes back here. (React has no prop for this event.)
+    const cameraApp = cameraAppRef.current;
+    const closedWithoutPhoto = () => {
+      if (streamRef.current) resumeRef.current();
+    };
+    cameraApp?.addEventListener('cancel', closedWithoutPhoto);
+
+    // Deferred a tick so React's dev double-mount doesn't open two camera streams.
+    const timer = window.setTimeout(openCamera, 0);
 
     return () => {
       cancelled = true;
       aimingRef.current = false;
       window.clearTimeout(timer);
+      cameraApp?.removeEventListener('cancel', closedWithoutPhoto);
       cancelAnimationFrame(frame);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
@@ -697,7 +740,12 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         </button>
         <button
           type="button"
-          onClick={() => void capture(true)}
+          onClick={() => {
+            // Opened from the tap itself: a phone's camera can't be opened any later than that.
+            const colourSeen = performance.now() - colourSeenAtRef.current <= COLOUR_FRESH_MS;
+            if (needsCameraApp(pathRef.current, colourSeen)) cameraAppRef.current?.click();
+            else void capture(true);
+          }}
           disabled={status.kind !== 'aiming'}
           aria-label="Take photo now"
           className={cx(TOOL_BUTTON, 'h-[58px] w-[58px] border-2 border-ink')}
@@ -749,15 +797,16 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           : 'Fit the whole SecureCode inside the frame. It captures automatically once it is clear and close enough, or tap the shutter.'}
       </p>
       {!blocked &&
-        (cameraAppFirst ? (
+        (videoOnly || cameraAppFirst ? (
           <div role="note" className="mt-3 flex flex-col items-center gap-2 rounded-2xl border border-line-strong bg-panel px-4 py-3 text-center">
             <p className="text-[0.8rem] text-ink">
-              Still not clear? Your phone&apos;s own camera app can focus closer and use the flash. Take the photo there,
-              holding the phone steady with the SecureCode filling most of the picture.
+              {videoOnly
+                ? 'On this phone the check needs a photo from your camera. Hold steady, with the SecureCode filling most of the picture.'
+                : "Still not clear? Your phone's own camera app can focus closer and use the flash. Take the photo there, holding the phone steady with the SecureCode filling most of the picture."}
             </p>
             <Button variant="primary" onClick={() => cameraAppRef.current?.click()} disabled={busy}>
               <Smartphone size={18} aria-hidden="true" />
-              Use the phone&apos;s camera
+              {videoOnly ? 'Take the photo' : "Use the phone's camera"}
             </Button>
           </div>
         ) : (

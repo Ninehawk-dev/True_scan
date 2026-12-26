@@ -78,6 +78,7 @@ export type RetakeReason =
   | 'photo_glare'
   | 'photo_far'
   | 'photo_soft'
+  | 'photo_video'
   | 'grids_unclear'
   | 'colours_missing'
   | 'colours_unreadable'

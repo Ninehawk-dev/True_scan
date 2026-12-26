@@ -20,6 +20,7 @@ KEEP_DAYS = 90
 SESSION_WINDOW = timedelta(minutes=15)
 _SESSION = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _NOTE = re.compile(r"[^A-Za-z0-9=().,:_ -]")
+_PATH = re.compile(r"(?:^| )path=(still|frame|app|upload)(?: |$)")
 
 
 def clean_session(value: Optional[str]) -> Optional[str]:
@@ -32,6 +33,17 @@ def clean_note(value: Optional[str]) -> Optional[str]:
     """The phone's account of how it took the photo, reduced to plain characters."""
     value = _NOTE.sub("", value or "")[:200].strip()
     return value or None
+
+
+def capture_path(note: Optional[str]) -> Optional[str]:
+    """How the phone took the photo, from its note: "still" (a photo from the web page), "frame" (a
+    frame of the live video), "app" (the phone's own camera), "upload" (a file), or None."""
+    note = clean_note(note) or ""
+    found = _PATH.search(note)
+    # A still that failed was replaced by a video frame (LabelCapture: "still=failed").
+    if found and found.group(1) == "still" and "still=failed" in note:
+        return "frame"
+    return found.group(1) if found else None
 
 
 def photo_measures(path: str) -> dict:
@@ -110,6 +122,7 @@ def record(*, session_id: Optional[str], decision: Optional[scan_decision.Decisi
         "measures": attempt.measures if attempt else {},
         "elapsed_ms": elapsed_ms,
         "note": clean_note(note),
+        "capture_path": capture_path(note),
         "verification_id": verification_id,
         "created_at": datetime.utcnow(),
     }

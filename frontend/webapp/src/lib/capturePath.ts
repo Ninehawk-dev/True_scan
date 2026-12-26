@@ -4,9 +4,11 @@
  * the maker's own processing), even on an old phone whose video stream is small.
  *
  * - still: ImageCapture.takePhoto(), where the browser has it (Android Chrome; Safari from iOS 18.4).
- * - frame: the sharpest steady frame of a short burst, everywhere else (iPhone Safari). Camera zoom,
- *   where offered, lets the phone stay far enough back to focus.
- * The phone's own camera app (a file input) is the third way, offered by the scanner after retakes.
+ * - frame: the sharpest steady frame of a short burst, everywhere else (iPhone browsers). Camera zoom,
+ *   where offered, lets the phone stay far enough back to focus. Good enough for a classic label only:
+ *   video washes out colour much as a copier does, so a colour label is never judged from it.
+ * The phone's own camera app (a file input) is the third way: for every colour label on the frame path,
+ * and offered after retakes on the still path.
  */
 
 export type CapturePath = 'still' | 'frame';
@@ -69,6 +71,11 @@ function rememberStillFailed(): void {
 /** The path for this session: still photos where the browser can take them and they haven't failed. */
 export function choosePath(): CapturePath {
   return grabberClass() && !stillFailedBefore() ? 'still' : 'frame';
+}
+
+/** Whether a label must be photographed with the phone's own camera: a colour label where only video is on offer. */
+export function needsCameraApp(path: CapturePath, colour: boolean): boolean {
+  return path === 'frame' && colour;
 }
 
 /**

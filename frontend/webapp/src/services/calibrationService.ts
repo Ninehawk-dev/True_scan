@@ -203,6 +203,7 @@ export async function submitScan(
   truth: Truth,
   note = '',
   setting: BenchSetting = { phone: '', light: '' },
+  capture = '',
 ): Promise<ScanOutcome> {
   const form = new FormData();
   // Prepared exactly like a shopper's scan, so the scores mean the same thing.
@@ -211,6 +212,7 @@ export async function submitScan(
   if (note.trim()) form.append('note', note.trim());
   if (setting.phone.trim()) form.append('phone', setting.phone.trim().slice(0, 40));
   if (setting.light.trim()) form.append('light', setting.light.trim().slice(0, 40));
+  if (capture) form.append('capture', capture);
   return call<ScanOutcome>('/api/calibration/scans', { method: 'POST', body: form });
 }
 

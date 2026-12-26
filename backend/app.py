@@ -1137,7 +1137,8 @@ async def run_verify(
 
     # Sort this photo, find the code it names (or the code an earlier photo of this scan named),
     # then decide with the scan's earlier photos (scan_decision).
-    attempt = scan_decision.assess(result, score_verdict)
+    capture_path = scan_attempts.capture_path(note)
+    attempt = scan_decision.assess(result, score_verdict, capture_path)
     if attempt.reason == scan_decision.LABEL_NOT_FOUND:
         # The engine measures nothing on a photo where it finds no label, which left no way to tell
         # why (22 Dec: every first photo of four scans). Keep the photo's own light and sharpness.
@@ -1244,6 +1245,8 @@ async def run_verify(
         "qr_pattern_id":     qr_pattern_id if via_qr is False else None,
         "print_size_mm":     print_size_mm,
         "notes":             notes,
+        # How the phone took the photo (scan_attempts.capture_path); None from an older app.
+        "capture_path":      capture_path,
         "created_at":        datetime.utcnow(),
     }
     db.verifications.insert_one(doc)

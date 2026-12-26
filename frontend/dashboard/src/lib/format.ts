@@ -97,10 +97,11 @@ export function verdictLabel(verdict: string | null | undefined): string {
 const REASONS: Record<string, string> = {
   label_not_found: 'Label not found in the photos',
   no_clear_photo: 'No clear photo after 3 tries',
+  photo_video: 'Video frame, not a photo: asked for a photo from the phone camera',
   colours_missing: 'Colours missing (as on a black-and-white copy)',
   colours_unreadable: 'Colours unreadable',
   print_mismatch: 'Print did not match the record',
-  print_pale: 'Pattern printed too pale (as on a colour copy)',
+  print_pale: 'Print shows signs of a colour copy (pale pattern, weak red)',
   codes_differ: 'QR and SecureCode from two different labels',
   not_issued: 'Code never issued',
   withdrawn: 'Code withdrawn',

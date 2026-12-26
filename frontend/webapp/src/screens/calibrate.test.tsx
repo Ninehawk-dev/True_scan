@@ -78,6 +78,30 @@ describe('Calibration screen', () => {
     expect(String(posted![0])).toContain('/api/calibration/check');
   });
 
+  it('keeps how a bench photo was taken, and drops a refused photo so it cannot be stored twice', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Response(JSON.stringify({ detail: "Couldn't read the SecureCode. Kept as a bench photo." }), { status: 422 })
+        : new Response(JSON.stringify(summary), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)');
+    localStorage.setItem('truescan.calibrationPasscode', 'code-123');
+    show();
+    await screen.findByText('Where calibration stands');
+    await userEvent.upload(screen.getByLabelText<HTMLInputElement>('Photo of the label'), new File(['p'], 'l.jpg', { type: 'image/jpeg' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Original' }));
+
+    expect(await screen.findByText(/Kept as a bench photo/)).toBeInTheDocument();
+    expect(screen.queryByText('What is this label?')).toBeNull();
+    const posts = fetchMock.mock.calls.filter((c) => c[1]?.method === 'POST');
+    expect(posts).toHaveLength(1);
+    const form = posts[0]![1]!.body as FormData;
+    expect(form.get('capture')).toBe('path=app');
+    expect(form.get('phone')).toBe('iPhone');
+    vi.restoreAllMocks();
+  });
+
   it('recalibrates on request', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'POST'
