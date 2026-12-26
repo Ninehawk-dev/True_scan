@@ -2344,7 +2344,13 @@ def tone_transfer(captured_gray: np.ndarray, reference_gray: np.ndarray, paper: 
     Bench of 2026-12-22 (one Android phone, 10 originals, 10 colour copies, then 5 copies scanned
     live): `tone_mid` (bin 5) was 0.53-0.80 on originals and 0.33-0.47 on copies, but 0.57 on one
     blurred copy, so blur lifts it. Recorded only: no rule uses it until a wider bench sets a line
-    and a sharpness gate. `paper` is the photo's paper white on the same 0-255 scale."""
+    and a sharpness gate. `paper` is the photo's paper white on the same 0-255 scale.
+
+    The whole curve is kept as well, also recorded only (replay of the same bench, 26 Dec, 15
+    originals and 10 colour copies, in-sample): `tc_0`..`tc_7` are every bin on the same scale (bins
+    3 and 4 separated best: copies read lower); `tc_iqr_k` is how far the photo spreads inside bin k
+    on that scale, a sign of how much to trust it; `tc_n` is the fewest pixels in any bin;
+    `tc_shape_k` places bin k between the darkest and the lightest bin, so it needs no paper white."""
     h, w = captured_gray.shape[:2]
     if reference_gray.shape[:2] != (h, w):
         reference_gray = cv2.resize(reference_gray, (w, h), interpolation=cv2.INTER_AREA)
@@ -2352,15 +2358,29 @@ def tone_transfer(captured_gray: np.ndarray, reference_gray: np.ndarray, paper: 
     cap = captured_gray[m:h - m, m:w - m].astype(np.float32)
     ref = cv2.GaussianBlur(reference_gray[m:h - m, m:w - m].astype(np.float32), (0, 0), _TONE_SIGMA * w)
     edges = np.percentile(ref, np.linspace(0, 100, _TONE_BINS + 1))
-    levels = []
+    levels, spreads, counts = [], [], []
     for k in range(_TONE_BINS):
         sel = cap[(ref >= edges[k]) & (ref <= edges[k + 1])]
-        levels.append(float(np.median(sel)) if sel.size else float("nan"))
+        counts.append(int(sel.size))
+        if sel.size:
+            q1, med, q3 = np.percentile(sel, (25, 50, 75))
+            levels.append(float(med))
+            spreads.append(float(q3 - q1))
+        else:
+            levels.append(float("nan"))
+            spreads.append(float("nan"))
     bar = levels[0]
     span = max(float(paper) - bar, 1.0)
     ink = lambda k: round((float(paper) - levels[k]) / span, 3)       # noqa: E731
-    return {"tone_dark": ink(3), "tone_mid": ink(5), "tone_light": ink(7),
-            "tone_paper": round(float(paper), 1), "tone_bar": round(bar, 1)}
+    out = {"tone_dark": ink(3), "tone_mid": ink(5), "tone_light": ink(7),
+           "tone_paper": round(float(paper), 1), "tone_bar": round(bar, 1), "tc_n": min(counts)}
+    rise = max(levels[-1] - bar, 1.0)
+    for k in range(_TONE_BINS):
+        out[f"tc_{k}"] = ink(k)
+        out[f"tc_iqr_{k}"] = round(spreads[k] / span, 3)
+    for k in (2, 4, 6):
+        out[f"tc_shape_{k}"] = round((levels[k] - bar) / rise, 3)
+    return out
 
 
 # ==========================================================================

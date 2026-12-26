@@ -192,6 +192,48 @@ def test_a_copy_that_drops_the_pale_texture_reads_lighter_in_the_middle_tones():
     assert cdp_engine.test_prng_correlation(copy.astype(np.uint8), ref, 16)[0] > 0.9
 
 
+def test_the_whole_tone_curve_runs_from_bars_to_paper_and_stays_put_under_exposure():
+    _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
+    photo, paper = _printed(cv2.GaussianBlur(ref, (0, 0), 2))
+    tone = cdp_engine.tone_transfer(photo, ref, paper)
+    curve = [tone[f"tc_{k}"] for k in range(8)]
+    assert curve[0] == 1.0 and all(a >= b for a, b in zip(curve, curve[1:])) and curve[-1] >= 0
+    # The named bins are the same numbers as before.
+    assert (tone["tc_3"], tone["tc_5"], tone["tc_7"]) == (tone["tone_dark"], tone["tone_mid"], tone["tone_light"])
+    assert 0 <= tone["tc_shape_2"] < tone["tc_shape_4"] < tone["tc_shape_6"] <= 1
+    assert all(0 <= tone[f"tc_iqr_{k}"] < 1 for k in range(8)) and tone["tc_n"] > 1000
+    lit = cdp_engine.tone_transfer(photo * 0.8 + 20, ref, paper * 0.8 + 20)
+    assert all(abs(lit[f"tc_{k}"] - tone[f"tc_{k}"]) < 0.01 for k in range(8))
+    # The shape needs no paper white: a wrong one leaves it where it was.
+    off = cdp_engine.tone_transfer(photo, ref, paper - 30)
+    assert all(abs(off[f"tc_shape_{k}"] - tone[f"tc_shape_{k}"]) < 1e-6 for k in (2, 4, 6))
+
+
+def test_a_copy_that_drops_the_pale_texture_reads_lower_in_the_middle_of_the_curve():
+    _, ref = cdp_engine.regenerate_reference(424242, block_size=16, pattern_size=512)
+    photo, paper = _printed(cv2.GaussianBlur(ref, (0, 0), 2))
+    level = np.percentile(photo, 45)
+    copy = np.where(photo > level, paper, photo).astype(np.float32)
+    original = cdp_engine.tone_transfer(photo, ref, paper)
+    copied = cdp_engine.tone_transfer(cv2.GaussianBlur(copy, (0, 0), 1), ref, paper)
+    assert copied["tc_4"] < original["tc_4"] - 0.1
+
+
+def test_the_tone_curve_is_kept_on_the_scan_record_and_changes_no_answer(world, db, tmp_path):
+    import scan_decision
+    row = _run(world, db)[0]
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    m = result["matrix"]
+    keys = [f"tc_{k}" for k in range(8)] + [f"tc_iqr_{k}" for k in range(8)] + \
+        [f"tc_shape_{k}" for k in (2, 4, 6)] + ["tc_n"]
+    measures = scan_decision.measures_of(result)
+    for key in keys:
+        assert isinstance(m.get(key), (int, float)), key
+        assert measures[key] == scan_decision._round(m[key]), key
+    assert result["verdict"] == "AUTHENTIC"
+    assert scan_decision.assess(result).kind == "pass"
+
+
 def test_the_tone_measure_is_kept_on_the_scan_record(world, db, tmp_path):
     import scan_decision
     row = _run(world, db)[0]
