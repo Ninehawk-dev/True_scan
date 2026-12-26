@@ -57,6 +57,22 @@ describe('photo mode (engine-backed)', () => {
     expect(router.state.location.pathname).toBe('/scan');
   });
 
+  it('shows the answer for a photo that named no label, instead of trying to verify a code', async () => {
+    const user = userEvent.setup();
+    const unread = { id: 7, verdict: 'COUNTERFEIT', state: 'not_confirmed', reason: 'colours_unreadable', retake_requested: false };
+    const { router } = renderApp('/scan/manual', engineService(unread));
+    await user.upload(screen.getByLabelText('Choose a photo'), new File(['jpeg'], 'label.jpg', { type: 'image/jpeg' }));
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Copy suspected' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/result/unread-7');
+    expect(screen.queryByText("Couldn't verify right now")).toBeNull();
+  });
+
+  it('sends a result this phone does not hold back to the camera', async () => {
+    const { router } = renderApp('/result/SN-9', engineService(REGISTERED));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe('/scan'));
+  });
+
   it('sends a reloaded /verify/photo back to the camera', async () => {
     const { router } = renderApp('/verify/photo', engineService(REGISTERED));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe('/scan'));
