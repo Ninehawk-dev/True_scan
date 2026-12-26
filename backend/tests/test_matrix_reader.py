@@ -123,6 +123,17 @@ def test_a_black_and_white_copy_reports_missing_colour():
     assert exc.value.info["px_per_cell"] > 0
 
 
+def test_the_border_edge_tells_a_blurred_photo_from_one_in_focus():
+    # Measured without colour or decoding: a faded print in focus reads as sharp as a good one.
+    sharp = matrix_reader.read_grids(_photo(_label(9), module_px=14, blur=2.0)).stats["border_edge"]
+    faded = matrix_reader.read_grids(_photo(_dull_print(_label(9)), module_px=14, blur=2.0)).stats["border_edge"]
+    assert sharp < 0.6 and abs(faded - sharp) < 0.1
+    try:
+        blurred = matrix_reader.read_grids(_photo(_label(9), module_px=14, blur=6.0)).stats["border_edge"]
+    except MatrixReadError as exc:
+        blurred = exc.info["border_edge"]
+    assert blurred > 0.8
+
 def test_a_classic_style_code_is_not_taken_for_a_colour_grid():
     # Black/white blocks with an alternating clock edge, as a Data Matrix has: the classic reader's job.
     img = _label(12)

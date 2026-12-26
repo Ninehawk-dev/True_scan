@@ -44,6 +44,7 @@ from matrix_label import RIGHT_RECT, TOP_RECT
 
 COLOURS = (RED, GREEN, BLUE)
 ASPECT = BLOCK_COLS / BLOCK_ROWS                  # 2.25
+EDGE_PX = 24                                      # the same, for the border's edge width
 SAMPLE_PX = 12                                    # rectified pixels per module
 DETECT_MAX_PX = 1600                              # locate on a copy no larger than this
 MIN_MODULE_PX = 2.0                               # smaller blocks are not looked at
@@ -245,6 +246,40 @@ def _rectify(bgr: np.ndarray, corners: np.ndarray, cols: int, rows: int):
     return med, spread, white, black, float(np.mean(ink[border]))
 
 
+def _border_edge(bgr: np.ndarray, quad: np.ndarray, cols: int, rows: int) -> Optional[float]:
+    """How wide the step from paper to the block's black border is in the photo, in modules (10-90 %
+    width, all four sides). It needs no colour and no decode, so it tells an out-of-focus or shaken photo
+    from a print whose colours are weak. None when the border doesn't stand out."""
+    s = EDGE_PX
+    dst = np.float32([[2 * s, 2 * s], [(cols + 2) * s, 2 * s], [(cols + 2) * s, (rows + 2) * s], [2 * s, (rows + 2) * s]])
+    flat = cv2.warpPerspective(bgr, cv2.getPerspectiveTransform(quad.astype(np.float32), dst),
+                               ((cols + 4) * s, (rows + 4) * s), flags=cv2.INTER_LINEAR,
+                               borderMode=cv2.BORDER_REPLICATE).astype(np.float32).mean(axis=2)
+    before, after = int(1.5 * s), int(0.8 * s)       # paper outside the edge, border inside it
+    sides = (flat, flat[::-1], flat.T, flat.T[::-1])
+    profiles = np.array([side[2 * s - before:2 * s + after, (i + 2) * s + s // 4:(i + 3) * s - s // 4].mean(axis=1)
+                         for side, n in zip(sides, (cols, cols, rows, rows)) for i in range(n)])
+    paper, ink = np.median(profiles[:, :s // 2], axis=1), profiles[:, -(s // 3):].mean(axis=1)
+    clear = paper - ink > 25
+    if clear.sum() < 10:
+        return None
+    step = np.median((paper[clear, None] - profiles[clear]) / (paper - ink)[clear, None], axis=0)
+    slope = np.clip(np.gradient(step), 0, None)
+    if slope.sum() <= 0:
+        return None
+    t = np.arange(len(step))
+    mean = (slope * t).sum() / slope.sum()
+    return float(2.563 * np.sqrt((slope * (t - mean) ** 2).sum() / slope.sum()) / s)
+
+
+def _measure_focus(bgr: np.ndarray, read: GridRead) -> None:
+    """Adds "border_edge" (the mean over both blocks) to the read's stats."""
+    widths = [_border_edge(bgr, read.top_quad, BLOCK_COLS, BLOCK_ROWS),
+              _border_edge(bgr, read.right_quad, BLOCK_ROWS, BLOCK_COLS)]
+    if None not in widths:
+        read.stats["border_edge"] = round(sum(widths) / 2, 3)
+
+
 # ── 5. Colour ─────────────────────────────────────────────────────────────────
 
 def _plane(n: np.ndarray) -> np.ndarray:
@@ -432,12 +467,14 @@ def read_grids(image_bgr: np.ndarray) -> GridRead:
             if best is None or (read.pilot_mismatch, read.unread + len(read.weak)) < \
                     (best.pilot_mismatch, best.unread + len(best.weak)):
                 best, best_coloured = read, coloured
-    if best is not None and best.pilot_mismatch <= 3:
-        return best
+    if best is not None:
+        _measure_focus(image_bgr, best)
+        if best.pilot_mismatch <= 3:
+            return best
     # What was measured on the best pair, so the server can tell a colourless print from a poor photo.
     info = ({"chroma_separation": round(best.chroma_separation, 3), "px_per_cell": round(best.px_per_cell, 2),
              "unread": best.unread, "weak": len(best.weak), "pilot_mismatch": best.pilot_mismatch,
-             **{k: best.stats[k] for k in ("sep_rg", "sep_rb", "sep_gb") if k in best.stats}}
+             **{k: best.stats[k] for k in ("sep_rg", "sep_rb", "sep_gb", "border_edge") if k in best.stats}}
             if best is not None else {})
     if best is not None and best.chroma_separation < MIN_CHROMA_SEPARATION and not best_coloured:
         raise MatrixReadError("colour_missing", f"pilot colours {best.chroma_separation:.3f} apart", info)

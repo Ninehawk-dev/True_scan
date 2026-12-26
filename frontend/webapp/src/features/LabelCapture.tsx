@@ -6,10 +6,12 @@ import { noteCapture } from '../lib/captureNote';
 import {
   applyControl,
   cameraControls,
+  canFocus,
   choosePath,
   chooseZoom,
   currentZoom,
   needsCameraApp,
+  openBackCamera,
   setTorch,
   streamSize,
   takeStill,
@@ -567,12 +569,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     };
 
     const openCamera = () => {
-      const { width, height } = streamSize(pathRef.current);
-      navigator.mediaDevices
-        .getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height } },
-          audio: false,
-        })
+      openBackCamera(streamSize(pathRef.current))
         .then(async (stream) => {
           if (cancelled) {
             stream.getTracks().forEach((track) => track.stop());
@@ -584,6 +581,11 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           const track = stream.getVideoTracks()[0];
           if (track) {
             const controls = cameraControls(track);
+            // No lens here that focuses: the page's photos would be blurred, the camera app's won't be.
+            if (!canFocus(track)) {
+              pathRef.current = 'frame';
+              setVideoOnly(true);
+            }
             setTorchAvailable(Boolean(controls.torch));
             if (controls.focusMode?.includes('continuous')) void applyControl(track, { focusMode: 'continuous' });
             // On the frame path the video is the photo: zoom in so the phone stays where it can focus.

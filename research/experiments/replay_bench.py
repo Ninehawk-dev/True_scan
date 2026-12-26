@@ -23,8 +23,8 @@ Fit and check
     flatter a limit.
 
 The gate
-    The last lines say, per phone and per way of taking the photo, how the two-sign copy rule
-    (scan_decision.copy_signs) did, and whether its limits may stay: on each phone no original
+    The last lines say, per phone and per way of taking the photo, how the copy rule
+    (scan_decision.copied_print) did, and whether its limits may stay: on each phone no original
     flagged and at least 9 of 10 decoded copies caught, from at least 10 of each. The same photo
     uploaded twice counts once.
 """
@@ -51,7 +51,7 @@ import scan_decision  # noqa: E402
 KINDS = ("original", "counterfeit", "copy_bw", "copy_colour", "copy_scan_print", "copy_screen", "reprint")
 MEASURES = ("score", "chroma_separation", "pattern_blur_blocks", "pattern_fit", "px_per_cell", "unread",
             "tone_mid", "tone_light", "tone_light_grid", "pm_tone_highlight", "pm_edge_ratio", "pm_bleed", "pm_red_C",
-            "sep_rg", "sep_rb", "sep_gb", "tc_3", "tc_4", "tc_shape_6")
+            "pm_green_L", "sep_rg", "sep_rb", "sep_gb", "tc_3", "tc_4", "tc_shape_6")
 PHOTO_TYPES = (".jpg", ".jpeg", ".png", ".webp")
 
 
@@ -119,43 +119,37 @@ def replay(path, line, scratch, capture_path=None):
     return attempt
 
 
-# (measure, limit in scan_decision): each is a sign of a copy when the measure is below its limit.
-SIGNS = (("tc_4", "PALE_TC4"), ("pm_red_C", "RED_WEAK"), ("red_separation", "RED_SEPARATION"))
+# (measure, limit in scan_decision, whether a copy reads below the limit).
+SIGNS = (("tc_4", "PALE_TC4", True), ("pm_red_C", "RED_WEAK", True), ("pm_green_L", "GREEN_PALE", False))
 GATE_PHOTOS, GATE_CAUGHT = 10, 0.9
 
 
-def signs_with(measures, limits):
-    """scan_decision.copy_signs with other limits."""
-    kept = {name: getattr(scan_decision, name) for _, name in SIGNS}
+def copied_with(measures, limits):
+    """scan_decision.copied_print with other limits."""
+    kept = {name: getattr(scan_decision, name) for _, name, _ in SIGNS}
     try:
         for name, value in limits.items():
             setattr(scan_decision, name, value)
-        return scan_decision.copy_signs(measures)
+        return scan_decision.copied_print(measures)
     finally:
         for name, value in kept.items():
             setattr(scan_decision, name, value)
-
-
-def sign_value(measures, key):
-    if key == "red_separation":
-        pair = [measures.get("sep_rg"), measures.get("sep_rb")]
-        return None if None in pair else min(pair)
-    return measures.get(key)
 
 
 def fit_limits(rows):
     """For each sign, the limit that best splits these copies from these originals, in the middle of
     the gap it falls in."""
     limits = {}
-    for key, name in SIGNS:
-        points = [(sign_value(r["measures"], key), r["truth"] == "original") for r in rows]
+    for key, name, below in SIGNS:
+        points = [(r["measures"].get(key), r["truth"] == "original") for r in rows]
         points = [p for p in points if p[0] is not None]
         values = sorted({v for v, _ in points})
         originals = max(1, sum(o for _, o in points))
         copies = max(1, len(points) - sum(o for _, o in points))
 
         def split(cut):
-            return (sum(v < cut for v, o in points if not o) / copies - sum(v < cut for v, o in points if o) / originals)
+            return (sum((v < cut) == below for v, o in points if not o) / copies
+                    - sum((v < cut) == below for v, o in points if o) / originals)
         cuts = [(a + b) / 2 for a, b in zip(values, values[1:])]
         if cuts:
             limits[name] = max(cuts, key=split)
@@ -163,37 +157,34 @@ def fit_limits(rows):
 
 
 def print_gate(rows):
-    """The two-sign rule per phone and capture path, then with each label judged by limits chosen
+    """The copy rule per phone and capture path, then with each label judged by limits chosen
     without it. Only decoded labels count: an undecoded one can't be answered Registered."""
     decoded = [r for r in rows if r["measures"].get("grid_status") == "ok"
                and (r["truth"] == "original" or r["truth"].startswith("copy"))]
     if not decoded:
         return
-    print(f"Copy rule: {scan_decision.COPY_SIGNS} signs of " +
-          ", ".join(f"{key} < {getattr(scan_decision, name)}" for key, name in SIGNS))
+    print(f"Copy rule: pm_red_C < {scan_decision.RED_WEAK}, and tc_4 < {scan_decision.PALE_TC4} "
+          f"or pm_green_L >= {scan_decision.GREEN_PALE}")
 
     def tally(mine, count):
         originals = [count(r) for r in mine if r["truth"] == "original"]
         copies = [count(r) for r in mine if r["truth"] != "original"]
-        need = scan_decision.COPY_SIGNS
-        return (len(originals), sum(n >= need for n in originals), len(copies), sum(n >= need for n in copies))
+        return len(originals), sum(originals), len(copies), sum(copies)
 
     groups = defaultdict(list)
     for r in decoded:
         groups[(r.get("phone") or "phone not said", r.get("capture_path") or "path not said")].append(r)
-    now = lambda r: scan_decision.copy_signs(r["measures"])  # noqa: E731
+    now = lambda r: scan_decision.copied_print(r["measures"])  # noqa: E731
     for (phone, path), mine in sorted(groups.items()):
         n_o, flagged, n_c, caught = tally(mine, now)
         registered = sum(r["truth"] != "original" and r["kind"] == "pass" for r in mine)
         print(f"  {phone} / {path}: originals flagged {flagged} of {n_o}, decoded copies caught {caught} of {n_c}, "
               f"copies answered Registered {registered}")
-        print(f"      signs shown: originals {sorted(Counter(now(r) for r in mine if r['truth'] == 'original').items())}, "
-              f"copies {sorted(Counter(now(r) for r in mine if r['truth'] != 'original').items())}")
 
     held = {}
     for label in {r["pattern_id"] for r in decoded}:
         held[label] = fit_limits([r for r in decoded if r["pattern_id"] != label])
-    n_o, flagged, n_c, caught = tally(decoded, lambda r: signs_with(r["measures"], held[r["pattern_id"]]))
+    n_o, flagged, n_c, caught = tally(decoded, lambda r: copied_with(r["measures"], held[r["pattern_id"]]))
     print(f"  Limits chosen without the label being judged: originals flagged {flagged} of {n_o}, copies caught {caught} of {n_c}")
 
     phones = defaultdict(list)

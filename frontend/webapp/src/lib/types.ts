@@ -82,7 +82,8 @@ export type RetakeReason =
   | 'grids_unclear'
   | 'colours_missing'
   | 'colours_unreadable'
-  | 'print_mismatch';
+  | 'print_mismatch'
+  | 'print_pale';
 
 export interface VerificationResult {
   code: string;

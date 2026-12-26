@@ -82,6 +82,45 @@ describe('a browser that gives only video (iPhone)', () => {
   });
 });
 
+describe('an Android phone whose browser opens a lens that cannot focus', () => {
+  const lens = (deviceId: string, capabilities: object) => {
+    const own = { ...track, getCapabilities: () => capabilities, getSettings: () => ({ deviceId }), applyConstraints: () => Promise.resolve() };
+    return { getVideoTracks: () => [own], getTracks: () => [own] };
+  };
+  const backLenses = [
+    { kind: 'videoinput', deviceId: 'wide', label: 'camera2 2, facing back' },
+    { kind: 'videoinput', deviceId: 'main', label: 'camera2 0, facing back' },
+    { kind: 'videoinput', deviceId: 'selfie', label: 'camera2 1, facing front' },
+  ];
+  const useLenses = (main: object) => {
+    const open = vi.fn((asked: { video: { deviceId?: { exact: string } } }) =>
+      Promise.resolve(asked.video.deviceId?.exact === 'main' ? lens('main', main) : lens('wide', {})));
+    const mediaDevices = { getUserMedia: open, enumerateDevices: () => Promise.resolve(backLenses) };
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { mediaDevices }));
+    vi.stubGlobal('ImageCapture', class { takePhoto = takePhoto; });
+    return open;
+  };
+
+  it("asks for a photo from the phone's camera when no lens can focus, and never sends a blurred one", async () => {
+    const open = useLenses({});
+    const onCapture = vi.fn();
+    render(<LabelCapture onCapture={onCapture} />);
+    expect(await screen.findByRole('button', { name: 'Take the photo' })).toBeInTheDocument();
+    expect(open.mock.calls.map(([asked]) => asked.video.deviceId?.exact)).toEqual([undefined, 'main', undefined]);
+    await screen.findByText(/SecureCode found/, undefined, { timeout: 3000 });
+    expect(onCapture).not.toHaveBeenCalled();
+  });
+
+  it('switches to the main lens when the phone has one', async () => {
+    const open = useLenses({ focusMode: ['continuous'] });
+    render(<LabelCapture onCapture={vi.fn()} />);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
+    await screen.findByText(/Hold steady|Point the camera/);
+    expect(open.mock.calls[1]?.[0].video.deviceId?.exact).toBe('main');
+    expect(screen.queryByRole('button', { name: 'Take the photo' })).toBeNull();
+  });
+});
+
 describe('a browser that takes photos (Android)', () => {
   it('still photographs a colour label by itself', async () => {
     vi.stubGlobal('ImageCapture', class { takePhoto = takePhoto; });

@@ -161,7 +161,7 @@ describe('engine verification service', () => {
       return json({ retake_requested: true, retake_reasons: [], reason: 'photo_soft', try: forms.length, max_tries: 3 });
     });
     await expect(service.verifyImage(new Blob())).rejects.toThrow(
-      'Try 2 of 3. The photo is soft. Hold the phone about 10–15 cm away and keep it steady.',
+      'Try 2 of 3. The photo is out of focus. Hold the phone about 10–15 cm away, wait until the label looks sharp, and keep it steady.',
     );
     const error: unknown = await service.verifyImage(new Blob()).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RetakeError);

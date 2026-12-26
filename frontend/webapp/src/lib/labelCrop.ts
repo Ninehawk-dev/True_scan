@@ -15,6 +15,11 @@ export const LOCATE_PX = 640;
 export const MAX_SENT_CELL_PX = 20;
 /** Room left around the grids on each side, as a share of their extent. */
 const CROP_MARGIN = 0.25;
+/** The room left when ink crosses the edge of that cut, so part of the label may have been missed. */
+const WIDE_MARGIN = 0.7;
+/** Ink on the cut's edge: darker than this share of the edge's paper, over at least this share of its length. */
+const INK_LEVEL = 0.6;
+const INK_SHARE = 0.03;
 /** Paper burnt out by glare: every channel at least this bright. */
 const GLARE_LEVEL = 250;
 const MAX_GLARE_SHARE = 0.03;
@@ -41,15 +46,44 @@ export function centralSquare(width: number, height: number): Square {
  * The square to cut from the full picture around grids found at `box` (in LOCATE_PX px of `region`),
  * with a margin, kept inside the picture.
  */
-export function cropAround(box: Box, region: Square, width: number, height: number): Square {
+export function cropAround(box: Box, region: Square, width: number, height: number, margin = CROP_MARGIN): Square {
   const scale = region.side / LOCATE_PX;
   const extent = Math.max(box.x1 - box.x0, box.y1 - box.y0) * scale;
-  const side = Math.min(extent * (1 + 2 * CROP_MARGIN), width, height);
+  const side = Math.min(extent * (1 + 2 * margin), width, height);
   const cx = region.sx + ((box.x0 + box.x1) / 2) * scale;
   const cy = region.sy + ((box.y0 + box.y1) / 2) * scale;
   const sx = Math.min(Math.max(cx - side / 2, 0), width - side);
   const sy = Math.min(Math.max(cy - side / 2, 0), height - side);
   return { sx, sy, side };
+}
+
+/**
+ * Whether something printed crosses the edge of a cut. The guide can place the label a little off (pale
+ * colours on one side), and the cut then takes a slice off the SecureCode (three photos on 26 Dec). `data`
+ * is the LOCATE_PX copy of `region`; the part of the edge outside it isn't seen.
+ */
+export function inkOnEdge(data: Uint8ClampedArray, crop: Square, region: Square): boolean {
+  const scale = LOCATE_PX / region.side;
+  const x0 = (crop.sx - region.sx) * scale;
+  const y0 = (crop.sy - region.sy) * scale;
+  const side = crop.side * scale;
+  const light: number[] = [];
+  const look = (px: number, py: number) => {
+    const x = Math.round(px);
+    const y = Math.round(py);
+    if (x < 0 || y < 0 || x >= LOCATE_PX || y >= LOCATE_PX) return;
+    const o = (y * LOCATE_PX + x) * 4;
+    light.push(0.299 * (data[o] ?? 0) + 0.587 * (data[o + 1] ?? 0) + 0.114 * (data[o + 2] ?? 0));
+  };
+  for (let t = 0; t <= side; t++) {
+    look(x0 + t, y0);
+    look(x0 + t, y0 + side);
+    look(x0, y0 + t);
+    look(x0 + side, y0 + t);
+  }
+  if (light.length === 0) return false;
+  const paper = [...light].sort((a, b) => a - b)[Math.floor(light.length * 0.9)] ?? 0;
+  return light.filter((v) => v < INK_LEVEL * paper).length >= INK_SHARE * light.length;
 }
 
 /** How much to shrink a crop so a grid cell is at most MAX_SENT_CELL_PX px. */
@@ -122,7 +156,9 @@ export async function prepareLabelPhoto(source: Blob | HTMLCanvasElement, option
         if (glareShare(data, LOCATE_PX, found.box) > MAX_GLARE_SHARE) {
           return { kind: 'retake', hint: 'Glare on the label — tilt it away from the light' };
         }
-        const photo = await encode(picture, cropAround(found.box, region, width, height), sentScale(cellPx), 0.92);
+        let crop = cropAround(found.box, region, width, height);
+        if (inkOnEdge(data, crop, region)) crop = cropAround(found.box, region, width, height, WIDE_MARGIN);
+        const photo = await encode(picture, crop, sentScale(cellPx), 0.92);
         if (photo) return { kind: 'photo', photo, colour: true };
       }
     }

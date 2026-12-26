@@ -121,6 +121,64 @@ export function cameraControls(track: MediaStreamTrack): CameraControls {
   return { zoom, focusMode: Array.isArray(caps.focusMode) ? caps.focusMode : undefined, torch: 'torch' in caps };
 }
 
+/**
+ * Whether a lens can photograph a small label: it focuses by itself, or it is the main lens (the one with
+ * the torch). A browser that says nothing about its lens is taken at its word.
+ */
+export function canFocus(track: MediaStreamTrack): boolean {
+  if (typeof track.getCapabilities !== 'function') return true;
+  const controls = cameraControls(track);
+  return Boolean(controls.torch) || Boolean(controls.focusMode?.includes('continuous'));
+}
+
+/** How many other back lenses are tried when the first one can't focus. */
+const MAX_LENSES = 3;
+const stopAll = (stream: MediaStream) => stream.getTracks().forEach((track) => track.stop());
+/** The back lens that could focus, once it had to be looked for. */
+let goodLens: string | null = null;
+
+/**
+ * The back camera, on a lens that can focus where the phone has one. Phones with several back lenses
+ * don't always give the browser the main one: a wide or macro lens with fixed focus photographs a label
+ * blurred at any distance (26 Dec, one Android phone), and a blurred original reads like a copy. Only one
+ * camera can be open at a time on many phones, so each is closed before the next is tried.
+ */
+export async function openBackCamera(size: { width: number; height: number }): Promise<MediaStream> {
+  const { mediaDevices } = navigator;
+  const wanted = { width: { ideal: size.width }, height: { ideal: size.height } };
+  const open = (lens: MediaTrackConstraints) => mediaDevices.getUserMedia({ video: { ...lens, ...wanted }, audio: false });
+  const byId = (deviceId: string) => open({ deviceId: { exact: deviceId } }).catch(() => null);
+  const anyBack = () => open({ facingMode: { ideal: 'environment' } });
+
+  if (goodLens) {
+    const known = await byId(goodLens);
+    if (known) return known;
+    goodLens = null;
+  }
+  const first = await anyBack();
+  const track = first.getVideoTracks()[0];
+  if (!track || canFocus(track) || typeof mediaDevices.enumerateDevices !== 'function') return first;
+
+  const current = track.getSettings().deviceId;
+  const lenses = (await mediaDevices.enumerateDevices().catch(() => []))
+    .filter((d) => d.kind === 'videoinput' && d.deviceId && d.deviceId !== current && /back|rear|environment/i.test(d.label))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }))
+    .slice(0, MAX_LENSES);
+  if (lenses.length === 0) return first;
+  stopAll(first);
+  for (const { deviceId } of lenses) {
+    const other = await byId(deviceId);
+    if (!other) continue;
+    const lens = other.getVideoTracks()[0];
+    if (lens && canFocus(lens)) {
+      goodLens = deviceId;
+      return other;
+    }
+    stopAll(other);
+  }
+  return anyBack();
+}
+
 /** Applies one camera control, quietly: not every camera takes every setting. */
 export async function applyControl(track: MediaStreamTrack, control: Record<string, unknown>): Promise<boolean> {
   try {

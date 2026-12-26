@@ -86,43 +86,85 @@ ORIGINAL_26_DEC = {"status": "ok", "chroma_separation": 0.194, "unread": 0, "pil
                    "pattern_blur_blocks": 0.325, "tc_4": 0.650, "tone_light": 0.378, "pm_red_C": 42.16}
 
 
-def test_a_copy_showing_two_signs_is_answered_copy_suspected_on_its_first_photo():
+def test_a_copy_with_the_signs_of_a_copy_is_answered_copy_suspected_on_its_second_photo():
     a = sd.assess(_engine("AUTHENTIC", 0.824, COPY_26_DEC))
     assert (a.kind, a.reason, a.label_id) == ("label", sd.PRINT_PALE, 123)
-    d = sd.decide(a, ACTIVE, [])
+    a.pattern_id = 7
+    first = sd.decide(a, ACTIVE, [])
+    assert not first.final and first.reason == sd.PRINT_PALE               # one photo never calls it a copy
+    d = sd.decide(a, ACTIVE, [a])
     assert d.final and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.PRINT_PALE
-    assert d.verdict == "SUSPICIOUS" and d.try_no == 1
+    assert d.verdict == "SUSPICIOUS" and d.try_no == 2
+    # An original photographed again in better light registers.
+    better = sd.assess(_engine("AUTHENTIC", 0.925, ORIGINAL_26_DEC))
+    better.pattern_id = 7
+    assert sd.decide(better, ACTIVE, [a]).state == scan_result.REGISTERED
     assert sd.PRINT_PALE in sd.LABEL_REASONS
     assert sd.assess(_engine("AUTHENTIC", 0.925, ORIGINAL_26_DEC)).kind == "pass"
 
 
-def _print(tc_4, red, rg, rb, blur, chroma=0.15, pilots=0, unread=5):
+def _print(tc_4, red, green, blur, chroma=0.15, pilots=0, unread=5):
     return {"status": "ok", "chroma_separation": chroma, "pilot_mismatch": pilots, "unread": unread, "tc_4": tc_4,
-            "pm_red_C": red, "sep_rg": rg, "sep_rb": rb, "pattern_blur_blocks": blur}
+            "pm_red_C": red, "pm_green_L": green, "pattern_blur_blocks": blur}
 
 
-# Kept bench photos, by number: the ones nearest each limit.
-@pytest.mark.parametrize("matrix, signs", [
-    (_print(0.664, 41.7, 0.369, 0.409, 0.300), 1),                      # 7, Android original: red alone
-    (_print(0.689, 40.2, 0.400, 0.437, 0.350, 0.136, 1, 7), 1),         # 21, Android original
-    (_print(0.569, 51.9, 0.375, 0.393, 0.175, 0.126, 2, 16), 0),        # 35, iPhone original, sharp
-    (_print(0.571, 54.7, 0.437, 0.436, 0.200, 0.139, 0, 8), 1),         # 36, iPhone original: pale alone
-    (_print(0.572, 53.29, 0.433, 0.423, 0.250, 0.159, 0, 0), 1),        # iPhone camera, live 18:19:12
-    (_print(0.549, 50.7, 0.426, 0.428, 0.200, 0.162, 0, 0), 1),         # iPhone camera, live 18:19:40
-    (_print(0.520, 42.01, 0.343, 0.394, 0.250, 0.205, 0, 9), 2),        # 23, colour copy
-    (_print(0.640, 32.9, 0.292, 0.323, 0.325, 0.132, 0, 21), 2),        # 26, colour copy the first rule passed
-    (_print(0.528, 37.4, 0.377, 0.408, 0.350, 0.143, 0, 8), 2),         # 32, colour copy
+# Kept bench photos, by number (the ones nearest each limit), and live photos.
+@pytest.mark.parametrize("matrix, copied", [
+    (_print(0.664, 41.67, 38.43, 0.300), False),                        # 7, Android original: weak red alone
+    (_print(0.689, 40.22, 33.47, 0.350, 0.136, 1, 7), False),           # 21, Android original
+    (_print(0.569, 51.87, 37.50, 0.175, 0.126, 2, 16), False),          # 35, iPhone original, sharp
+    (_print(0.571, 54.71, 37.87, 0.200, 0.139, 0, 8), False),           # 36, iPhone original: pale alone
+    (_print(0.572, 53.29, 40.72, 0.250, 0.159, 0, 0), False),           # iPhone camera, live 18:19:12: strong red
+    (_print(0.549, 50.70, 44.28, 0.200, 0.162, 0, 0), False),           # iPhone camera, live 18:19:40: strong red
+    (_print(0.600, 33.33, 37.73, 0.200, 0.130, 0, 1), False),           # original in dim, cool light, live 19:04:57
+    (_print(0.520, 42.01, 40.28, 0.250, 0.205, 0, 9), True),            # 23, colour copy
+    (_print(0.640, 32.92, 41.27, 0.325, 0.132, 0, 21), True),           # 26, colour copy: pattern not pale
+    (_print(0.528, 37.44, 43.99, 0.350, 0.143, 0, 8), True),            # 32, colour copy
+    (_print(0.480, 43.25, 47.90, 0.225, 0.167, 0, 8), True),            # live copies of 22 Dec with more red left
+    (_print(0.492, 46.24, 48.56, 0.250, 0.170, 0, 6), True),
+    (_print(0.449, 44.30, 49.26, 0.250, 0.205, 0, 0), True),
+    (_print(0.480, 54.00, 47.90, 0.225, 0.167, 0, 0), False),           # as pale, but strong red
 ])
-def test_a_copy_needs_two_signs_that_agree(matrix, signs):
+def test_a_copy_needs_weak_red_and_a_second_sign_or_two_very_pale_ones(matrix, copied):
     a = sd.assess(_engine("AUTHENTIC", 0.8, matrix))
-    assert sd.copy_signs(a.measures) == signs
-    assert (a.kind, a.reason) == (("label", sd.PRINT_PALE) if signs >= 2 else ("pass", ""))
+    assert sd.copied_print(a.measures) is copied
+    assert (a.kind, a.reason) == (("label", sd.PRINT_PALE) if copied else ("pass", ""))
 
 
 def test_a_number_the_engine_did_not_measure_is_not_a_sign():
-    assert sd.copy_signs({}) == 0
-    assert sd.copy_signs({"tc_4": 0.5, "sep_rg": 0.2}) == 0             # no blur, no red-blue distance
-    assert sd.copy_signs({"tc_4": 0.5, "pattern_blur_blocks": 0.1, "pm_red_C": 30.0}) == 1   # too sharp for tone
+    assert not sd.copied_print({})
+    assert not sd.copied_print({"tc_4": 0.5, "pattern_blur_blocks": 0.3, "pm_green_L": 45.0})   # no red
+    assert not sd.copied_print({"tc_4": 0.5, "pm_red_C": 30.0})                                  # no blur
+    assert not sd.copied_print({"tc_4": 0.5, "pattern_blur_blocks": 0.1, "pm_red_C": 30.0})      # too sharp for tone
+
+
+# ── An out-of-focus photo ──────────────────────────────────────────────────────
+
+# 26 Dec: the blurred photos that were answered "Copy suspected" (17:32:00 was of a label that registered
+# 16 s later; 19:06:08 and 19:07:50 came from a lens that can't focus), and a copy photographed in focus.
+@pytest.mark.parametrize("edge, chroma, pilots, unread, soft", [
+    (1.017, 0.093, 6, 34, True), (0.933, 0.045, 2, 52, True), (0.911, 0.116, 3, 54, True),
+    (0.428, 0.067, 4, 43, False), (None, 0.067, 4, 43, False)])
+def test_an_out_of_focus_photo_is_never_a_sign_of_a_copy(edge, chroma, pilots, unread, soft):
+    matrix = {"status": "grids_unreadable", "chroma_separation": chroma, "pilot_mismatch": pilots, "unread": unread}
+    if edge is not None:
+        matrix["border_edge"] = edge
+    a = sd.assess(_engine("COUNTERFEIT", 0.0, matrix, seed=None, retake_requested=True, retake_reasons=["grid_unreadable"]))
+    if not soft:
+        assert (a.kind, a.reason) == ("label", sd.COLOURS_UNREADABLE) and sd.decide(a, None, []).final
+        return
+    assert (a.kind, a.reason, a.measures["border_edge"]) == ("photo", sd.PHOTO_SOFT, edge)
+    assert not sd.decide(a, None, []).final
+    ended = sd.decide(a, None, [a, a])
+    assert ended.state == scan_result.NOT_CONFIRMED and ended.reason == sd.NO_CLEAR_PHOTO
+
+
+def test_focus_never_helps_a_photo_pass_and_a_blurred_misread_is_not_an_unknown_code():
+    assert sd.assess(_engine(matrix=dict(COPY_26_DEC, border_edge=0.9))).reason == sd.PHOTO_SOFT
+    misread = {"status": "bad_tag", "chroma_separation": 0.2, "border_edge": 0.9}
+    assert sd.assess(_engine("COUNTERFEIT", 0.0, misread, seed=None)).kind == "photo"
+    unknown = {"status": "unknown_id", "border_edge": 0.9}                   # it decoded: a fact, not a misread
+    assert sd.assess(_engine("COUNTERFEIT", 0.0, unknown, seed=None)).kind == "no_code"
 
 
 # ── A frame of the live video ────────────────────────────────────────────────
