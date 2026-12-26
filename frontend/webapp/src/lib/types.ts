@@ -65,6 +65,7 @@ export type ResultReason =
   | 'colours_missing'
   | 'colours_unreadable'
   | 'print_mismatch'
+  | 'print_pale'
   | 'codes_differ'
   | 'not_issued'
   | 'withdrawn'

@@ -29,6 +29,7 @@ describe('the alert says why, in words that never call the product fake', () => 
     ['colours_missing', 'Copy suspected', /colours are missing, as on a black-and-white copy/],
     ['colours_unreadable', 'Copy suspected', /colours don't read like an original print/],
     ['print_mismatch', 'Copy suspected', /doesn't match the brand's record/],
+    ['print_pale', 'Copy suspected', /pattern printed paler than an original print/],
     ['no_clear_photo', 'Could not verify', /couldn't get a clear photo/],
     ['label_not_found', 'Could not verify', /couldn't find the label/],
     // Two packs to hand can cause this by mistake, so it is not worded as a copy.

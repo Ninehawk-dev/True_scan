@@ -100,6 +100,7 @@ const REASONS: Record<string, string> = {
   colours_missing: 'Colours missing (as on a black-and-white copy)',
   colours_unreadable: 'Colours unreadable',
   print_mismatch: 'Print did not match the record',
+  print_pale: 'Pattern printed too pale (as on a colour copy)',
   codes_differ: 'QR and SecureCode from two different labels',
   not_issued: 'Code never issued',
   withdrawn: 'Code withdrawn',

@@ -78,6 +78,54 @@ def test_a_decoded_label_with_copy_like_colours_is_a_doubt_not_a_pass():
     assert sd.assess(_engine(matrix=strong)).kind == "pass"
 
 
+# Live, 26 Dec: a colour copy of BN7-009 whose colours read cleanly, and the original BN7-004.
+COPY_26_DEC = {"status": "ok", "chroma_separation": 0.095, "unread": 22, "pilot_mismatch": 0,
+               "pattern_blur_blocks": 0.325, "tc_4": 0.528, "tone_light": 0.137}
+ORIGINAL_26_DEC = {"status": "ok", "chroma_separation": 0.194, "unread": 0, "pilot_mismatch": 0,
+                   "pattern_blur_blocks": 0.325, "tc_4": 0.650, "tone_light": 0.378}
+
+
+def test_a_copy_whose_pattern_printed_pale_is_answered_copy_suspected_on_its_first_photo():
+    a = sd.assess(_engine("AUTHENTIC", 0.824, COPY_26_DEC))
+    assert (a.kind, a.reason, a.label_id) == ("label", sd.PRINT_PALE, 123)
+    d = sd.decide(a, ACTIVE, [])
+    assert d.final and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.PRINT_PALE
+    assert d.verdict == "SUSPICIOUS" and d.try_no == 1
+    assert sd.PRINT_PALE in sd.LABEL_REASONS
+    assert sd.assess(_engine("AUTHENTIC", 0.925, ORIGINAL_26_DEC)).kind == "pass"
+
+
+@pytest.mark.parametrize("mid, light, kind", [
+    (0.57, 0.29, "label"),
+    (0.57, 0.33, "pass"),      # pale middle tones alone: not enough
+    (0.61, 0.25, "pass"),      # pale light tones alone: not enough
+    (None, 0.13, "pass"),      # no tone curve (a classic label, or the measure failed)
+    (0.53, None, "pass"),
+])
+def test_only_both_tones_pale_together_count(mid, light, kind):
+    matrix = {"status": "ok", "chroma_separation": 0.2, "unread": 0, "pilot_mismatch": 0, "pattern_blur_blocks": 0.3}
+    if mid is not None:
+        matrix["tc_4"] = mid
+    if light is not None:
+        matrix["tone_light"] = light
+    assert sd.assess(_engine("AUTHENTIC", 0.9, matrix)).kind == kind
+
+
+def test_a_photo_sharper_than_the_bench_is_not_judged_on_tone():
+    # A very sharp photo reads paler middle tones on an original too: the rule leaves it alone.
+    sharp = dict(COPY_26_DEC, pattern_blur_blocks=0.1)
+    assert sd.assess(_engine("AUTHENTIC", 0.9, sharp)).kind == "pass"
+    assert sd.assess(_engine("AUTHENTIC", 0.9, {k: v for k, v in COPY_26_DEC.items()
+                                                  if k != "pattern_blur_blocks"})).kind == "pass"
+
+
+def test_a_soft_photo_of_a_pale_print_asks_for_another_photo_first():
+    # The blur gate comes first: a retake, never a copy answer from a soft photo.
+    soft = dict(COPY_26_DEC, pattern_blur_blocks=0.6)
+    a = sd.assess(_engine("AUTHENTIC", 0.8, soft, retake_requested=True, retake_reasons=["is_blurry"]))
+    assert (a.kind, a.reason) == ("photo", sd.PHOTO_SOFT)
+
+
 @pytest.mark.parametrize("unread, chroma", [(0, 0.236), (1, 0.193), (13, 0.116), (23, 0.097), (7, 0.161)])
 def test_sharp_originals_of_22_dec_still_pass(unread, chroma):
     matrix = {"status": "ok", "pilot_mismatch": 0, "unread": unread, "chroma_separation": chroma}

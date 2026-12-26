@@ -100,6 +100,12 @@ const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'a
     status: 'Print not confirmed',
     advicePhoto: COPY_ADVICE,
   },
+  print_pale: {
+    heading: COPY_HEADING,
+    reason: () => "The label's pattern printed paler than an original print",
+    status: 'Print too pale',
+    advicePhoto: COPY_ADVICE,
+  },
   // Not worded as a copy: a shopper with two packs to hand can open one's QR and scan the other.
   codes_differ: {
     reason: () => 'The QR you opened and the SecureCode you scanned belong to two different labels',
