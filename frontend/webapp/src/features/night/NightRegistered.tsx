@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useRecall } from '../../hooks/useRecall';
+import { useStartScan } from '../../hooks/useStartScan';
 import { useStorefront } from '../../hooks/useStorefront';
 import { expiryState } from '../../lib/expiry';
 import { formatDate, formatMonthYear, formatTimes } from '../../lib/format';
@@ -18,6 +19,7 @@ import { useVerdictLanding } from './useVerdictLanding';
  */
 export function NightRegistered({ result }: { result: VerificationResult }) {
   const navigate = useNavigate();
+  const startScan = useStartScan();
   const { product } = result;
   const badge = useRef<HTMLSpanElement>(null);
   useNightShell();
@@ -132,7 +134,7 @@ export function NightRegistered({ result }: { result: VerificationResult }) {
                 Full details
               </button>
             )}
-            <button type="button" className="night-btn night-btn-wire" onClick={() => navigate('/scan')}>
+            <button type="button" className="night-btn night-btn-wire" onClick={() => startScan()}>
               Scan another
             </button>
           </div>

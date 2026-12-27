@@ -9,6 +9,7 @@ import { RecallCheckFailed, RecallNotice } from '../features/RecallNotice';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useLocationConsent } from '../hooks/useLocationConsent';
 import { useRecall } from '../hooks/useRecall';
+import { useStartScan } from '../hooks/useStartScan';
 import { formatDate, formatMonthYear } from '../lib/format';
 import { locationForScan } from '../lib/location';
 import { linkScanToQr } from '../lib/qrLink';
@@ -35,6 +36,7 @@ export function QrPage() {
   useDocumentTitle('Label check');
   const { token = '' } = useParams();
   const navigate = useNavigate();
+  const startScan = useStartScan();
   const consent = useLocationConsent();
   const [view, setView] = useState<View>({ status: 'waiting' });
   const [attempt, setAttempt] = useState(0);
@@ -107,7 +109,7 @@ export function QrPage() {
     // The scan that follows carries this QR's token, so the server can tell a QR from one label
     // and a SecureCode from another. A QR we don't recognise names no label: nothing to link.
     if (result.state !== 'not_registered') linkScanToQr(token);
-    navigate('/scan');
+    startScan();
   };
   return (
     <>

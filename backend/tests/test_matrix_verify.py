@@ -499,13 +499,15 @@ def test_a_colour_doubt_is_told_apart_by_how_the_photo_was_taken(world, db, benc
         # Live: the note arrives as `notes`, and the scan log keeps the path.
         with mock.patch.object(app_module, "verify_pattern", return_value=_engine(seed, matrix=weak)), \
                 mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
-            world.client.post("/api/verify", data={"session_id": "session-" + note[5:8], "notes": note},
-                              files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
+            for _ in range(1 if "frame" in note else 2):       # a doubt is answered when a second photo repeats it
+                world.client.post("/api/verify", data={"session_id": "session-" + note[5:8], "notes": note},
+                                  files={"captured": ("c.jpg", b"jpeg", "image/jpeg")})
     assert [r["reason"] for r in bench.all("bench_photos")] == ["photo_video", "colours_unreadable"]
     assert bench.all("bench_photos")[0]["bench"]["capture"] == "path=frame auto torch=on(1.17)"
     live = list(db.scan_attempts.find({}).sort("id", 1))
     assert [(r["capture_path"], r["outcome"], r["reason"]) for r in live] == [
-        ("frame", "retake", "photo_video"), ("app", "answered", "colours_unreadable")]
+        ("frame", "retake", "photo_video"), ("app", "retake", "colours_unreadable"),
+        ("app", "answered", "colours_unreadable")]
     assert db.verifications.find_one({})["capture_path"] == "app"
 
 

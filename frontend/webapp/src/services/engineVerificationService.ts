@@ -111,7 +111,7 @@ const RETAKE_ADVICE: Record<RetakeReason, string> = {
   photo_video: "The live video isn't clear enough for this check. Tap “Take the photo” to use your phone's camera.",
   grids_unclear: "The label's squares aren't clear. Hold steady, in good light, about 10–15 cm away.",
   colours_missing: "The label's colours didn't show. Try again in daylight, without the torch.",
-  colours_unreadable: "The label's colours can't be read clearly. Try again in daylight, without the torch.",
+  colours_unreadable: "The label's colours can't be read clearly. Hold the phone a little further away, in daylight, with no shadow on the label and no torch.",
   print_mismatch: 'Take one more photo, straight on and steady, in good light.',
   print_pale: 'Take one more photo in brighter light, near a window if you can, straight on and steady.',
 };

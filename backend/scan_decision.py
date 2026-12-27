@@ -16,10 +16,9 @@ its earlier tries):
   3. A label problem becomes the final answer ("could not verify", with that reason) when it repeats
      on the next photo with a similar measurement, or when the scan reaches its last try. A shaking
      hand changes between photos; a print does not. A label with no colour at all on a well-lit
-     photo (a black-and-white copy), or with weak colour and several of its reference (pilot)
-     colours read wrong (a colour copy), is final at once. A label that decodes but shows weak red
-     ink together with a second sign of a copied print (PRINT_PALE) waits for a second photo: its
-     limits are the least certain, and the light of one photo can move them.
+     photo (a black-and-white copy) is final at once. Colours that read badly (COLOURS_UNREADABLE) or
+     a print with the signs of a copy (PRINT_PALE) wait for a second photo: one photo's light, or the
+     phone's own processing, can make an original read like a colour copy.
      An out-of-focus photo says nothing about the print: whatever it looks like, it asks for another
      photo (SOFT_EDGE).
      A frame of the live video is not a photo: it can never lead to one of these colour answers,
@@ -53,12 +52,6 @@ LOW_CHROMA = 0.12
 # Provisional: set again from the bench.
 DOUBT_PILOT_MISMATCH = 1
 DOUBT_UNREAD = 30
-# The 12 pilot cells are the label's own reference colours. On weak colour, this many read as the
-# wrong colour is a copy, answered on the first photo: from 18 to 22 Dec no original (35 answers, all
-# lights and phones) read more than one pilot wrong, and every copy whose grids failed read 3 to 5
-# wrong (chroma 0.027-0.087). Holding such a photo as a doubt let the next photo, of another label,
-# answer for it (22 Dec 11:24 and 11:28). Provisional: set again from the bench.
-COPY_PILOT_MISMATCH = 2
 # A colour copy can read its colours cleanly and score like an original. Its print gives it away: the red
 # ink is weak, AND the pattern's middle tone or the green ink is pale (copied_print). Both halves are
 # needed, because the light and the phone move each one alone:
@@ -293,13 +286,6 @@ def _number(value) -> Optional[float]:
         return None
 
 
-def _copy_colours(measures: dict) -> bool:
-    """Whether a photo's colours read like a copy's beyond doubt: weak colour and several of the
-    label's own reference colours read wrong."""
-    pilot, chroma = _number(measures.get("pilot_mismatch")), _number(measures.get("chroma_separation"))
-    return pilot is not None and pilot >= COPY_PILOT_MISMATCH and chroma is not None and chroma < LOW_CHROMA
-
-
 def copied_print(measures: dict) -> bool:
     """Whether a decoded label's print shows the signs of a colour copy: weak red ink together with a pale
     pattern or pale green ink (see RED_WEAK), or a very pale pattern and very pale green together with red
@@ -389,12 +375,12 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
         # 3. A label problem is final when it repeats, on the last try, or for an app without sessions.
         # No colour at all on a well-lit photo is final at once: on 22 Dec black-and-white copies read
         # 0.02-0.08 apart and no original below 0.097; colour_missing means under 0.03.
-        # Colours that read like a copy's beyond doubt are final at once too (COPY_PILOT_MISMATCH).
         repeated = bool(history) and _same_problem(history[-1], attempt)
-        # A print with the signs of a copy (copied_print) is not: one photo in dim, cool light called an
-        # original a copy (26 Dec 19:04), and a second photo of a copy shows the same signs again.
-        at_once = attempt.reason == COLOURS_MISSING or (attempt.reason == COLOURS_UNREADABLE
-                                                        and _copy_colours(attempt.measures))
+        # No other sign is, however strong. An iPhone's own photo of an original read three of its
+        # reference colours wrong at chroma 0.065, as a copy does, and the same label registered cleanly
+        # 18 s later (27 Dec 11:58:59 and 11:59:17); one photo in dim, cool light gave an original the
+        # signs of a copied print (26 Dec 19:04). A second photo of a copy shows its signs again.
+        at_once = attempt.reason == COLOURS_MISSING
         if single or repeated or last_try or at_once:
             verdict = (attempt.measures.get("engine_verdict") if attempt.reason == PRINT_MISMATCH else None) or "SUSPICIOUS"
             if verdict not in ("SUSPICIOUS", "COUNTERFEIT"):

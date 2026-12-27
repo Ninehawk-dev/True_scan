@@ -1,11 +1,12 @@
 import { Bell, BookOpen, History as HistoryIcon, ImageUp, Keyboard, ScanLine, TriangleAlert, User } from 'lucide-react';
 import { useId, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { ICON_BUTTON_CLASS } from '../components/ui/classes';
 import { LogoMark } from '../components/ui/LogoMark';
 import { ScanReticle } from '../features/ScanReticle';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useStartScan } from '../hooks/useStartScan';
 import { useVerificationService } from '../hooks/useVerificationService';
 import { cx } from '../lib/cx';
 
@@ -16,7 +17,7 @@ const QUICK_NOTE = 'block text-[0.72rem] text-muted';
 
 export function Home() {
   useDocumentTitle('');
-  const navigate = useNavigate();
+  const startScan = useStartScan();
   const photoMode = useVerificationService().mode === 'photo';
   const [learnOpen, setLearnOpen] = useState(false);
   const learnId = useId();
@@ -59,7 +60,7 @@ export function Home() {
         </ScanReticle>
         <h1 className="mb-1 text-[1.05rem] font-semibold">Check your product</h1>
         <p className="mb-4 text-[0.72rem] text-muted">Scan the code on the pack to see whether the brand has registered it.</p>
-        <Button onClick={() => navigate('/scan')}>
+        <Button onClick={() => startScan()}>
           <ScanLine size={18} aria-hidden="true" />
           Verify a product
         </Button>

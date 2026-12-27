@@ -75,17 +75,18 @@ def test_a_black_and_white_copy_is_answered_on_the_first_photo(world, db):
     assert tries[0]["verification_id"] == body["id"] and tries[0]["measures"]["chroma_separation"] == 0.02
 
 
-def test_a_colour_copy_is_answered_before_the_original_can_answer_for_it(world, db):
-    """22 Dec 11:28: a copy's photo was held as a doubt, and the next photo, of the original, came
-    back Registered in the same scan. The copy now has its own answer on its first photo."""
+def test_a_colour_copy_is_answered_on_its_second_photo(world, db):
+    """One photo of an original can read its reference colours as wrong as a copy's (27 Dec 11:58:59),
+    so a copy is asked for a second photo, which reads the same. The next photo is a new scan."""
     row = _run(world, db)[0]
     copy = _weak(0.055)
     copy["matrix"].update(pilot_mismatch=4, unread=32)
-    first, second = _post(world, [copy, _scored(codes.seed_of(row))])
+    held, first, second = _post(world, [copy, copy, _scored(codes.seed_of(row))])
+    assert held.json()["retake_requested"] is True and held.json()["reason"] == "colours_unreadable"
     body = first.json()
     assert body["state"] == scan_result.NOT_CONFIRMED and body["reason"] == "colours_unreadable"
     assert second.json()["state"] == scan_result.REGISTERED                 # the original: a new scan
-    assert db.verifications.find_one({"id": body["id"]})["session_try"] == 1
+    assert db.verifications.find_one({"id": body["id"]})["session_try"] == 2
 
 
 def test_no_colour_on_a_dark_photo_asks_for_another_photo(world, db):

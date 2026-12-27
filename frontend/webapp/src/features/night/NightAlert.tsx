@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useStartScan } from '../../hooks/useStartScan';
 import { useVerificationService } from '../../hooks/useVerificationService';
 import { formatTimes } from '../../lib/format';
 import type { ResultReason, ResultState, VerificationResult } from '../../lib/types';
@@ -118,6 +119,7 @@ const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'a
 /** The result when a code could not be confirmed, in the calibrated demo's materials. A shopper is never told the product is fake. */
 export function NightAlert({ result }: { result: VerificationResult }) {
   const navigate = useNavigate();
+  const startScan = useStartScan();
   const badge = useRef<HTMLSpanElement>(null);
   useNightShell();
   const notFound = result.verdict === 'not_found';
@@ -200,7 +202,7 @@ export function NightAlert({ result }: { result: VerificationResult }) {
           >
             Report this product
           </button>
-          <button type="button" className="night-btn night-btn-wire" onClick={() => navigate('/scan')}>
+          <button type="button" className="night-btn night-btn-wire" onClick={() => startScan()}>
             Try scanning again
           </button>
         </div>

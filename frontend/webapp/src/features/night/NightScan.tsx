@@ -14,7 +14,7 @@ import { useNightShell } from './useNightShell';
 const CameraScanner = lazy(() =>
   import('../CameraScanner').then((module) => ({ default: module.CameraScanner })),
 );
-const LabelCapture = lazy(() => import('../LabelCapture').then((module) => ({ default: module.LabelCapture })));
+const LabelPhoto = lazy(() => import('../LabelPhoto').then((module) => ({ default: module.LabelPhoto })));
 
 /** The scan screen in the night materials. The viewfinder is the live component, unchanged. */
 export function NightScan() {
@@ -79,7 +79,7 @@ export function NightScan() {
           </div>
         )}
         <Suspense fallback={<p role="status" className="night-empty">Starting camera…</p>}>
-          {photoMode ? <LabelCapture onCapture={handlePhoto} /> : <CameraScanner onDetected={handleDetected} onManualEntry={goToManual} />}
+          {photoMode ? <LabelPhoto onCapture={handlePhoto} /> : <CameraScanner onDetected={handleDetected} onManualEntry={goToManual} />}
         </Suspense>
         <button type="button" className="night-btn night-btn-wire" onClick={goToManual}>
           {photoMode ? 'Having trouble? Upload a photo instead' : "Can't scan? Enter code manually"}

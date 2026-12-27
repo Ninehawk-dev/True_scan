@@ -8,6 +8,7 @@ import { LocationConsent } from '../features/LocationConsent';
 import { TopBar } from '../components/ui/TopBar';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useLocationConsent } from '../hooks/useLocationConsent';
+import { useStartScan } from '../hooks/useStartScan';
 import { useVerificationService } from '../hooks/useVerificationService';
 import { PHOTO_CODE, setPendingCapture } from '../lib/captureStore';
 import { normalizeCode } from '../lib/code';
@@ -20,6 +21,7 @@ export function ManualCode() {
   const photoMode = service.mode === 'photo';
   useDocumentTitle(photoMode ? 'Upload a photo' : 'Enter code');
   const navigate = useNavigate();
+  const startScan = useStartScan();
   const [value, setValue] = useState('');
   const [error, setError] = useState<string>();
   const inputId = useId();
@@ -91,7 +93,7 @@ export function ManualCode() {
               }}
             />
           </label>
-          <Button variant="ghost" className="mt-2.5" onClick={() => navigate('/scan')}>
+          <Button variant="ghost" className="mt-2.5" onClick={() => startScan()}>
             Use the camera instead
           </Button>
         </div>

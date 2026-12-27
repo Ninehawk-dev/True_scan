@@ -7,11 +7,13 @@ import { TopBar } from '../components/ui/TopBar';
 import { HistoryList } from '../features/HistoryList';
 import { useAsync } from '../hooks/useAsync';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useStartScan } from '../hooks/useStartScan';
 import { useVerificationService } from '../hooks/useVerificationService';
 
 export function History() {
   useDocumentTitle('Scan history');
   const navigate = useNavigate();
+  const startScan = useStartScan();
   const service = useVerificationService();
   const state = useAsync(() => service.getHistory(), [service]);
 
@@ -28,7 +30,7 @@ export function History() {
                 <HistoryIcon size={28} aria-hidden="true" />
               </span>
               <p className="text-[0.9rem] font-semibold">No scans yet — verify your first product.</p>
-              <Button onClick={() => navigate('/scan')}>Verify a product</Button>
+              <Button onClick={() => startScan()}>Verify a product</Button>
             </div>
           ) : (
             <HistoryList

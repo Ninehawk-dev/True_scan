@@ -31,7 +31,7 @@ import { cx } from '../lib/cx';
 import { phoneName } from '../lib/phoneName';
 
 // The consumer scanner's own camera, reused exactly as it is.
-const LabelCapture = lazy(() => import('../features/LabelCapture').then((m) => ({ default: m.LabelCapture })));
+const LabelPhoto = lazy(() => import('../features/LabelPhoto').then((m) => ({ default: m.LabelPhoto })));
 
 type Mode = 'teach' | 'test';
 
@@ -415,7 +415,7 @@ export function Calibrate() {
         {camera ? (
           <div className="mt-3">
             <Suspense fallback={<p className="text-[0.8rem] text-muted">Starting the camera…</p>}>
-              <LabelCapture onCapture={(blob) => takePhoto(blob)} />
+              <LabelPhoto onCapture={(blob) => takePhoto(blob)} />
             </Suspense>
             <button type="button" className={`${BTN} mt-2 w-full`} onClick={() => setCamera(false)}>
               Close camera

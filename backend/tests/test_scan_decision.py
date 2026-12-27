@@ -151,7 +151,7 @@ def test_an_out_of_focus_photo_is_never_a_sign_of_a_copy(edge, chroma, pilots, u
         matrix["border_edge"] = edge
     a = sd.assess(_engine("COUNTERFEIT", 0.0, matrix, seed=None, retake_requested=True, retake_reasons=["grid_unreadable"]))
     if not soft:
-        assert (a.kind, a.reason) == ("label", sd.COLOURS_UNREADABLE) and sd.decide(a, None, []).final
+        assert (a.kind, a.reason) == ("label", sd.COLOURS_UNREADABLE) and sd.decide(a, None, [a]).final
         return
     assert (a.kind, a.reason, a.measures["border_edge"]) == ("photo", sd.PHOTO_SOFT, edge)
     assert not sd.decide(a, None, []).final
@@ -246,23 +246,39 @@ def test_after_a_colour_doubt_a_clean_clear_photo_still_registers():
     assert sd.decide(clean, ACTIVE, [doubt]).state == scan_result.REGISTERED
 
 
-# Colour copies after the 22 Dec deploy, whose first photo was held as a doubt and then answered by
-# the next photo of another label (11:24, 11:28), and the uncorrectable copy of 10:34.
+# Colour copies of 22 Dec whose reference colours read wrong (11:24, 11:28, 10:34): held on the first
+# photo, because an original can read the same once (below), and answered when the second repeats it.
 @pytest.mark.parametrize("status, chroma, pilots, unread", [
     ("grids_unreadable", 0.072, 4, 56), ("grids_unreadable", 0.055, 4, 32), ("uncorrectable", 0.087, 3, 45)])
-def test_a_colour_copy_with_its_reference_colours_wrong_is_answered_on_the_first_photo(status, chroma, pilots, unread):
+def test_a_colour_copy_with_its_reference_colours_wrong_is_answered_on_its_second_photo(status, chroma, pilots, unread):
     matrix = {"status": status, "chroma_separation": chroma, "pilot_mismatch": pilots, "unread": unread}
     a = sd.assess(_engine("COUNTERFEIT", 0.0, matrix, seed=None, retake_requested=True, retake_reasons=["grid_unreadable"]))
     assert (a.kind, a.reason) == ("label", sd.COLOURS_UNREADABLE)
-    d = sd.decide(a, None, [])
-    assert d.final and d.try_no == 1 and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.COLOURS_UNREADABLE
+    assert not sd.decide(a, None, []).final
+    d = sd.decide(a, None, [a])
+    assert d.final and d.try_no == 2 and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.COLOURS_UNREADABLE
 
 
-def test_a_decoded_label_with_its_reference_colours_wrong_is_answered_on_the_first_photo():
+def test_a_decoded_label_with_its_reference_colours_wrong_is_answered_on_its_second_photo():
     a = sd.assess(_engine("AUTHENTIC", 0.78, dict(COPY_22_DEC, pilot_mismatch=2)))
     a.pattern_id = 7
-    d = sd.decide(a, ACTIVE, [])
+    assert not sd.decide(a, ACTIVE, []).final
+    d = sd.decide(a, ACTIVE, [a])
     assert d.final and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.COLOURS_UNREADABLE
+
+
+def test_an_original_whose_colours_read_wrong_once_gets_a_second_photo_and_registers():
+    # 27 Dec, one original label on an iPhone's own camera: 11:58:59, then 11:59:17.
+    poor = {"status": "uncorrectable", "chroma_separation": 0.065, "pilot_mismatch": 3, "unread": 36, "border_edge": 0.577}
+    first = sd.assess(_engine("COUNTERFEIT", 0.0, poor, seed=None, retake_requested=True,
+                              retake_reasons=["grid_unreadable"]), capture_path="app")
+    held = sd.decide(first, None, [])
+    assert not held.final and held.reason == sd.COLOURS_UNREADABLE
+    good = sd.assess(_engine("AUTHENTIC", 0.8711, {
+        "status": "ok", "chroma_separation": 0.179, "pilot_mismatch": 0, "unread": 0, "border_edge": 0.467,
+        "pattern_blur_blocks": 0.25, "tc_4": 0.622, "pm_red_C": 58.92, "pm_green_L": 37.6}), capture_path="app")
+    good.pattern_id = 7
+    assert sd.decide(good, ACTIVE, [first]).state == scan_result.REGISTERED
 
 
 def test_one_wrong_reference_colour_or_strong_colour_is_still_only_a_doubt():

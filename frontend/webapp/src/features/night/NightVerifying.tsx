@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { useStartScan } from '../../hooks/useStartScan';
 import { useVerification } from '../../hooks/useVerification';
 import { PHOTO_CODE, takePendingCapture } from '../../lib/captureStore';
 import { locationForScan } from '../../lib/location';
@@ -22,6 +23,7 @@ export function NightVerifying() {
   useDocumentTitle('Checking this code');
   const { code = '' } = useParams();
   const navigate = useNavigate();
+  const startScan = useStartScan();
   const { state, verify, verifyPhoto } = useVerification();
   const isPhoto = code === PHOTO_CODE;
   const startedFor = useRef<string | null>(null);
@@ -107,7 +109,7 @@ export function NightVerifying() {
           <div className="night-actions night-verify-actions">
             {isPhoto ? (
               <>
-                <button type="button" className="night-btn night-btn-wire" onClick={() => navigate('/scan', { replace: true })}>
+                <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true })}>
                   Scan again
                 </button>
                 {photo.current && (
@@ -150,7 +152,7 @@ export function NightVerifying() {
         <h1 className="sr-only">{slow ? 'Taking longer than usual' : LINES[line]?.text}</h1>
         {slow && (
           <div className="night-actions night-verify-actions">
-            <button type="button" className="night-btn night-btn-wire" onClick={() => navigate('/scan', { replace: true })}>
+            <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true })}>
               Take another photo
             </button>
           </div>
