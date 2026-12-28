@@ -13,20 +13,20 @@ What it deliberately does not do:
     to /api/calibration/verify, which applies whatever calibration is live and records
     nothing. So improving the calibration improves the seal scanner's pattern verdict with
     no refitting here, and nothing here can ever change the calibration.
-  - It shares no code with `calibration_api`, down to its own copy of the passcode check, so
-    deleting this file and its two lines in app.py removes the feature completely.
+  - It shares no code with `calibration_api` (only the passcode check in passcode.py, which
+    limits wrong guesses), so deleting this file and its two lines in app.py removes the feature
+    completely.
 
 Reached with the same passcode as the calibration bench (CALIBRATION_PASSCODE), because it
 lives on that bench.
 """
-import secrets
 from datetime import datetime
 from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-import config
+import passcode
 from database import get_db, get_next_id
 
 router = APIRouter()
@@ -37,12 +37,7 @@ MIN_EACH = 6
 
 
 def _check_passcode(request: Request) -> None:
-    expected = config.CALIBRATION_PASSCODE
-    if not expected:
-        raise HTTPException(503, "The seal check is switched off. Set CALIBRATION_PASSCODE on the engine to turn it on.")
-    given = request.headers.get("x-calibration-passcode", "")
-    if not secrets.compare_digest(given.strip(), expected):
-        raise HTTPException(401, "Wrong calibration passcode.")
+    passcode.check(request, "The seal check is switched off. Set CALIBRATION_PASSCODE on the engine to turn it on.")
 
 
 def _iso(value):

@@ -49,3 +49,10 @@ backend/.venv/
 
 backend/data/dev_keys.json
 backend/data/audit_anchors.log
+backend/data/private_files/
+
+# ── Never part of the repo: one "git add -A" must not pick these up ──
+*.zip
+*.tsbuildinfo
+reports/
+research_notes/

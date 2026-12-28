@@ -494,7 +494,9 @@ def change_password(body: PasswordBody, request: Request):
         raise HTTPException(422, "Passwords need at least 10 characters")
     stored = get_db().accounts.find_one({"id": account["id"]}, {"_id": 0})
     if not stored or not verify_password(body.current_password, stored.get("password_hash", "")):
-        raise HTTPException(401, "Your current password is wrong")
+        # Not 401: the dashboard reads a 401 as "the session has ended" and signed the person out
+        # for a mistyped password, with no message.
+        raise ApiError(403, "Your current password is wrong", "wrong_password")
     if body.new_password == body.current_password:
         raise HTTPException(422, "Choose a password different from your current one")
     get_db().accounts.update_one({"id": account["id"]}, {"$set": {
@@ -575,7 +577,14 @@ _LOGIN_HTML = """<!doctype html>
         return;
       }
       const next = new URLSearchParams(location.search).get('next') || '/';
-      location.href = next.startsWith('/') && !next.startsWith('//') ? next : '/';
+      // Only a page of this site: resolving the value catches forms a browser reads as another
+      // site ("//host", and a slash followed by a backslash).
+      let target = '/';
+      try {
+        const url = new URL(next, location.origin);
+        if (url.origin === location.origin) target = url.pathname + url.search + url.hash;
+      } catch (e) { /* not a usable address: go home */ }
+      location.href = target;
     } catch (e) { error.textContent = e.message; button.disabled = false; }
   });
 </script>

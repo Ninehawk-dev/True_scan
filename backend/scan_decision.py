@@ -301,7 +301,9 @@ def copied_print(measures: dict) -> bool:
 
 def _clearly_good(attempt: Attempt, line: float) -> bool:
     score = attempt.measures.get("score")
-    return isinstance(score, (int, float)) and score >= line + CLEAR_MARGIN
+    # The tiny allowance is for arithmetic only: 0.65 + 0.05 is 0.7000000000000001 in floating point,
+    # which refused a stored score of exactly 0.7000.
+    return isinstance(score, (int, float)) and score >= line + CLEAR_MARGIN - 1e-9
 
 
 def _same_problem(prev: Attempt, cur: Attempt) -> bool:
@@ -320,11 +322,15 @@ def _same_problem(prev: Attempt, cur: Attempt) -> bool:
 
 
 def _closing_reason(attempts: list[Attempt]) -> str:
-    """The reason to give when the last try is used up: the latest label problem, else no label at
-    all, else no usable photo."""
-    for a in reversed(attempts):
-        if a.kind == "label":
-            return a.reason
+    """The reason to give when the last try is used up: the latest label problem when two photos
+    of the scan showed one, else no label at all, else no usable photo.
+
+    One doubtful photo among poor ones is not a copy claim. It used to be: a doubt on the first
+    photo followed by a dark one and an empty one ended as "Copy suspected" on that single photo,
+    which is the very thing the two-photo rule exists to prevent (28 Dec)."""
+    doubts = [a for a in attempts if a.kind == "label"]
+    if len(doubts) >= 2:
+        return doubts[-1].reason
     if all(a.reason == LABEL_NOT_FOUND for a in attempts):
         return LABEL_NOT_FOUND
     return NO_CLEAR_PHOTO
@@ -372,7 +378,8 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
 
     many = _registry(pattern, "SUSPICIOUS", prior_scans)["many_checks"] if pattern is not None else False
     if attempt.kind == "label":
-        # 3. A label problem is final when it repeats, on the last try, or for an app without sessions.
+        # 3. A label problem is final when it repeats, on the last try if an earlier photo was doubted
+        # too, or for an app without sessions.
         # No colour at all on a well-lit photo is final at once: on 22 Dec black-and-white copies read
         # 0.02-0.08 apart and no original below 0.097; colour_missing means under 0.03.
         repeated = bool(history) and _same_problem(history[-1], attempt)
@@ -381,11 +388,16 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
         # 18 s later (27 Dec 11:58:59 and 11:59:17); one photo in dim, cool light gave an original the
         # signs of a copied print (26 Dec 19:04). A second photo of a copy shows its signs again.
         at_once = attempt.reason == COLOURS_MISSING
-        if single or repeated or last_try or at_once:
+        # On the last try the doubt stands only when an earlier photo of the scan was doubted too.
+        # A first doubt on the last photo, after two poor ones, is still one photo's evidence.
+        second_doubt = last_try and any(h.kind == "label" for h in history)
+        if single or repeated or second_doubt or at_once:
             verdict = (attempt.measures.get("engine_verdict") if attempt.reason == PRINT_MISMATCH else None) or "SUSPICIOUS"
             if verdict not in ("SUSPICIOUS", "COUNTERFEIT"):
                 verdict = "SUSPICIOUS"
             return final(attempt.reason, scan_result.NOT_CONFIRMED, verdict, attempt.reason, many)
+        if last_try:
+            return final(NO_CLEAR_PHOTO, scan_result.NOT_CONFIRMED, "SUSPICIOUS", NO_CLEAR_PHOTO, many)
         return Decision(False, attempt.reason, attempt, try_no)
 
     # 2 and 5. A photo problem: another photo, until the last try.

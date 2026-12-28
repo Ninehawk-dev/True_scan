@@ -36,11 +36,11 @@ describe('verify flows', () => {
     expect(screen.getByText('This code is registered to')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Report this product' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Report a fake' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Report a product' })).toBeInTheDocument();
     expect(router.state.location.search).toBe('?code=TS-7QH2-8841-ZP');
     expect(screen.getByText('TS-7QH2-8841-ZP')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Looks fake' }));
+    await user.click(screen.getByRole('button', { name: 'Looks copied' }));
     await user.click(screen.getByRole('button', { name: 'Submit report' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Report sent' })).toBeInTheDocument();
     expect(screen.getByText(/TS-RP-88213/)).toBeInTheDocument();
@@ -104,12 +104,13 @@ describe('camera permission denied', () => {
     const { router } = renderApp('/scan');
 
     // The scanner takes about a second to give up on the camera, right at the default 1 s wait:
-    // the test passed or failed with the machine's load.
-    const alert = await screen.findByRole('alert', undefined, { timeout: 5000 });
+    // the test passed or failed with the machine's load. The test's own limit must be longer than
+    // the wait inside it, or the two run out together (28 Dec: timed out at 5 s under load).
+    const alert = await screen.findByRole('alert', undefined, { timeout: 10_000 });
     expect(within(alert).getByText('Camera access is blocked')).toBeInTheDocument();
     await user.click(within(alert).getByRole('button', { name: 'Enter code manually' }));
     expect(router.state.location.pathname).toBe('/scan/manual');
-  });
+  }, 20_000);
 });
 
 describe('the code on your pack', () => {

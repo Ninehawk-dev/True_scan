@@ -150,4 +150,4 @@ export type VerifyState =
   | { status: 'idle' }
   | { status: 'verifying'; code: string }
   | { status: 'done'; result: VerificationResult }
-  | { status: 'error'; message: string; code?: string };
+  | { status: 'error'; message: string; code?: string; retake?: boolean };

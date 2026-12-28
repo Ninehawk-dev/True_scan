@@ -10,7 +10,6 @@ Reached with a passcode (CALIBRATION_PASSCODE on the engine), because it is a te
 happens to live in the shopper app.
 """
 import os
-import secrets
 import tempfile
 import urllib.request
 from datetime import datetime
@@ -25,6 +24,7 @@ from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
 from engine_runner import run_engine
 import bench_store
+import passcode
 import scan_attempts
 import codes
 import scan_decision
@@ -46,12 +46,7 @@ def _iso(value):
 
 
 def _check_passcode(request: Request) -> None:
-    expected = config.CALIBRATION_PASSCODE
-    if not expected:
-        raise HTTPException(503, "Calibration is switched off. Set CALIBRATION_PASSCODE on the engine to turn it on.")
-    given = request.headers.get("x-calibration-passcode", "")
-    if not secrets.compare_digest(given.strip(), expected):
-        raise HTTPException(401, "Wrong calibration passcode.")
+    passcode.check(request)
 
 
 def _store() -> bench_store.Store:

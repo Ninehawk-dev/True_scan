@@ -85,7 +85,7 @@ export function Home() {
           <span className={QUICK_ICON}>
             <TriangleAlert size={18} aria-hidden="true" />
           </span>
-          <span className={QUICK_TITLE}>Report a fake</span>
+          <span className={QUICK_TITLE}>Report a product</span>
           <span className={QUICK_NOTE}>Flag a suspicious product</span>
         </Link>
         <button

@@ -3,7 +3,8 @@
 Until now only final answers were stored, so nothing showed how often a shopper was sent back for
 another photo, or why. Each row holds the session it belonged to, its try number, what it was sorted
 as (scan_decision), the measures the engine took and how long the check took. No photo, no
-location and no seed are kept. Rows are removed after KEEP_DAYS by the worker.
+location and no seed are kept (a retake keeps a hash of its file, to recognise the same file sent
+again). Rows are removed after KEEP_DAYS by the worker.
 
 The session id is a random string the phone makes for one scan. It only links the photos of that
 scan; it is not tied to a person or a device.
@@ -66,8 +67,8 @@ def photo_measures(path: str) -> dict:
     }
 
 
-def history(session_id: Optional[str], now: Optional[datetime] = None) -> list[scan_decision.Attempt]:
-    """The earlier photos of this scan, oldest first: those after its last answer, within the window."""
+def _rows(session_id: Optional[str], now: Optional[datetime] = None) -> list[dict]:
+    """The stored rows of this scan, oldest first: those after its last answer, within the window."""
     if not session_id:
         return []
     since = (now or datetime.utcnow()) - SESSION_WINDOW
@@ -75,11 +76,32 @@ def history(session_id: Optional[str], now: Optional[datetime] = None) -> list[s
                                             {"_id": 0}).sort("created_at", 1))
     for i in range(len(rows) - 1, -1, -1):
         if rows[i].get("outcome") == "answered":
-            rows = rows[i + 1:]
-            break
+            return rows[i + 1:]
+    return rows
+
+
+def history(session_id: Optional[str], now: Optional[datetime] = None) -> list[scan_decision.Attempt]:
+    """The earlier photos of this scan, oldest first: those after its last answer, within the window."""
     return [scan_decision.Attempt(kind=r.get("kind", "photo"), reason=r.get("reason") or "",
                                   measures=r.get("measures") or {}, pattern_id=r.get("pattern_id"))
-            for r in rows]
+            for r in _rows(session_id, now)]
+
+
+def same_photo_again(session_id: Optional[str], photo_hash: Optional[str],
+                     now: Optional[datetime] = None) -> Optional[dict]:
+    """The answer this very photo already got in this scan, when it was sent back for another one.
+
+    Two different photos never share a hash, so a match means the same file was sent twice (a
+    "try again" button, or a retry after a dropped connection). It is not a second look at the
+    label: it gets the same request for another photo, and is not counted as a try. Returns
+    {"reason", "try_no"} or None."""
+    if not photo_hash:
+        return None
+    rows = _rows(session_id, now)
+    for r in reversed(rows):
+        if r.get("photo_hash") == photo_hash and r.get("outcome") == "retake":
+            return {"reason": r.get("reason"), "try_no": rows[-1].get("try_no", 1)}
+    return None
 
 
 def since_label_change(attempts: list[scan_decision.Attempt], pattern_id: int) -> list[scan_decision.Attempt]:
@@ -106,8 +128,9 @@ def last_pattern_id(attempts: list[scan_decision.Attempt]) -> Optional[int]:
 def record(*, session_id: Optional[str], decision: Optional[scan_decision.Decision], outcome: str,
            attempt: Optional[scan_decision.Attempt] = None, label_format: Optional[str] = None,
            elapsed_ms: Optional[int] = None, note: Optional[str] = None,
-           verification_id: Optional[int] = None) -> int:
-    """Keep one photo. `outcome` is "answered", "retake" or "unreadable"."""
+           verification_id: Optional[int] = None, photo_hash: Optional[str] = None) -> int:
+    """Keep one photo. `outcome` is "answered", "retake" or "unreadable". `photo_hash` (a retake
+    only) is the SHA-256 of the file, kept so the same file sent again is recognised."""
     attempt = decision.attempt if decision is not None else attempt
     doc = {
         "id": get_next_id("scan_attempts"),
@@ -124,6 +147,7 @@ def record(*, session_id: Optional[str], decision: Optional[scan_decision.Decisi
         "note": clean_note(note),
         "capture_path": capture_path(note),
         "verification_id": verification_id,
+        "photo_hash": photo_hash,
         "created_at": datetime.utcnow(),
     }
     get_db().scan_attempts.insert_one(doc)

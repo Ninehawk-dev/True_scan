@@ -1,4 +1,6 @@
 """/api/verify with the phone's scan session: several photos of one scan, one answer, one reason."""
+import itertools
+import os
 from datetime import datetime, timedelta
 from unittest import mock
 
@@ -17,17 +19,23 @@ from tests.test_matrix_verify import _run
 SESSION = "sess_ABCDEFGH12345678"
 
 
-def _post(world, results, session=SESSION, qr_token=None):
-    """Send one photo per engine result, in order, all in one scan session. Returns the answers."""
+_PHOTOS = itertools.count()
+
+
+def _post(world, results, session=SESSION, qr_token=None, photo=None):
+    """Send one photo per engine result, in order, all in one scan session. Returns the answers.
+    Each is a different file, as two photos always are, unless `photo` gives the bytes to send."""
     answers = []
     for result in results:
         data = {"session_id": session} if session else {}
         if qr_token:
             data["qr_token"] = qr_token
-        with mock.patch.object(app_module, "verify_pattern", return_value=result), \
+        content = photo if photo is not None else b"jpeg-%d" % next(_PHOTOS)
+        with mock.patch.object(app_module, "verify_pattern", return_value=result) as engine, \
                 mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
-            answers.append(world.client.post("/api/verify", data=data,
-                                             files={"captured": ("c.jpg", b"jpeg", "image/jpeg")}))
+            answer = world.client.post("/api/verify", data=data, files={"captured": ("c.jpg", content, "image/jpeg")})
+            answer.engine_ran = engine.called
+            answers.append(answer)
     return answers
 
 
@@ -103,6 +111,91 @@ def test_weak_colour_that_repeats_ends_on_the_second_photo(world, db):
     body = second.json()
     assert body["state"] == scan_result.NOT_CONFIRMED and body["reason"] == "colours_unreadable"
     assert db.verifications.find_one({"id": body["id"]})["session_try"] == 2
+
+
+def test_the_same_photo_sent_again_is_not_a_second_look_at_the_label(world, db):
+    """28 Dec: the app's "Try this photo again" re-sent the file. Its doubt "repeated", and one photo
+    of an original ended as "Copy suspected". The same file gets the same answer and uses no try."""
+    row = _run(world, db)[0]
+    first, again, once_more = _post(world, [_weak(0.08)] * 3, photo=b"the very same file")
+    asked = {"retake_requested": True, "retake_reasons": [], "reason": "colours_unreadable", "try": 1, "max_tries": 3}
+    assert first.json() == asked and again.json() == asked and once_more.json() == asked
+    assert first.engine_ran and not again.engine_ran
+    assert db.scan_attempts.count_documents({}) == 1 and db.verifications.count_documents({}) == 0
+    # A new photo is still judged: a clean one of the original registers.
+    (fresh,) = _post(world, [_scored(codes.seed_of(row))])
+    assert fresh.json()["state"] == scan_result.REGISTERED
+
+
+def test_two_photos_in_the_same_second_are_two_files(world, db, monkeypatch):
+    """The capture was named by the second, so a scan could be judged on another shopper's photo."""
+    seen = []
+    monkeypatch.setattr(app_module, "cleanup_old_uploads", lambda: None)
+
+    def engine(path, **_):
+        with open(path, "rb") as f:
+            seen.append((path, f.read()))
+        return _grey(0.020)
+
+    for content in (b"photo one", b"photo two"):
+        with mock.patch.object(app_module, "verify_pattern", side_effect=engine), \
+                mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}), \
+                mock.patch.object(app_module, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 12, 28, 10, 0, 0)
+            clock.utcnow.side_effect = datetime.utcnow
+            world.client.post("/api/verify", files={"captured": ("c.jpg", content, "image/jpeg")})
+    assert [content for _, content in seen] == [b"photo one", b"photo two"]
+    assert seen[0][0] != seen[1][0]
+
+
+def test_a_photo_over_the_size_limit_is_refused_before_the_engine_opens_it(world, db, monkeypatch):
+    monkeypatch.setattr(app_module, "MAX_SCAN_BYTES", 1000)
+    (answer,) = _post(world, [_grey(0.020)], photo=b"x" * 1001)
+    assert answer.status_code == 413 and not answer.engine_ran
+    assert os.listdir(config.UPLOADS_DIR) == [] and db.scan_attempts.count_documents({}) == 0
+
+
+def test_an_image_with_more_pixels_than_any_phone_sends_is_refused(world, db, monkeypatch):
+    import cv2
+    import numpy as np
+    ok, png = cv2.imencode(".png", np.zeros((300, 400, 3), np.uint8))
+    monkeypatch.setattr(app_module, "MAX_SCAN_PIXELS", 300 * 400 - 1)
+    (answer,) = _post(world, [_grey(0.020)], photo=png.tobytes())
+    assert answer.status_code == 413 and not answer.engine_ran
+    monkeypatch.setattr(app_module, "MAX_SCAN_PIXELS", 300 * 400)
+    (answer,) = _post(world, [_grey(0.020)], photo=png.tobytes())
+    assert answer.status_code == 200 and answer.engine_ran
+
+
+def test_a_colour_labels_number_read_from_the_older_format_names_no_code(world, db):
+    """A colour-matrix label's number is printed in its grids, readable by anyone. A print in the
+    older two-code format carrying that number scored against a pattern made from the number
+    alone, with no server key, and was answered Registered for the colour label."""
+    row = _run(world, db)[0]
+    forged = _scored(codes.seed_of(row))
+    forged.update(label_format="classic", matrix=None)
+    (answer,) = _post(world, [forged])
+    body = answer.json()
+    assert body["state"] == scan_result.NOT_REGISTERED and body["pattern_id"] is None
+    assert db.patterns.find_one({"id": row["id"]})["status"] == row["status"]      # the real label is untouched
+    # The same number read from the label's own grids still registers.
+    (real,) = _post(world, [_scored(codes.seed_of(row))])
+    assert real.json()["state"] == scan_result.REGISTERED
+
+
+def test_an_unissued_code_is_not_stored_against_the_label_an_earlier_photo_named(world, db):
+    """A soft photo of label A, then a photo that reads cleanly as a code nobody issued: the
+    "Unregistered" answer belongs to no label, not to A."""
+    row = _run(world, db)[0]
+    never_issued = {"verdict": "COUNTERFEIT", "confidence": 0.0, "seed_recovered": None, "label_format": "NH-C1",
+                    "scores": {}, "weights": {}, "aligned_filename": None, "dm_diagnostic": {},
+                    "matrix": {"status": "unknown_id", "chroma_separation": 0.2}}
+    soft, answer = _post(world, [_soft(codes.seed_of(row)), never_issued])
+    assert soft.json()["retake_requested"] is True
+    body = answer.json()
+    assert body["state"] == scan_result.NOT_REGISTERED
+    assert body["pattern_id"] is None and body["product"] is None
+    assert db.verifications.find_one({"id": body["id"]})["pattern_id"] is None
 
 
 def test_soft_photos_of_a_real_label_end_as_could_not_verify_never_as_a_copy(world, db):

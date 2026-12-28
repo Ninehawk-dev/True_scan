@@ -8,7 +8,7 @@ import { useVerificationService } from './useVerificationService';
 export type VerifyEvent =
   | { type: 'SUBMIT'; code: string }
   | { type: 'RESOLVED'; result: VerificationResult }
-  | { type: 'FAILED'; message: string }
+  | { type: 'FAILED'; message: string; retake?: boolean }
   | { type: 'RESET' };
 
 export const initialVerifyState: VerifyState = { status: 'idle' };
@@ -30,7 +30,12 @@ export function verifyReducer(state: VerifyState, event: VerifyEvent): VerifySta
         ? { status: 'done', result: event.result }
         : state;
     case 'FAILED':
-      return state.status === 'verifying' ? { status: 'error', message: event.message, code: state.code } : state;
+      if (state.status !== 'verifying') return state;
+      // `retake`: the server looked at the photo and asked for another. Sending the same one again
+      // can't help, and it once counted as "the doubt repeated" and made an original a suspected copy.
+      return event.retake
+        ? { status: 'error', message: event.message, code: state.code, retake: true }
+        : { status: 'error', message: event.message, code: state.code };
     case 'RESET':
       return initialVerifyState;
   }
@@ -58,7 +63,11 @@ export function useVerification() {
       if (current()) dispatch({ type: 'RESOLVED', result });
     } catch (error) {
       if (current()) {
-        dispatch({ type: 'FAILED', message: error instanceof Error ? error.message : 'Verification failed.' });
+        dispatch({
+          type: 'FAILED',
+          message: error instanceof Error ? error.message : 'Verification failed.',
+          retake: error instanceof RetakeError,
+        });
       }
     }
   }, []);

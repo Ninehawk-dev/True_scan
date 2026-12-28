@@ -8,7 +8,7 @@ import { locationForScan } from '../../lib/location';
 import { saveResult } from '../../lib/resultCache';
 import type { LocationReading } from '../../lib/types';
 import { useNightShell } from './useNightShell';
-import { hide, say, scan } from './verdictMark';
+import { hide, reducedMotion, say, scan } from './verdictMark';
 
 /** Plain lines, slow enough to read, so the screen never looks stopped. */
 const LINES = [
@@ -33,6 +33,7 @@ export function NightVerifying() {
   const [missingPhoto, setMissingPhoto] = useState(false);
   const [line, setLine] = useState(0);
   const [slow, setSlow] = useState(false);
+  const [still] = useState(reducedMotion);
   useNightShell();
 
   // The mark lives above the router, so the result screen continues this exact
@@ -80,7 +81,7 @@ export function NightVerifying() {
       ),
       window.setTimeout(() => {
         setSlow(true);
-        say('Taking longer than usual', 'The photo may be unclear');
+        say('Taking longer than usual', 'Your connection may be slow');
       }, SLOW_AT),
     ];
     return () => timers.forEach(window.clearTimeout);
@@ -112,7 +113,9 @@ export function NightVerifying() {
                 <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true })}>
                   Scan again
                 </button>
-                {photo.current && (
+                {/* Only when the photo never got an answer (no connection, a server fault). When the
+                    server asked for another photo, the same one must not be sent again. */}
+                {photo.current && !state.retake && (
                   <button
                     type="button"
                     className="night-btn night-btn-wire"
@@ -148,8 +151,10 @@ export function NightVerifying() {
     <div className="night night-verify">
       {/* The mark and its line are drawn above the router; this screen holds the way out. */}
       <div className="night-verify-body" role="status">
-        {/* The mark says this visually but is aria-hidden, so the heading lives here. */}
-        <h1 className="sr-only">{slow ? 'Taking longer than usual' : LINES[line]?.text}</h1>
+        {/* The mark says this visually but is aria-hidden, so the heading lives here. With Reduce
+            Motion on there is no mark at all, and this screen was blank: the heading is then shown. */}
+        <h1 className={still ? 'night-verify-line' : 'sr-only'}>{slow ? 'Taking longer than usual' : LINES[line]?.text}</h1>
+        {still && <p className="night-verify-note">{slow ? 'Your connection may be slow' : 'This only takes a moment'}</p>}
         {slow && (
           <div className="night-actions night-verify-actions">
             <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true })}>

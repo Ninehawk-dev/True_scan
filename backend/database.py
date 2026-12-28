@@ -116,7 +116,10 @@ def ensure_indexes(db) -> None:
                      ([("seed_hash", asc)], {"unique": True, "sparse": True}),
                      ([("seed", asc)], {"sparse": True})],
         "verifications": [([("id", asc)], {"unique": True}), ([("pattern_id", asc), ("created_at", desc)], {}),
-                          ([("created_at", desc)], {})],
+                          ([("created_at", desc)], {}), ([("brand_id", asc), ("created_at", desc)], {})],
+        # Read on every scan photo (the scan's earlier photos) and on every QR page open.
+        "scan_attempts": [([("session_id", asc), ("created_at", asc)], {}), ([("created_at", asc)], {})],
+        "qr_scans": [([("pattern_id", asc)], {}), ([("brand_id", asc), ("created_at", desc)], {})],
         "accounts": [([("username", asc)], {"unique": True}), ([("id", asc)], {"unique": True})],
         "sessions": [([("token_hash", asc)], {"unique": True}), ([("expires_at", asc)], {"expireAfterSeconds": 0})],
         "rate_limits": [([("key", asc)], {"unique": True}), ([("expires_at", asc)], {"expireAfterSeconds": 0})],

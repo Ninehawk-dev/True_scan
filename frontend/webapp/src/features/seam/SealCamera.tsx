@@ -97,7 +97,7 @@ export function SealCamera({ mode, guide, hint, progress = 0, onCapture, onCamer
             <p className="text-[0.95rem] font-semibold">
               {status === 'denied' ? 'Camera access is blocked' : 'Camera unavailable'}
             </p>
-            <p className="text-[0.78rem] text-line">{error}</p>
+            <p className="text-[0.78rem] text-muted">{error}</p>
           </div>
         ) : (
           <>

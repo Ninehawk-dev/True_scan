@@ -4,14 +4,13 @@ Kept apart from calibration_api on purpose: the calibration section carries on t
 refitting exactly as before, and nothing it does reaches a shopper. Only the endpoints here
 can change what the live scanner uses, and each one is a deliberate act with a record.
 """
-import secrets
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import bench_store
-import config
+import passcode
 import published_model
 from auth import current_account
 
@@ -21,12 +20,7 @@ MODEL_ID = 1  # the calibration section's single working model
 
 
 def _check_passcode(request: Request) -> None:
-    expected = config.CALIBRATION_PASSCODE
-    if not expected:
-        raise HTTPException(503, "Calibration is switched off. Set CALIBRATION_PASSCODE on the engine to turn it on.")
-    given = request.headers.get("x-calibration-passcode", "")
-    if not secrets.compare_digest(given.strip(), expected):
-        raise HTTPException(401, "Wrong calibration passcode.")
+    passcode.check(request)
 
 
 def _candidate() -> dict:

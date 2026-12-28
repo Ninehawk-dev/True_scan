@@ -38,7 +38,8 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<strin
   return node;
 }
 
-function reducedMotion(): boolean {
+/** With Reduce Motion on, the mark is never built: screens that rely on it must say their line themselves. */
+export function reducedMotion(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 

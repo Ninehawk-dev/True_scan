@@ -33,6 +33,7 @@ const TIMEOUT_MESSAGE = 'The check is taking too long. Please try again.';
 export const VERIFY_TIMEOUT_MS = 45_000;
 export const REQUEST_TIMEOUT_MS = 60_000;
 const SERVICE_MESSAGE = 'The verification service had a problem. Please try again in a moment.';
+const TOO_LARGE_MESSAGE = 'That photo is too large to send. Take a new one with the camera.';
 const UNREADABLE_MESSAGE =
   "We couldn't find the SecureCode in that photo. Fit the whole code inside the frame, hold steady and try again.";
 const UNOPENABLE_MESSAGE =
@@ -310,7 +311,9 @@ export function createEngineVerificationService({
         form.append('accuracy_m', String(location.position.accuracyM));
       }
       const response = await request('/api/verify', { method: 'POST', body: form }, VERIFY_TIMEOUT_MS);
-      if (response.status === 422) throw new Error(await unreadableMessage(response));
+      // The server looked at this photo and can't use it: a new photo is needed, not this one again.
+      if (response.status === 422) throw new RetakeError(await unreadableMessage(response));
+      if (response.status === 413) throw new RetakeError(TOO_LARGE_MESSAGE);
       if (!response.ok) throw new Error(SERVICE_MESSAGE);
       // A retake request throws here, keeping the QR link for the next photo of the same scan.
       const result = toVerificationResult(await response.json());

@@ -134,8 +134,15 @@ def _covers(doc: dict, pattern: dict) -> bool:
 _PRECEDENCE = {"serials": 0, "batch": 1, "product": 2}
 
 
+#: What a record holds before its settings are saved. An image uploaded without pressing Save
+#: creates a record with images only; without these the dashboard page crashed on it.
+_UNSAVED = {"state": "off", "show_video": False, "show_carousel": False, "show_store": False,
+            "show_related": False, "images": [], "related": [], "video_url": None, "store_url": None,
+            "store_label": None}
+
+
 def _out(doc: dict) -> dict:
-    out = {k: _iso(v) for k, v in doc.items() if k != "_id"}
+    out = {**_UNSAVED, **{k: _iso(v) for k, v in doc.items() if k != "_id"}}
     out["video_id"] = youtube_id(doc.get("video_url") or "")
     out["scope"] = doc.get("scope") or {"kind": "product"}
     out["scope_label"] = scope_label(out["scope"])
@@ -265,7 +272,9 @@ def storefront_for_label(pattern_id: int, request: Request):
     if not pattern or not product_name:
         return {"storefront": None}
     candidates = [d for d in db.storefronts.find({"brand_id": pattern.get("brand_id"), "product_name": product_name}, {"_id": 0})
-                  if d.get("state") != "off" and _covers(d, pattern)]
+                  # A record with no state yet (images uploaded, never saved) is off, not published:
+                  # it used to pass this test and then fail the request for every shopper.
+                  if (d.get("state") or "off") != "off" and _covers(d, pattern)]
     candidates.sort(key=lambda d: _PRECEDENCE.get((d.get("scope") or {}).get("kind", "product"), 2))
     doc = candidates[0] if candidates else None
     if not doc:

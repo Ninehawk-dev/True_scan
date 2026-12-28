@@ -15,7 +15,7 @@ const CASES: Array<[string, string, string | null]> = [
   ['/product/aurora-vitamin-c-serum', 'Product details', 'More'],
   ['/product/aurora-vitamin-c-serum/journey', 'Trace journey', 'More'],
   ['/history', 'Scan history', 'History'],
-  ['/report', 'Report a fake', null],
+  ['/report', 'Report a product', null],
   ['/report/success', 'Report sent', null],
   ['/product/aurora-vitamin-c-serum/warranty', 'Register warranty', 'More'],
 ];

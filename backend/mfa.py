@@ -109,6 +109,12 @@ def begin_enrolment(account: dict) -> dict:
     """A new secret for the account, kept pending until a code from it is confirmed."""
     if account.get("role") == "godmode":
         raise HTTPException(400, "Godmode's code is set in the server's environment settings")
+    stored = get_db().accounts.find_one({"id": account["id"]}, {"_id": 0, "totp_enrolled": 1}) or {}
+    if stored.get("totp_enrolled"):
+        # Setting up again asked for no current code: a stolen session could replace the owner's
+        # authenticator, pass every step-up check and lock the owner out. A lost phone goes
+        # through an admin's reset (mfa.reset), which also ends the account's sessions.
+        raise HTTPException(409, "An authenticator is already set up. Ask an admin to reset it if the phone is lost.")
     secret = pyotp.random_base32()
     get_db().accounts.update_one({"id": account["id"]}, {"$set": {
         "totp_pending_enc": crypto.encrypt(account.get("brand_id"), secret)}})

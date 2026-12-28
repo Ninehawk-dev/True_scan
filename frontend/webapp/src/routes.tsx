@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { PlainLayout } from './components/PlainLayout';
 import { TabLayout } from './components/TabLayout';
+import { AppError } from './screens/AppError';
 import { Calibrate } from './screens/Calibrate';
 import { History } from './screens/History';
 import { Home } from './screens/Home';
@@ -30,6 +31,7 @@ export const routerFuture = {
 export const routes: RouteObject[] = [
   {
     element: <AppShell />,
+    errorElement: <AppError />,
     children: [
       {
         element: <TabLayout />,

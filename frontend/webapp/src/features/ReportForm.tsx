@@ -5,7 +5,7 @@ import { INPUT_CLASS, LABEL_CLASS } from '../components/ui/classes';
 import { cx } from '../lib/cx';
 import type { ReportInput } from '../lib/types';
 
-const ISSUE_TYPES = ['Code failed', 'Looks fake', 'Bad quality', 'Other'];
+const ISSUE_TYPES = ['Code failed', 'Looks copied', 'Bad quality', 'Other'];
 
 interface ReportFormProps {
   code?: string;

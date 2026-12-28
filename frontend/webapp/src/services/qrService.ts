@@ -4,6 +4,7 @@
 import type { LocationReading } from '../lib/types';
 
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+export const QR_TIMEOUT_MS = 15_000;
 
 export type QrState = 'registered' | 'withdrawn' | 'flagged' | 'not_registered';
 
@@ -55,11 +56,23 @@ export async function checkQr(token: string, location: LocationReading | undefin
     body.lng = location.position.lng;
     body.accuracy_m = location.position.accuracyM;
   }
-  const response = await fetchImpl(`${BASE}/api/q/${encodeURIComponent(token)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  // Without a limit the page said "Checking this label…" for as long as the browser cared to wait,
+  // and a failure showed the browser's own words ("Failed to fetch").
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), QR_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetchImpl(`${BASE}/api/q/${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch {
+    throw new Error("We couldn't reach TrueScan. Check your connection and try again.");
+  } finally {
+    clearTimeout(timer);
+  }
   if (response.status === 429) throw new Error('Too many checks from this connection. Wait a minute and try again.');
   if (!response.ok) throw new Error("We couldn't check this label right now. Try again in a moment.");
   const raw: unknown = await response.json();

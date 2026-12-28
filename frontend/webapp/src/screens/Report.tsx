@@ -8,7 +8,7 @@ import { normalizeCode } from '../lib/code';
 import type { ReportInput } from '../lib/types';
 
 export function Report() {
-  useDocumentTitle('Report a fake');
+  useDocumentTitle('Report a product');
   const [params] = useSearchParams();
   const rawCode = params.get('code');
   const code = rawCode ? normalizeCode(rawCode) : undefined;
@@ -31,10 +31,10 @@ export function Report() {
 
   return (
     <>
-      <TopBar title="Report a fake" />
+      <TopBar title="Report a product" />
       <div className="flex-1 px-[18px] pb-3 pt-[18px]">
         <p className="mb-4 text-[0.72rem] text-muted">
-          Your report goes to the brand's anti-counterfeit team. Add what you can.
+          Your report goes to the brand. Add what you can.
         </p>
         <ReportForm code={code} submitting={submitting} error={error} onSubmit={(input) => void submit(input)} />
       </div>

@@ -682,7 +682,7 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
             <p className="text-[0.95rem] font-semibold">
               {status.kind === 'denied' ? 'Camera access is blocked' : 'Camera unavailable'}
             </p>
-            <p className="text-[0.78rem] text-line">
+            <p className="text-[0.78rem] text-muted">
               {status.kind === 'denied'
                 ? 'Allow camera access in your browser settings, or upload a photo of the SecureCode.'
                 : `${status.reason} You can upload a photo of the SecureCode instead.`}

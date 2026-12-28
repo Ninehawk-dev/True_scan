@@ -4,17 +4,20 @@ PhoneCDP Production Web Application
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Optional
 import sys
 import uvicorn
 import shutil
 import csv
+import hashlib
 import io
 import os
 import re
 import time
 import tempfile
+import uuid
 from datetime import date, datetime
 
 import config
@@ -83,7 +86,9 @@ if config.CORS_ORIGINS:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "Authorization", "x-calibration-passcode"],
         # The dashboard names downloaded print files from the engine's filename.
-        expose_headers=["Content-Disposition"],
+        # X-Next-Start tells the dashboard there is another part of a job's files to fetch. Unexposed,
+        # a dashboard on its own origin stopped after the first 40 files and reported success.
+        expose_headers=["Content-Disposition", "X-Next-Start", "X-Files-Total"],
     )
 
 # Outermost, so every response (including a sign-in 401 or a CORS preflight) carries a request id.
@@ -303,7 +308,7 @@ def download_pattern(pid: int):
     tmp.close()
     download_from_cloudinary(pattern_image_url(p), tmp.name)
     filename = p.get("filename", f"{p['serial_number']}.png")
-    return FileResponse(tmp.name, media_type="image/png", filename=filename)
+    return _send_once(tmp.name, media_type="image/png", filename=filename)
 
 
 @app.get("/api/patterns/{pid}/pdf")
@@ -358,7 +363,7 @@ def download_pattern_pdf(
         pass
 
     pdf_filename = f"{p['serial_number']}_{size_mm}mm.pdf"
-    return FileResponse(tmp_pdf.name, media_type="application/pdf",
+    return _send_once(tmp_pdf.name, media_type="application/pdf",
                         filename=pdf_filename)
 
 
@@ -494,7 +499,7 @@ def download_pattern_label_pdf(
         pass
 
     pdf_filename = f"{p['serial_number']}_label_{size_mm}mm.pdf"
-    return FileResponse(tmp_pdf.name, media_type="application/pdf",
+    return _send_once(tmp_pdf.name, media_type="application/pdf",
                         filename=pdf_filename)
 
 
@@ -798,7 +803,7 @@ def download_pattern_label_png(
     _classic_only(p)
     out_path = _render_label_png_file(p, size_px)
     png_filename = f"{p['serial_number']}_label.png"
-    return FileResponse(out_path, media_type="image/png",
+    return _send_once(out_path, media_type="image/png",
                         filename=png_filename)
 
 
@@ -845,7 +850,7 @@ def download_pattern_auth_block_png(
         tmp_out.close()
         from PIL import Image as PILImage
         PILImage.fromarray(block).save(tmp_out.name, dpi=(300, 300))
-        return FileResponse(tmp_out.name, media_type="image/png",
+        return _send_once(tmp_out.name, media_type="image/png",
                             filename=f"{p['serial_number']}_pattern_grids.png")
     pat_bgr = cv2.resize(pat_bgr, (size_px, size_px), interpolation=cv2.INTER_AREA)
 
@@ -869,7 +874,7 @@ def download_pattern_auth_block_png(
     except ImportError:
         cv2.imwrite(tmp_out.name, auth_canvas)
 
-    return FileResponse(tmp_out.name, media_type="image/png",
+    return _send_once(tmp_out.name, media_type="image/png",
                         filename=f"{p['serial_number']}_pattern_matrix.png")
 
 
@@ -914,7 +919,7 @@ def download_pattern_auth_block_pdf(
             os.remove(tmp_img.name)
         except OSError:
             pass
-        return FileResponse(tmp_pdf.name, media_type="application/pdf",
+        return _send_once(tmp_pdf.name, media_type="application/pdf",
                             filename=f"{p['serial_number']}_pattern_grids_{size_mm}mm.pdf")
 
     share_a, share_b = split_seed_for_dm(codes.seed_of(p))
@@ -992,7 +997,7 @@ def download_pattern_auth_block_pdf(
     except OSError:
         pass
 
-    return FileResponse(tmp_pdf.name, media_type="application/pdf",
+    return _send_once(tmp_pdf.name, media_type="application/pdf",
                         filename=f"{p['serial_number']}_pattern_matrix_{size_mm}mm.pdf")
 
 
@@ -1027,6 +1032,19 @@ def delete_pattern(pid: int):
     return {"message": "Deleted"}
 
 
+def _forget(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _send_once(path: str, **kwargs) -> FileResponse:
+    """Send a file that was made for this one download, then delete it. These were left in the data
+    folder for good: it is the server's permanent disk, and print files carry live codes."""
+    return FileResponse(path, background=BackgroundTask(_forget, path), **kwargs)
+
+
 def cleanup_old_uploads(max_age_seconds=86400):
     """Delete files in uploads/ older than max_age_seconds (default 1 day)."""
     now = time.time()
@@ -1040,6 +1058,68 @@ def cleanup_old_uploads(max_age_seconds=86400):
 
 
 # ── Verify API ───────────────────────────────────────────────────────────
+
+# Limits on one scan photo. They stop a file that would exhaust the server, nothing else: a phone's
+# photo is 2-6 MB and the scanner sends at most 4096 px on the long side (about 17 megapixels).
+MAX_SCAN_BYTES = 20 * 1024 * 1024
+MAX_SCAN_PIXELS = 64_000_000
+_SCAN_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+
+
+def _keep_capture(captured: UploadFile, tag: str = "") -> tuple[str, str, str]:
+    """Save one uploaded photo under a name no other upload can share.
+
+    Returns (file name, path, sha256 of the bytes). The name used to be the time to the second, so
+    two photos arriving in one second were one file and a scan could be judged on another shopper's
+    photo. A file over the size limit, or an image with more pixels than any phone sends, is
+    refused with 413 before the engine opens it."""
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ext = os.path.splitext(captured.filename or "")[1].lower()
+    if ext not in _SCAN_EXTS:
+        ext = ".jpg"
+    name = f"capture_{ts}{tag}_{uuid.uuid4().hex[:10]}{ext}"
+    path = os.path.join(config.UPLOADS_DIR, name)
+    digest, size = hashlib.sha256(), 0
+    with open(path, "wb") as f:
+        while True:
+            chunk = captured.file.read(1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > MAX_SCAN_BYTES:
+                break
+            digest.update(chunk)
+            f.write(chunk)
+    pixels = 0
+    if size <= MAX_SCAN_BYTES:
+        from PIL import Image
+        try:
+            with Image.open(path) as header:   # reads the size from the header; decodes nothing
+                pixels = header.size[0] * header.size[1]
+        except Image.DecompressionBombError:
+            pixels = MAX_SCAN_PIXELS + 1   # so large the library itself refuses to open it
+        except Exception:
+            pixels = 0   # not an image this library knows: the engine gives its own answer
+    if size > MAX_SCAN_BYTES or pixels > MAX_SCAN_PIXELS:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        raise HTTPException(413, "That photo is too large. Take a new one with the camera.")
+    return name, path, digest.hexdigest()
+
+
+def _plain_note(value) -> str:
+    """A note as typed, without control characters and cut to a sane length."""
+    return re.sub(r"[\x00-\x1f\x7f]", " ", str(value or ""))[:500]
+
+
+def _csv_cell(value) -> str:
+    """Free text for a CSV cell. A value that starts like a formula is neutralised, so opening the
+    export in a spreadsheet cannot run it."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
 
 def _safe_diag(diag):
     """Return a JSON/BSON-safe copy of a dm_diagnostic dict: drop the internal
@@ -1081,19 +1161,22 @@ async def run_verify(
     db = get_db()
     location, location_status = clean_location(lat, lng, accuracy_m, location_status)
     session_id = scan_attempts.clean_session(session_id)
-    history = scan_attempts.history(session_id)
     started = time.monotonic()
 
-    # Save captured upload
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    ext = os.path.splitext(captured.filename or "")[1] or ".jpg"
-    cap_name = f"capture_{ts}{ext}"
-    cap_path = os.path.join(config.UPLOADS_DIR, cap_name)
-    with open(cap_path, "wb") as f:
-        shutil.copyfileobj(captured.file, f)
+    cap_name, cap_path, photo_hash = _keep_capture(captured)
 
     cleanup_old_uploads()
     note = scan_attempts.clean_note(notes)
+    again = scan_attempts.same_photo_again(session_id, photo_hash)
+    if again:
+        # The very photo that was already sent back, sent again: it proves nothing new. Judged as a
+        # second photo it "repeated" its own doubt and made an original "Copy suspected" (28 Dec).
+        try:
+            os.remove(cap_path)
+        except OSError:
+            pass
+        return {"retake_requested": True, "retake_reasons": [], "reason": again["reason"],
+                "try": again["try_no"], "max_tries": scan_decision.MAX_TRIES}
     if note:
         # The scanner's account of how it took the photo (path, torch, zoom, cell size). It comes from the
         # phone, so only plain characters reach the log.
@@ -1103,6 +1186,9 @@ async def run_verify(
     classic_reader.apply()
     result = await run_engine(verify_pattern, cap_path, uploads_dir=config.UPLOADS_DIR)
     elapsed_ms = int((time.monotonic() - started) * 1000)
+    # Read after the wait for the engine, not before: a photo that queued behind an earlier one of
+    # the same scan was judged as if that one had never been sent.
+    history = scan_attempts.history(session_id)
 
     def drop_capture():
         try:
@@ -1145,10 +1231,21 @@ async def run_verify(
         attempt.measures.update(scan_attempts.photo_measures(cap_path))
     seed = attempt.label_id
     p = codes.find_by_seed(seed) if seed is not None else None
+    if p is not None and matrix_keys.is_matrix(p) != (result.get("label_format") == matrix_keys.FORMAT):
+        # The photo was read as one kind of label and the number it gave belongs to the other. A
+        # colour-matrix label's number is printed in its grids for anyone to read, and the older
+        # two-code format is checked against a pattern made from the number alone, with no server
+        # key: such a print carrying a colour label's number was answered Registered. The number
+        # names no code of the format it was read in.
+        attempt = scan_decision.Attempt("no_code", scan_decision.NOT_ISSUED, attempt.measures)
+        p = None
     if p is not None:
         # This photo names a label: earlier photos of another label are not part of its scan.
         history = scan_attempts.since_label_change(history, p["id"])
-    if p is None and seed is None:
+    if p is None and seed is None and attempt.kind != "no_code":
+        # A photo too poor to name a label belongs to the label an earlier photo named. A photo that
+        # read cleanly as a code nobody issued does not: its "Unregistered" answer was being stored
+        # against the earlier, real label, with that label's product shown under it.
         earlier = scan_attempts.last_pattern_id(history)
         p = db.patterns.find_one({"id": earlier}) if earlier is not None else None
     attempt.pattern_id = p["id"] if p else None
@@ -1172,7 +1269,7 @@ async def run_verify(
         # A poor photo, or a first doubt about the label: not a scan yet. Nothing is recorded as a
         # scan, no code changes status, and the shopper is asked for another photo, told why.
         scan_attempts.record(session_id=session_id, decision=decision, outcome="retake",
-                             label_format=label_format, elapsed_ms=elapsed_ms, note=note)
+                             label_format=label_format, elapsed_ms=elapsed_ms, note=note, photo_hash=photo_hash)
         drop_capture()
         answer = {"retake_requested": True, "retake_reasons": result.get("retake_reasons") or [],
                   "reason": decision.reason}
@@ -1244,7 +1341,8 @@ async def run_verify(
         "via_qr":            via_qr,
         "qr_pattern_id":     qr_pattern_id if via_qr is False else None,
         "print_size_mm":     print_size_mm,
-        "notes":             notes,
+        # This field comes from anyone who can reach the scanner, so it is kept as plain text only.
+        "notes":             _plain_note(notes),
         # How the phone took the photo (scan_attempts.capture_path); None from an older app.
         "capture_path":      capture_path,
         "created_at":        datetime.utcnow(),
@@ -1320,12 +1418,7 @@ async def batch_verify(
     expected_seed = codes.seed_of(p)
     results = []
     for i, cap in enumerate(captured_files):
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        ext = os.path.splitext(cap.filename or "")[1] or ".jpg"
-        cap_name = f"capture_{ts}_{p['id']}_{i}{ext}"
-        cap_path = os.path.join(config.UPLOADS_DIR, cap_name)
-        with open(cap_path, "wb") as f:
-            shutil.copyfileobj(cap.file, f)
+        cap_name, cap_path, _ = _keep_capture(cap, tag=f"_{p['id']}_{i}")
 
         r = await run_engine(verify_pattern, cap_path, uploads_dir=config.UPLOADS_DIR)
         problem = None
@@ -1828,12 +1921,12 @@ def export_csv():
         created = v["created_at"].strftime("%Y-%m-%d %H:%M:%S") if hasattr(v["created_at"], "strftime") else str(v["created_at"])
         w.writerow([
             v["id"], created, v["pattern_id"],
-            p.get("serial_number", ""), p.get("label", ""), v.get("verdict", "UNKNOWN"),
+            _csv_cell(p.get("serial_number", "")), _csv_cell(p.get("label", "")), v.get("verdict", "UNKNOWN"),
             f"{v.get('confidence', 0.0):.3f}", f"{v.get('score_moire', 0.0):.3f}",
             f"{v.get('score_color', 0.0):.3f}", f"{v.get('score_correlation', 0.0):.3f}",
             f"{v.get('score_gradient', 0.0):.3f}", v.get("markers_found", 0),
             v.get("alignment_method", "unknown"), v.get("print_size_mm", ""),
-            v.get("notes", ""),
+            _csv_cell(v.get("notes", "")),
         ])
     out.seek(0)
     return StreamingResponse(iter([out.getvalue()]), media_type="text/csv",
@@ -1859,13 +1952,11 @@ def delete_result(rid: int):
 @app.patch("/api/results/{rid}/notes")
 def update_notes(rid: int, body: dict):
     db = get_db()
-    result = db.verifications.update_one(
-        {"id": rid},
-        {"$set": {"notes": body.get("notes", "")}},
-    )
+    notes = _plain_note(body.get("notes", ""))
+    result = db.verifications.update_one({"id": rid}, {"$set": {"notes": notes}})
     if result.matched_count == 0:
         raise HTTPException(404, "Not found")
-    return {"message": "Updated", "notes": body.get("notes", "")}
+    return {"message": "Updated", "notes": notes}
 
 
 # ── Startup ──────────────────────────────────────────────────────────────

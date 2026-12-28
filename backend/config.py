@@ -173,6 +173,14 @@ def validate() -> list[str]:
     elif IS_PRODUCTION and not MATRIX_KEYS:
         warnings_.append("MATRIX_KEYS is not set: colour-matrix labels can't be made or verified")
     if IS_PRODUCTION:
+        if MATRIX_KEYS:
+            # A mistyped value was read as "no keys", silently: every genuine colour-matrix label was
+            # then answered "Unregistered". A value that is set must be usable.
+            import matrix_keys
+            try:
+                matrix_keys._parsed()
+            except Exception as exc:
+                problems.append(f"MATRIX_KEYS can't be read ({exc})")
         if not MONGODB_URI:
             problems.append("MONGODB_URI is not set")
         if not TRUESCAN_MASTER_KEY:

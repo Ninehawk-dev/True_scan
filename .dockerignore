@@ -7,6 +7,16 @@
 __pycache__
 *.pyc
 .env
+# The three above match at the top folder only; these match in every folder (backend/.env is where
+# a developer's own settings live, and it must never be copied into an image).
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+*.pem
+*.zip
+reports
+research_notes
 
 # Not part of the server image
 frontend

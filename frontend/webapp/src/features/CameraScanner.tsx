@@ -165,7 +165,7 @@ export function CameraScanner({ onDetected, onManualEntry }: CameraScannerProps)
             <p className="text-[0.95rem] font-semibold">
               {status.kind === 'denied' ? 'Camera access is blocked' : 'Camera unavailable'}
             </p>
-            <p className="text-[0.78rem] text-line">
+            <p className="text-[0.78rem] text-muted">
               {status.kind === 'denied'
                 ? 'Allow camera access in your browser settings, or enter the code printed on the pack.'
                 : `${status.reason} You can enter the code printed on the pack instead.`}
@@ -178,7 +178,7 @@ export function CameraScanner({ onDetected, onManualEntry }: CameraScannerProps)
         ) : (
           <>
             <ScanReticle sweep={status.kind === 'scanning'} className="h-[210px] w-[210px]" />
-            <p aria-live="polite" className="absolute inset-x-0 bottom-4 px-4 text-center text-[0.74rem] text-line">
+            <p aria-live="polite" className="absolute inset-x-0 bottom-4 px-4 text-center text-[0.74rem] text-muted">
               {status.kind === 'starting' ? 'Starting camera…' : 'Point at the SecureCode — it scans automatically'}
             </p>
           </>

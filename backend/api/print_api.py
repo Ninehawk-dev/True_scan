@@ -41,6 +41,19 @@ def _iso(value):
 
 # ── Artwork files ─────────────────────────────────────────────────────────
 
+def _forget(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _send_once(path: str, **kwargs) -> FileResponse:
+    """Send a file made for this one download, then delete it. Print files carry live codes and
+    were left on the server's permanent disk after every download."""
+    return FileResponse(path, background=BackgroundTask(_forget, path), **kwargs)
+
+
 async def _save_upload(file: UploadFile) -> str:
     if (file.content_type or "").lower() not in ("application/pdf", "application/x-pdf", "application/octet-stream") \
             and not (file.filename or "").lower().endswith(".pdf"):
@@ -252,7 +265,7 @@ async def replace_artwork(cid: int, request: Request, file: UploadFile = File(..
 @router.get("/api/brand/artwork/{cid}/file")
 def artwork_file(cid: int, request: Request, brand_id: Optional[int] = Query(None)):
     doc = _brand_config(brand_scope(request, "labels", brand_id), cid)
-    return FileResponse(_artwork_to_temp(doc), media_type="application/pdf", filename=doc["filename"])
+    return _send_once(_artwork_to_temp(doc), media_type="application/pdf", filename=doc["filename"])
 
 
 def _proof(doc: dict) -> FileResponse:
@@ -270,7 +283,7 @@ def _proof(doc: dict) -> FileResponse:
             out = build_print_pdf(artwork, doc["placement"], [sample()])
     finally:
         os.remove(artwork)
-    return FileResponse(out, media_type="application/pdf", filename=f"proof-{re.sub(r'[^A-Za-z0-9-]+', '-', doc['name'])}.pdf")
+    return _send_once(out, media_type="application/pdf", filename=f"proof-{re.sub(r'[^A-Za-z0-9-]+', '-', doc['name'])}.pdf")
 
 
 @router.get("/api/brand/artwork/{cid}/proof")
@@ -654,7 +667,7 @@ def _print_file(job: dict, index: int, account: dict, request: Optional[Request]
     name = re.sub(r"[^A-Za-z0-9-]+", "-", job["name"]).strip("-") or "print-job"
     if preview:
         # A preview is not a print run: it isn't logged as one, and it releases nothing.
-        return FileResponse(out, media_type="application/pdf", filename=f"preview_{name}.pdf")
+        return _send_once(out, media_type="application/pdf", filename=f"preview_{name}.pdf")
     first, last = patterns[0]["serial_number"], patterns[-1]["serial_number"]
     _stamp_pdf(out, job, first, last)
     entry = {"file": index, "from_serial": first, "to_serial": last,
@@ -667,7 +680,7 @@ def _print_file(job: dict, index: int, account: dict, request: Optional[Request]
     db.patterns.update_many({"id": {"$in": ids}, "status": codes.ALLOCATED}, {"$set": {"status": codes.RELEASED}})
     audit.record(request, "printjob.download", f"job:{job['id']}", after={"file": index, "from": first, "to": last},
                  actor=account)
-    return FileResponse(out, media_type="application/pdf", filename=f"{name}_{first}-{last}.pdf")
+    return _send_once(out, media_type="application/pdf", filename=f"{name}_{first}-{last}.pdf")
 
 
 @router.get("/api/brand/print-jobs/{jid}")
@@ -797,7 +810,7 @@ def accept_job(jid: int, body: AcceptBody, request: Request):
 def vendor_artwork_file(jid: int, request: Request):
     job, _ = authz.vendor_job(request, jid, "artwork:adjust")
     doc = _job_config(job)
-    return FileResponse(_artwork_to_temp(doc), media_type="application/pdf", filename=doc["filename"])
+    return _send_once(_artwork_to_temp(doc), media_type="application/pdf", filename=doc["filename"])
 
 
 @router.patch("/api/vendor/jobs/{jid}/placement")

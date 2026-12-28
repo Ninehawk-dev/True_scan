@@ -45,6 +45,19 @@ import database  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
+def _own_folders(tmp_path, monkeypatch):
+    """Each test keeps its uploads, patterns and data files in its own temporary folder.
+
+    The server tidies its uploads folder on every scan (anything older than a day is deleted) and
+    leaves print files in its data folder. Pointed at the real folders, a test run deleted a
+    developer's kept captures and left hundreds of PDFs behind (28 Dec)."""
+    for name in ("UPLOADS_DIR", "PATTERNS_DIR", "DATA_DIR"):
+        folder = tmp_path / name.lower()
+        folder.mkdir()
+        monkeypatch.setattr(config, name, str(folder))
+
+
+@pytest.fixture(autouse=True)
 def _mfa_off_by_default(monkeypatch):
     """Most tests are about something else; the MFA tests switch it on."""
     monkeypatch.setenv("MFA_ENFORCE", "off")

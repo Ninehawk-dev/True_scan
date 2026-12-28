@@ -414,6 +414,32 @@ def test_nothing_ever_moves_a_doubt_up_on_the_last_try():
     assert last.final and last.state == scan_result.NOT_CONFIRMED and last.reason == sd.PRINT_MISMATCH
 
 
+@pytest.mark.parametrize("reason", [sd.COLOURS_UNREADABLE, sd.PRINT_PALE, sd.PRINT_MISMATCH])
+def test_one_doubtful_photo_among_poor_ones_is_never_a_copy_answer(reason):
+    """28 Dec: a doubt on one photo, with the other two only dark or empty, ended as "Copy suspected"
+    on that single photo. Wherever the doubtful photo falls among the three, the scan ends as
+    "couldn't get a clear photo"."""
+    doubt = _label(reason, pattern_id=7, chroma_separation=0.08, score=0.5)
+    dark, empty = _photo(sd.PHOTO_DARK), _photo(sd.LABEL_NOT_FOUND)
+    for history, last in (([doubt, dark], empty), ([dark, doubt], empty), ([dark, empty], doubt)):
+        d = sd.decide(last, ACTIVE, history)
+        assert d.final and d.try_no == sd.MAX_TRIES
+        assert d.state == scan_result.NOT_CONFIRMED and d.reason == sd.NO_CLEAR_PHOTO
+
+
+def test_two_doubtful_photos_with_a_poor_one_between_still_end_as_the_doubt():
+    first = _label(sd.COLOURS_UNREADABLE, chroma_separation=0.08)
+    last = sd.decide(_label(sd.PRINT_PALE), ACTIVE, [first, _photo(sd.PHOTO_DARK)])
+    assert last.final and last.state == scan_result.NOT_CONFIRMED and last.reason == sd.PRINT_PALE
+
+
+def test_a_score_exactly_on_the_margin_counts_as_clearly_good():
+    doubt = [_label(sd.PRINT_MISMATCH, pattern_id=7, score=0.45)]
+    on_it = sd.decide(_pass(0.7000), ACTIVE, doubt, line=0.65)            # 0.65 + 0.05, as stored to 4 places
+    assert on_it.final and on_it.state == scan_result.REGISTERED
+    assert not sd.decide(_pass(0.6999), ACTIVE, doubt, line=0.65).final
+
+
 def test_registry_facts_are_final_at_once_even_on_a_poor_photo():
     for status, state, reason in ((codes.VOIDED, scan_result.WITHDRAWN, sd.WITHDRAWN),
                                   (codes.RELEASED, scan_result.NOT_ACTIVE, sd.NOT_ACTIVE)):
