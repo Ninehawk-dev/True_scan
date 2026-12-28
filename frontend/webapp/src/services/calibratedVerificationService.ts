@@ -1,7 +1,10 @@
-// The shopper's scanner, judged by the calibration instead of the engine's thresholds.
+// The shopper's scanner, with the calibration judging the pattern score instead of the engine's line. The signs
+// of a copy are checked as on a live scan.
 // Everything else — product details, offers, journey, reports — goes through the ordinary engine
 // service, so the flow a demo shows is the real one. Scans made this way are not recorded by the
 // engine and never join the calibration data.
+import { noteCapture, takeCaptureNote } from '../lib/captureNote';
+import { RetakeError, scanSessionId } from '../lib/retakes';
 import { createStore } from '../lib/storage';
 import type { ScanRecord } from '../lib/types';
 import { createEngineVerificationService, toVerificationResult, VERIFY_TIMEOUT_MS } from './engineVerificationService';
@@ -24,6 +27,10 @@ export function createCalibratedVerificationService(baseUrl: string): Verificati
       const form = new FormData();
       form.append('captured', await preparePhoto(photo), 'securecode.jpg');
       form.append('location_status', location?.status ?? 'unavailable');
+      // As on a live scan: the photos of one scan are judged together, by how each was taken.
+      form.append('session_id', scanSessionId());
+      const note = takeCaptureNote();
+      if (note) form.append('notes', note);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), VERIFY_TIMEOUT_MS);
       let response: Response;
@@ -35,11 +42,12 @@ export function createCalibratedVerificationService(baseUrl: string): Verificati
           signal: controller.signal,
         });
       } catch {
+        noteCapture(note);
         throw new Error(SERVICE_MESSAGE);
       } finally {
         clearTimeout(timer);
       }
-      if (response.status === 422) throw new Error(UNREADABLE_MESSAGE);
+      if (response.status === 422) throw new RetakeError(UNREADABLE_MESSAGE);
       if (response.status === 401) throw new Error('The calibration passcode was not accepted. Open Calibration and enter it again.');
       if (!response.ok) throw new Error(SERVICE_MESSAGE);
       const result = toVerificationResult(await response.json());

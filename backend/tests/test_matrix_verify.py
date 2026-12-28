@@ -543,3 +543,32 @@ def test_the_demo_scan_words_colour_labels_like_a_live_scan(world, db, monkeypat
     grey = _bench(world, monkeypatch, _engine(None, verdict="COUNTERFEIT", matrix={"status": "colour_missing"}),
                   path="/api/calibration/verify").json()
     assert grey["state"] == "not_confirmed" and grey["shape"] is None and grey["pattern_id"] is None
+
+
+def test_the_demo_scan_catches_a_colour_copy_as_a_live_scan_does(world, db, monkeypatch):
+    """28 Dec, 18:10: a colour copy was answered Registered by the calibrated scanner, which looked at the pattern
+    score alone. The copy's own numbers from that scan; red, green and mid-tone are a bench copy's."""
+    row = _run(world, db)[0]
+    doubt = {"status": "ok", "points": POINTS, "chroma_separation": 0.129, "pilot_mismatch": 0, "unread": 13,
+             "border_edge": 0.486, "pattern_blur_blocks": 0.275, "tc_4": 0.54, "pm_red_C": 36.0, "pm_green_L": 43.0}
+    sure = {**doubt, "pm_copy_tint": 0.0155, "pm_copy_red": 22.39, "pm_copy_green": 0.8578}
+
+    def scan(matrix, **data):
+        return _bench(world, monkeypatch, _engine(codes.seed_of(row), matrix=matrix), data=data,
+                      path="/api/calibration/verify").json()
+
+    copy = scan(sure, session_id="demo-scan-1", notes="path=still auto")
+    assert (copy["state"], copy["reason"], copy["offer"], copy["shape"]) == ("not_confirmed", "print_pale", None, None)
+    assert not copy["retake_requested"] and copy["pattern_id"] == row["id"]
+    # An app that sends no session is told at once too.
+    assert scan(sure)["state"] == "not_confirmed"
+
+    # One sign alone: another photo first, then the answer, exactly as on a live scan.
+    first = scan(doubt, session_id="demo-scan-2", notes="path=still auto")
+    assert (first["retake_requested"], first["reason"], first["try"], first["max_tries"]) == (True, "print_pale", 1, 3)
+    assert scan(doubt, session_id="demo-scan-2", notes="path=still auto")["state"] == "not_confirmed"
+    good = {"status": "ok", "points": POINTS}
+    scan(doubt, session_id="demo-scan-3")
+    assert scan(good, session_id="demo-scan-3")["state"] == "registered"
+    # Still read-only.
+    assert db.verifications.count_documents({}) == 0 and db.scan_attempts.count_documents({}) == 0

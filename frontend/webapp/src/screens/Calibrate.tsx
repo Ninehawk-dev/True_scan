@@ -288,7 +288,7 @@ export function Calibrate() {
             className={`${BTN} flex-none`}
             onClick={() => {
               setCalibratedDemo(false);
-              window.location.assign('/');
+              window.location.assign(import.meta.env.BASE_URL);
             }}
           >
             Back to the normal scanner
@@ -419,14 +419,15 @@ export function Calibrate() {
           className={`${PRIMARY} mt-2.5 w-full`}
           onClick={() => {
             setCalibratedDemo(true);
-            window.location.assign('/scan');
+            // Under /shop/ on the server: a plain /scan is another site's page, and the test mode stayed on unseen.
+            window.location.assign(`${import.meta.env.BASE_URL}scan`);
           }}
         >
           Open the calibrated scanner
         </button>
         <p className="mt-1.5 text-[0.72rem] text-muted">
-          The shopper's scanner exactly as it is — verifying, verdict, product details, offers — with the verdict decided by your
-          calibration. Nothing scanned there is recorded or added to the calibration data.
+          The shopper's scanner with the same copy checks, but your calibration judges the pattern. Nothing scanned there is
+          recorded or added to the calibration data.
         </p>
         {camera ? (
           <div className="mt-3">

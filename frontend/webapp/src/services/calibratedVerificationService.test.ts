@@ -41,6 +41,16 @@ describe('calibrated verification service', () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(String(url)).toBe('https://engine.test/api/calibration/verify');
     expect((init!.headers as Record<string, string>)['x-calibration-passcode']).toBe('code-123');
+    expect((init!.body as FormData).get('session_id')).toMatch(/^s_/);
+  });
+
+  it('asks for another photo, and calls a copy a copy, as the shopper scanner does', async () => {
+    const answer = (body: object) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })));
+    const service = createCalibratedVerificationService('https://engine.test');
+    answer({ retake_requested: true, retake_reasons: [], reason: 'print_pale', try: 1, max_tries: 3 });
+    await expect(service.verifyImage(new Blob(['p']))).rejects.toThrow(/^Photo 2 of 3/);
+    answer({ ...engineReply, state: 'not_confirmed', reason: 'print_pale' });
+    expect(await service.verifyImage(new Blob(['p']))).toMatchObject({ state: 'not_confirmed', reason: 'print_pale' });
   });
 
   it('never calls the shopper endpoint', async () => {

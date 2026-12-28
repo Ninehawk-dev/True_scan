@@ -11,6 +11,7 @@ happens to live in the shopper app.
 """
 import os
 import tempfile
+import time
 import urllib.request
 from datetime import datetime
 from typing import Literal, Optional
@@ -18,12 +19,14 @@ from typing import Literal, Optional
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 
 import calibration
+import cdp_engine
 import classic_reader
 import config
 from api.brand_api import active_offer_for, brand_name_for
 from cdp_engine import verify_pattern
 from engine_runner import run_engine
 import bench_store
+import matrix_keys
 import passcode
 import scan_attempts
 import codes
@@ -39,6 +42,17 @@ MODEL_ID = 1
 # The texture measures moved to texture.py so the live scanner can use them too.
 _texture_of = texture_of
 MAX_CAPTURE_BYTES = 12 * 1024 * 1024
+# The earlier photos of demo scans still going on: session id -> (when, attempts). In memory only, because a
+# demo scan records nothing; lost on a restart, which costs the tester one more photo.
+_demo_scans: dict[str, tuple[float, list]] = {}
+_DEMO_SECONDS = scan_attempts.SESSION_WINDOW.total_seconds()
+
+
+def _demo_history(session: Optional[str]) -> list:
+    now = time.monotonic()
+    for old in [key for key, (at, _) in _demo_scans.items() if now - at > _DEMO_SECONDS]:
+        del _demo_scans[old]
+    return list(_demo_scans.get(session, (now, []))[1]) if session else []
 
 
 def _iso(value):
@@ -311,12 +325,14 @@ def measure_stored(request: Request, limit: int = Query(5, ge=1, le=20)):
 @router.post("/api/calibration/verify")
 async def calibrated_verify(request: Request, captured: UploadFile = File(...),
                             location_status: str = Form("unavailable"), lat: Optional[float] = Form(None),
-                            lng: Optional[float] = Form(None), accuracy_m: Optional[float] = Form(None)):
-    """The shopper's verification, answered by the calibration instead of the engine's thresholds.
+                            lng: Optional[float] = Form(None), accuracy_m: Optional[float] = Form(None),
+                            session_id: Optional[str] = Form(None), notes: str = Form("")):
+    """The shopper's verification, with the calibration judging the pattern score instead of the engine's line.
 
-    The response is shaped exactly like /api/verify so the scanner's own screens — verifying,
-    verdict, product details, offers — work unchanged for a demo. Read-only: no verification is
-    recorded, no scan count moves, and the live endpoint keeps its own thresholds.
+    Everything else is decided as on a live scan (scan_decision), the signs of a copy included: judged
+    by the calibration alone, a colour copy was answered "Registered" here (28 Dec). The response is
+    shaped exactly like /api/verify so the scanner's own screens work unchanged. Read-only: no
+    verification is recorded and no scan count moves.
     """
     _check_passcode(request)
     del location_status, lat, lng, accuracy_m  # a demo scan is not recorded, so no location is kept
@@ -344,13 +360,31 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
         # `verdict` stays the pattern's own answer (the seal bench reads it). `state` is what the shopper
         # screens word their result from, decided the same way as a live scan: the code's status first.
         prior = db.verifications.count_documents({"pattern_id": pattern["id"], "retake_requested": {"$ne": True}}) if pattern else 0
-        if matrix_stopped and matrix.get("status") == "colour_missing":
-            outcome = scan_result.colour_missing()
+        session = scan_attempts.clean_session(session_id)
+        attempt = scan_decision.assess(result, verdict, scan_attempts.capture_path(notes))
+        named = pattern
+        if named is not None and matrix_keys.is_matrix(named) != (result.get("label_format") == matrix_keys.FORMAT):
+            attempt, named = scan_decision.Attempt("no_code", scan_decision.NOT_ISSUED, attempt.measures), None
+        history = _demo_history(session)
+        if named is not None:
+            history = scan_attempts.since_label_change(history, named["id"])
+        attempt.pattern_id = named["id"] if named else None
+        decision = scan_decision.decide(attempt, named, history, single=session is None, prior_scans=prior,
+                                        line=cdp_engine.THRESHOLD_AUTHENTIC)
+        if session is not None and not decision.final:
+            _demo_scans[session] = (time.monotonic(), history + [decision.attempt])
+            return {"retake_requested": True, "retake_reasons": result.get("retake_reasons") or [],
+                    "reason": decision.reason, "try": decision.try_no, "max_tries": scan_decision.MAX_TRIES}
+        if session is not None:
+            _demo_scans.pop(session, None)
+        if decision.final:
+            outcome = {"state": decision.state, "many_checks": decision.many_checks}
         else:
-            outcome = scan_result.decide(pattern, verdict, prior)
+            outcome = scan_result.decide(pattern, verdict, prior)     # an older app: it reads the retake flags itself
         return {
             "id": 0,
             "state": outcome["state"],
+            "reason": decision.reason if decision.final else None,
             "many_checks": outcome["many_checks"],
             "pattern_id": pattern["id"] if pattern else None,
             "pattern_serial": pattern.get("serial_number") if pattern else None,
@@ -366,12 +400,12 @@ async def calibrated_verify(request: Request, captured: UploadFile = File(...),
             "confidence": judged.get("score") if judged.get("verdict") else result.get("confidence"),
             "engine_verdict": result.get("verdict"),
             "engine_confidence": result.get("confidence"),
-            "decided_by": judged.get("using", "engine thresholds"),
+            "decided_by": (decision.decided_by if decision.final else None) or judged.get("using", "engine thresholds"),
             "scores": result["scores"],
             "seed_recovered": seed,
             "capture_quality": result.get("capture_quality"),
-            "retake_requested": result.get("retake_requested", False),
-            "retake_reasons": result.get("retake_reasons", []),
+            "retake_requested": False if decision.final else result.get("retake_requested", False),
+            "retake_reasons": [] if decision.final else result.get("retake_reasons", []),
             "created_at": datetime.utcnow().isoformat(),
         }
     finally:

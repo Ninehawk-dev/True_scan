@@ -8,7 +8,9 @@ import { PHOTO_CODE, setPendingCapture } from '../../lib/captureStore';
 import { normalizeCode } from '../../lib/code';
 import { startLocationFix } from '../../lib/location';
 import { lastRetake } from '../../lib/retakes';
+import { isCalibratedDemo } from '../../services/demoMode';
 import { NightTopBar } from './NightTopBar';
+import { TestScannerNote } from './TestScannerNote';
 import { useNightShell } from './useNightShell';
 
 // The same lazy chunks the live screen uses: the camera itself is not duplicated.
@@ -73,6 +75,7 @@ export function NightScan() {
     <div className="night">
       <NightTopBar title={title} />
       <div className="night-body night-camera">
+        {isCalibratedDemo() && <TestScannerNote />}
         {photoMode && skipped && (
           <div className="night-card night-row">
             <span className="night-note">This scan will go without a location. You can still check your product.</span>
