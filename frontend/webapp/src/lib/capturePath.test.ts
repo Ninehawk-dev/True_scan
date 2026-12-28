@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cameraControls, choosePath, chooseZoom, STILL_WIDTH, stillWidth, streamSize, takeStill } from './capturePath';
+import { cameraControls, captureMode, isRealPhoto, lensNumber, preferPhoneCamera, STILL_WIDTH, stillWidth, takeStill } from './capturePath';
 
 const track = (capabilities: Record<string, unknown> = {}) =>
   ({ getCapabilities: () => capabilities }) as unknown as MediaStreamTrack;
@@ -13,36 +13,55 @@ function stubGrabber(takePhoto: () => Promise<Blob>) {
   );
 }
 
+const IPHONE = { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)', maxTouchPoints: 5 };
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   sessionStorage.clear();
 });
 
-describe('choosing where the photo comes from', () => {
-  it('takes camera stills where the browser can, and video frames elsewhere', () => {
+describe('one way of taking the photo per phone', () => {
+  it('scans live where the browser can take a real photo, and uses the phone camera elsewhere', () => {
     vi.stubGlobal('ImageCapture', undefined);
-    expect(choosePath()).toBe('frame');
+    expect(captureMode()).toBe('camera');
     stubGrabber(() => Promise.resolve(new Blob(['x'])));
-    expect(choosePath()).toBe('still');
+    expect(captureMode()).toBe('live');
   });
 
-  it('asks for a light stream when the still carries the detail, and the most the camera gives otherwise', () => {
-    expect(streamSize('still')).toEqual({ width: 1920, height: 1080 });
-    expect(streamSize('frame')).toEqual({ width: 3840, height: 2160 });
+  it('is the same rule on an iPhone: live from the Safari that can take a photo in the page', () => {
+    vi.stubGlobal('navigator', IPHONE);
+    vi.stubGlobal('ImageCapture', undefined);
+    expect(captureMode()).toBe('camera');
+    stubGrabber(() => Promise.resolve(new Blob(['x'])));
+    expect(captureMode()).toBe('live');
   });
 
+  it('keeps to the phone camera for the visit once the live scanner has failed', () => {
+    stubGrabber(() => Promise.resolve(new Blob(['x'])));
+    preferPhoneCamera();
+    expect(captureMode()).toBe('camera');
+  });
+});
+
+describe('taking the photo in the page', () => {
   it('returns the still the camera took', async () => {
     const photo = new Blob(['jpeg'], { type: 'image/jpeg' });
     stubGrabber(() => Promise.resolve(photo));
     expect(await takeStill(track())).toBe(photo);
-    expect(choosePath()).toBe('still');
   });
 
-  it('gives up on a still that fails, and keeps to frames for the rest of the visit', async () => {
-    stubGrabber(() => Promise.reject(new DOMException('no', 'UnknownError')));
+  it('asks once more when the camera refuses, and gives up after that', async () => {
+    const photo = new Blob(['jpeg'], { type: 'image/jpeg' });
+    const busyOnce = vi.fn<() => Promise<Blob>>().mockRejectedValueOnce(new DOMException('busy', 'UnknownError')).mockResolvedValue(photo);
+    stubGrabber(busyOnce);
+    expect(await takeStill(track())).toBe(photo);
+    expect(busyOnce).toHaveBeenCalledTimes(2);
+
+    const never = vi.fn(() => Promise.reject(new DOMException('no', 'UnknownError')));
+    stubGrabber(never);
     expect(await takeStill(track())).toBeNull();
-    expect(choosePath()).toBe('frame');
+    expect(never).toHaveBeenCalledTimes(2);
   });
 
   it('asks for a still of about 12 MP, not whatever size the camera lists first', async () => {
@@ -88,7 +107,19 @@ describe('choosing where the photo comes from', () => {
     const pending = takeStill(track(), 3000);
     await vi.advanceTimersByTimeAsync(3000);
     expect(await pending).toBeNull();
-    expect(choosePath()).toBe('frame');
+  });
+});
+
+describe('a photo from an iPhone', () => {
+  const video = { getSettings: () => ({ width: 1080, height: 1920 }) } as unknown as MediaStreamTrack;
+  const photoOf = (width: number, height: number) => vi.stubGlobal('createImageBitmap', () => Promise.resolve({ width, height, close: () => undefined }));
+
+  it('counts only when it is larger than the video', async () => {
+    vi.stubGlobal('navigator', IPHONE);
+    photoOf(4032, 3024);
+    expect(await isRealPhoto(new Blob(['x']), video)).toBe(true);
+    photoOf(1920, 1080);
+    expect(await isRealPhoto(new Blob(['x']), video)).toBe(false);
   });
 });
 
@@ -99,9 +130,9 @@ describe('camera controls', () => {
     expect(cameraControls(track())).toEqual({ zoom: undefined, focusMode: undefined, torch: false });
   });
 
-  it('zooms to 2x only where the camera reaches it', () => {
-    expect(chooseZoom({ zoom: { min: 1, max: 10 } })).toBe(2);
-    expect(chooseZoom({ zoom: { min: 1, max: 1.5 } })).toBeNull();
-    expect(chooseZoom({})).toBeNull();
+  it('names the lens for the scan log when the browser does', () => {
+    expect(lensNumber({ label: 'camera2 0, facing back' } as MediaStreamTrack)).toBe('0');
+    expect(lensNumber({ label: 'Back Camera' } as MediaStreamTrack)).toBeNull();
+    expect(lensNumber({} as MediaStreamTrack)).toBeNull();
   });
 });

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { takeCaptureNote } from '../lib/captureNote';
 import * as labelCrop from '../lib/labelCrop';
-import { usesPhoneCamera } from '../lib/phoneCamera';
+import { isIPhone, onPhonePhoto } from '../lib/phoneCamera';
 import { createEngineVerificationService } from '../services/engineVerificationService';
 import { memoryHistory } from '../test/memoryHistory';
 import { renderApp } from '../test/renderApp';
@@ -32,18 +32,21 @@ afterEach(() => {
   vi.restoreAllMocks();
   getUserMedia.mockClear();
   takeCaptureNote();
+  // A photo no test picked up must not reach the next one.
+  onPhonePhoto(() => undefined)();
+  sessionStorage.clear();
 });
 
 describe("the phone's own camera on an iPhone", () => {
-  it('is used on iPhones and iPads only', () => {
+  it('knows iPhones and iPads from Macs and Android phones', () => {
     onPhone(IPHONE);
-    expect(usesPhoneCamera()).toBe(true);
+    expect(isIPhone()).toBe(true);
     onPhone('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 5);
-    expect(usesPhoneCamera()).toBe(true);
+    expect(isIPhone()).toBe(true);
     onPhone('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 0);
-    expect(usesPhoneCamera()).toBe(false);
+    expect(isIPhone()).toBe(false);
     onPhone(ANDROID);
-    expect(usesPhoneCamera()).toBe(false);
+    expect(isIPhone()).toBe(false);
   });
 
   it('opens on the tap and sends the photo, noted as the camera app', async () => {
@@ -74,8 +77,9 @@ describe('starting a scan from the home page', () => {
   const service = () =>
     createEngineVerificationService({ baseUrl: 'https://engine.test', history: memoryHistory(), fetchImpl: vi.fn(() => new Promise<Response>(() => undefined)) });
 
-  it('opens the iPhone camera with one tap and never starts a live scanner', async () => {
+  it('opens the camera of an older iPhone with one tap and never starts a live scanner', async () => {
     onPhone(IPHONE);
+    vi.stubGlobal('ImageCapture', undefined);
     const { router } = renderApp('/', service());
     await userEvent.click(await screen.findByRole('button', { name: /Verify a product/ }));
     expect(opened).toHaveBeenCalledOnce();
@@ -87,12 +91,45 @@ describe('starting a scan from the home page', () => {
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
-  it('leaves Android on the live scanner', async () => {
-    onPhone(ANDROID);
+  it.each([['Android', ANDROID], ['an iPhone that can take a photo in the page', IPHONE]])('starts the live scanner on %s', async (_phone, userAgent) => {
+    onPhone(userAgent);
+    vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('ImageCapture', class {});
     const { router } = renderApp('/', service());
     await userEvent.click(await screen.findByRole('button', { name: /Verify a product/ }));
     expect(opened).not.toHaveBeenCalled();
     expect(router.state.location.pathname).toBe('/scan');
+  });
+});
+
+describe('what the iPhone screen says', () => {
+  it('shows what to change in place of the general tips', () => {
+    onPhone(IPHONE);
+    render(<PhoneCamera onCapture={vi.fn()} retake={{ advice: 'There is glare on the label.', tryNo: 2, maxTries: 3 }} />);
+    expect(screen.getByText('Photo 3 of 3')).toBeInTheDocument();
+    expect(screen.getByText('There is glare on the label.')).toBeInTheDocument();
+    expect(screen.queryByText(/Tap it on the screen to focus/)).toBeNull();
+  });
+
+  it('asks again for a photo lost because the phone closed the page behind the camera', async () => {
+    onPhone(IPHONE);
+    sessionStorage.setItem('scanner.cameraOpen', String(Date.now()));
+    vi.resetModules(); // a page just loaded: it has opened no camera itself
+    const { PhoneCamera: Reloaded } = await import('./PhoneCamera');
+    render(<Reloaded onCapture={vi.fn()} />);
+    expect(screen.getByText(/didn't reach this page/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Take it again' })).toBeEnabled();
+  });
+
+  it('says nothing about a lost photo once the camera was closed the normal way', async () => {
+    onPhone(IPHONE);
+    vi.resetModules();
+    const { openPhoneCamera } = await import('../lib/phoneCamera');
+    openPhoneCamera();
+    expect(sessionStorage.getItem('scanner.cameraOpen')).not.toBeNull();
+    const inputs = document.querySelectorAll<HTMLInputElement>('body > input[capture="environment"]');
+    fireEvent(inputs[inputs.length - 1]!, new Event('cancel'));
+    expect(sessionStorage.getItem('scanner.cameraOpen')).toBeNull();
   });
 });
 

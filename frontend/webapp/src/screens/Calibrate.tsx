@@ -25,12 +25,14 @@ import {
   type Truth,
 } from '../services/calibrationService';
 import { isCalibratedDemo, setCalibratedDemo } from '../services/demoMode';
+import { PhoneCheck } from '../features/PhoneCheck';
 import { PublishPanel } from '../features/PublishPanel';
 import { noteCapture, takeCaptureNote } from '../lib/captureNote';
 import { cx } from '../lib/cx';
+import { prepareLabelPhoto } from '../lib/labelCrop';
 import { phoneName } from '../lib/phoneName';
 
-// The consumer scanner's own camera, reused exactly as it is.
+// The consumer scanner's own camera.
 const LabelPhoto = lazy(() => import('../features/LabelPhoto').then((m) => ({ default: m.LabelPhoto })));
 
 type Mode = 'teach' | 'test';
@@ -146,6 +148,18 @@ export function Calibrate() {
     setCaptureNote(takeCaptureNote());
     setPhoto(file);
     if (file && mode === 'test') void test(file);
+  }
+
+  /** A photo from this page's file button, found, judged and cut as the shopper's scanner does it. */
+  async function takeFile(file: File) {
+    setError(null);
+    const prepared = await prepareLabelPhoto(file, { otherwise: 'whole' });
+    if (prepared.kind === 'retake') {
+      setError(prepared.hint);
+      return;
+    }
+    noteCapture('path=app');
+    takePhoto(prepared.photo);
   }
 
   async function test(file: Blob) {
@@ -283,6 +297,8 @@ export function Calibrate() {
       ) : null}
 
       {error ? <p className={`${CARD} text-[0.8rem] text-bad-ink`}>{error}</p> : null}
+
+      <PhoneCheck className={CARD} />
 
       {/* Folded shut by default. The headline and the count stay visible, and the figures and
           the buttons only appear when asked for — so nothing grows under a finger, and
@@ -439,8 +455,7 @@ export function Calibrate() {
           onChange={(e) => {
             const file = e.target.files?.[0] ?? null;
             e.target.value = '';
-            if (file) noteCapture('path=app');
-            takePhoto(file);
+            if (file) void takeFile(file);
           }}
         />
         {preview && mode === 'teach' ? (

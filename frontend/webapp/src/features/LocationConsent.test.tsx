@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import { useLocationConsent } from '../hooks/useLocationConsent';
+import { forgetLocationAnswer, locationForScan, locationSettled } from '../lib/location';
 import { LocationConsent } from './LocationConsent';
 
 const originalGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
@@ -25,6 +26,8 @@ function stub(permission: PermissionState, answers: ('success' | 'denied' | 'tim
 }
 
 afterEach(() => {
+  forgetLocationAnswer('shared');
+  forgetLocationAnswer('skipped');
   for (const [name, descriptor] of [['geolocation', originalGeolocation], ['permissions', originalPermissions]] as const) {
     if (descriptor) Object.defineProperty(navigator, name, descriptor);
     else Reflect.deleteProperty(navigator, name);
@@ -79,6 +82,33 @@ describe('the location question on the scan screen', () => {
     stub('granted', ['success']);
     render(<Scan />);
     expect(await screen.findByText('scanning with location')).toBeInTheDocument();
+  });
+
+  it('does not ask twice in one scan, whatever the answer was', async () => {
+    const shared = stub('prompt', ['success']);
+    const first = render(<Scan />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow location' }));
+    await screen.findByText('scanning with location');
+    first.unmount();
+    render(<Scan />);
+    expect(await screen.findByText('scanning with location')).toBeInTheDocument();
+    expect(locationSettled()).toBe(true);
+    expect(shared()).toBe(2); // a fresh position, with nothing on the screen
+  });
+
+  it('keeps "without location" for every photo of the scan, and asks again on the next one', async () => {
+    const prompts = stub('denied', ['denied']);
+    const first = render(<Scan />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue without location' }));
+    await expect(locationForScan()).resolves.toEqual({ status: 'declined' });
+    first.unmount();
+    const second = render(<Scan />);
+    expect(await screen.findByText('scanning without location')).toBeInTheDocument();
+    expect(prompts()).toBe(0);
+    second.unmount();
+    forgetLocationAnswer('skipped'); // the scan has its answer
+    render(<Scan />);
+    expect(await screen.findByRole('heading', { name: 'Location is switched off for this page' })).toBeInTheDocument();
   });
 
   it('says a slow phone was slow, not that the shopper refused', async () => {

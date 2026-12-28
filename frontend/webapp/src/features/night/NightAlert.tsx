@@ -60,7 +60,7 @@ const WORDS: Record<AlertState, AlertWords> = {
 };
 
 const DAYLIGHT_ADVICE =
-  "Scan again in daylight, holding the phone steady about 10–15 cm from the label. If it still can't be checked, report it so the brand can look.";
+  "Scan again in daylight, holding the phone steady until the label looks sharp. If it still can't be checked, report it so the brand can look.";
 
 /** When the label itself looks copied (no colour, colours unreadable, print unlike the record). */
 const COPY_HEADING = 'Copy suspected';

@@ -7,7 +7,10 @@ import { VerificationServiceProvider } from '../../services/VerificationServiceP
 import { verificationService, type VerificationService } from '../../services/verificationService';
 import { NightVerifying } from './NightVerifying';
 
-vi.mock('../../lib/location', () => ({ locationForScan: () => Promise.resolve(undefined) }));
+vi.mock('../../lib/location', async (original) => ({
+  ...(await original<typeof import('../../lib/location')>()),
+  locationForScan: () => Promise.resolve(undefined),
+}));
 
 function show(verifyImage: VerificationService['verifyImage']) {
   const service: VerificationService = { ...verificationService, verifyImage };
@@ -35,7 +38,7 @@ describe('when a photo could not be checked', () => {
     const verifyImage = vi.fn().mockRejectedValue(new RetakeError('Take one more photo.', { reason: 'colours_unreadable' }));
     show(verifyImage);
     expect(await screen.findByText('Take one more photo.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Scan again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Take another photo' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try this photo again' })).toBeNull();
   });
 

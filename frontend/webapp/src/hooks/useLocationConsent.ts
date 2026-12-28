@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { locationPermission, locationSupported, skipLocation, startLocationFix } from '../lib/location';
+import { locationAnswer, locationPermission, locationSupported, skipLocation, startLocationFix } from '../lib/location';
 
 /**
  * checking: asking the browser what it already knows. ask: explain, then let the shopper allow.
@@ -9,8 +9,9 @@ export type ConsentState = 'checking' | 'ask' | 'waiting' | 'help' | 'ready';
 export type ConsentFailure = 'denied' | 'timeout' | 'unavailable';
 
 /**
- * The location question, asked again on every scan until the browser has it allowed. It is never
- * remembered as "no": the shopper can go on without location, but is asked again next time.
+ * The location question, asked again on every scan until the browser has it allowed. The answer holds
+ * for the whole scan (its QR page and every photo of it). It is never remembered as "no": the shopper
+ * can go on without location, but is asked again next time.
  */
 export function useLocationConsent() {
   // With no location on the device there is nothing to ask, so scanning starts at once.
@@ -24,6 +25,12 @@ export function useLocationConsent() {
     return () => {
       alive.current = false;
     };
+  }, []);
+
+  const skip = useCallback(() => {
+    skipLocation();
+    setSkipped(true);
+    setState('ready');
   }, []);
 
   const attempt = useCallback(async () => {
@@ -45,9 +52,12 @@ export function useLocationConsent() {
     let active = true;
     void locationPermission().then((permission) => {
       if (!active) return;
-      if (permission === 'granted') {
+      const answer = locationAnswer();
+      if (permission === 'granted' || (permission === 'prompt' && answer === 'shared')) {
         void startLocationFix();
         setState('ready');
+      } else if (answer === 'skipped') {
+        skip();
       } else if (permission === 'denied') {
         // Allow can't open a question the browser has already closed: show how to reopen it.
         setFailure('denied');
@@ -59,7 +69,7 @@ export function useLocationConsent() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [skip]);
 
   // Back from the phone's settings with location now allowed: carry on without another tap.
   useEffect(() => {
@@ -73,12 +83,6 @@ export function useLocationConsent() {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [state, attempt]);
-
-  const skip = useCallback(() => {
-    skipLocation();
-    setSkipped(true);
-    setState('ready');
-  }, []);
 
   return { state, failure, skipped, allow: attempt, retry: attempt, skip };
 }

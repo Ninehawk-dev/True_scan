@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback } from 'react';
+import { Suspense, lazy, useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LocationConsent } from '../LocationConsent';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -7,6 +7,7 @@ import { useVerificationService } from '../../hooks/useVerificationService';
 import { PHOTO_CODE, setPendingCapture } from '../../lib/captureStore';
 import { normalizeCode } from '../../lib/code';
 import { startLocationFix } from '../../lib/location';
+import { lastRetake } from '../../lib/retakes';
 import { NightTopBar } from './NightTopBar';
 import { useNightShell } from './useNightShell';
 
@@ -24,6 +25,7 @@ export function NightScan() {
   const photoMode = service.mode === 'photo';
   const consent = useLocationConsent();
   const { skipped } = consent;
+  const [retake] = useState(lastRetake);
   useNightShell();
 
   const goToManual = useCallback(() => navigate('/scan/manual'), [navigate]);
@@ -36,7 +38,8 @@ export function NightScan() {
       setPendingCapture(photo);
       // A fresh position for this very scan (the browser hands back a recent one at once).
       if (!skipped) void startLocationFix();
-      navigate(`/verify/${PHOTO_CODE}`);
+      // replace: Back from the check must not land on a scanner that takes another photo by itself.
+      navigate(`/verify/${PHOTO_CODE}`, { replace: true });
     },
     [navigate, skipped],
   );
@@ -79,7 +82,7 @@ export function NightScan() {
           </div>
         )}
         <Suspense fallback={<p role="status" className="night-empty">Starting camera…</p>}>
-          {photoMode ? <LabelPhoto onCapture={handlePhoto} /> : <CameraScanner onDetected={handleDetected} onManualEntry={goToManual} />}
+          {photoMode ? <LabelPhoto onCapture={handlePhoto} retake={retake} /> : <CameraScanner onDetected={handleDetected} onManualEntry={goToManual} />}
         </Suspense>
         <button type="button" className="night-btn night-btn-wire" onClick={goToManual}>
           {photoMode ? 'Having trouble? Upload a photo instead' : "Can't scan? Enter code manually"}

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { PHOTO_CODE } from '../lib/captureStore';
+import { preferPhoneCamera } from '../lib/capturePath';
 import { normalizeCode } from '../lib/code';
-import { notePhotoChecked, noteRetake, RetakeError } from '../lib/retakes';
+import { forgetLocationAnswer } from '../lib/location';
+import { endScan, noteRetake, RetakeError } from '../lib/retakes';
 import type { LocationReading, VerificationResult, VerifyState } from '../lib/types';
 import { useVerificationService } from './useVerificationService';
 
@@ -83,13 +85,16 @@ export function useVerification() {
   const verifyPhoto = useCallback(
     (photo: Blob, location?: LocationReading) =>
       run(PHOTO_CODE, async () => {
-        // Retakes in a row are counted, so the scanner can offer the phone's own camera app.
         try {
           const result = await service.verifyImage(photo, location);
-          notePhotoChecked();
+          endScan();
+          forgetLocationAnswer('skipped');
+          // Every try was unclear: the next scan uses the phone's own camera, which focuses closer.
+          if (result.reason === 'no_clear_photo') preferPhoneCamera();
           return result;
         } catch (error) {
-          if (error instanceof RetakeError) noteRetake();
+          // Kept for the scan screen, which says what to change where the next photo is taken.
+          if (error instanceof RetakeError) noteRetake(error);
           throw error;
         }
       }),

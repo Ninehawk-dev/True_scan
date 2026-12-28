@@ -53,6 +53,8 @@ const MAX_PATCH_SHARE = 0.6;
 const GROUP_GAP = 0.5;
 /** The grids together fill a square; a strip this much longer than wide is one grid, or a label cut off. */
 const MAX_ASPECT = 1.5;
+/** Directions a patch's extent is measured in, evenly over half a turn. */
+const DIRECTIONS = Array.from({ length: 16 }, (_, k) => [Math.cos((k * Math.PI) / 16), Math.sin((k * Math.PI) / 16)] as const);
 
 export interface Box {
   x0: number;
@@ -65,7 +67,9 @@ export interface ColourLabel {
   guide: CodeGuide;
   /** Where the two grids are, in canvas px (absent unless both grids were found). */
   box?: Box;
-  /** Grid cell size in canvas px (0 unless both grids were found). */
+  /** The label's own size as an upright square in the same place: `box` grows when the label is turned, this doesn't. */
+  square?: Box;
+  /** Grid cell size in canvas px, whichever way the label is turned (0 unless both grids were found). */
   cellPx: number;
 }
 
@@ -139,6 +143,8 @@ interface Patch {
   by0: number;
   bx1: number;
   by1: number;
+  /** The patch's nearest and farthest square along each of DIRECTIONS, in squares. */
+  extent: Array<[number, number]>;
 }
 
 /** Coloured patches of the frame, on a map of BLOCK px squares. */
@@ -185,7 +191,7 @@ function colourPatches(data: Uint8ClampedArray, size: number): Patch[] {
     if (inPatch[start] !== 1) continue;
     inPatch[start] = 2;
     stack.push(start);
-    const patch: Patch = { blocks: 0, coloured: 0, samples: 0, paper: 0, ringSamples: 0, ringPaper: 0, hues: [0, 0, 0], bx0: n, by0: n, bx1: 0, by1: 0 };
+    const patch: Patch = { blocks: 0, coloured: 0, samples: 0, paper: 0, ringSamples: 0, ringPaper: 0, hues: [0, 0, 0], bx0: n, by0: n, bx1: 0, by1: 0, extent: DIRECTIONS.map(() => [Infinity, -Infinity]) };
     while (stack.length > 0) {
       const at = stack.pop() ?? 0;
       const row = Math.floor(at / n);
@@ -202,6 +208,12 @@ function colourPatches(data: Uint8ClampedArray, size: number): Patch[] {
       patch.by0 = Math.min(patch.by0, row);
       patch.bx1 = Math.max(patch.bx1, col + 1);
       patch.by1 = Math.max(patch.by1, row + 1);
+      DIRECTIONS.forEach(([dx, dy], k) => {
+        const along = col * dx + row * dy;
+        const reach = patch.extent[k]!;
+        if (along < reach[0]) reach[0] = along;
+        if (along > reach[1]) reach[1] = along;
+      });
       for (let dr = -1; dr <= 1; dr++) {
         for (let dc = -1; dc <= 1; dc++) {
           const r = row + dr;
@@ -256,6 +268,11 @@ function gridLike(patch: Patch): boolean {
 
 const boxOf = (p: Patch): Box => ({ x0: p.bx0 * BLOCK, y0: p.by0 * BLOCK, x1: p.bx1 * BLOCK, y1: p.by1 * BLOCK });
 const longSide = (b: Box) => Math.max(b.x1 - b.x0, b.y1 - b.y0);
+const squareAround = (b: Box, side: number): Box => {
+  const x0 = (b.x0 + b.x1 - side) / 2;
+  const y0 = (b.y0 + b.y1 - side) / 2;
+  return { x0, y0, x1: x0 + side, y1: y0 + side };
+};
 const gapBetween = (a: Box, b: Box) =>
   Math.max(0, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1), Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
 const union = (a: Box, b: Box): Box => ({
@@ -265,18 +282,34 @@ const union = (a: Box, b: Box): Box => ({
   y1: Math.max(a.y1, b.y1),
 });
 
+const joined = (a: Patch['extent'], b: Patch['extent']): Patch['extent'] =>
+  a.map(([low, high], k) => [Math.min(low, b[k]![0]), Math.max(high, b[k]![1])]);
+/**
+ * Side of the label's square, in canvas px. Its two grids reach opposite corners, so its longest extent in
+ * any direction is that square's diagonal, however the label is turned.
+ */
+const squareSide = (extent: Patch['extent']) => ((Math.max(...extent.map(([low, high]) => high - low)) + 1) * BLOCK) / Math.SQRT2;
+
+interface LabelGroup {
+  box: Box;
+  side: number;
+  patches: number;
+  grids: number;
+}
+
 /**
  * Grid-like patches grouped into labels: each group starts at its largest patch and takes in every
  * patch within a fraction of that patch's length. A grid can merge with the pattern beside it (a
  * colour printer lays grey down as speckled colour), so the grids aren't matched by size; what counts
  * is that two or more patches together make the label's square.
  */
-function labelGroups(solids: Patch[]): Array<{ box: Box; patches: number; grids: number }> {
+function labelGroups(solids: Patch[]): LabelGroup[] {
   const left = [...solids].sort((a, b) => b.blocks - a.blocks);
-  const groups: Array<{ box: Box; patches: number; grids: number }> = [];
+  const groups: LabelGroup[] = [];
   while (left.length > 0) {
     const seed = left.shift() as Patch;
     let box = boxOf(seed);
+    let extent = seed.extent;
     const reach = GROUP_GAP * longSide(box);
     let patches = 1;
     let grids = Number(gridLike(seed));
@@ -286,6 +319,7 @@ function labelGroups(solids: Patch[]): Array<{ box: Box; patches: number; grids:
         const other = left[i] as Patch;
         if (gapBetween(box, boxOf(other)) <= reach) {
           box = union(box, boxOf(other));
+          extent = joined(extent, other.extent);
           patches++;
           grids += Number(gridLike(other));
           left.splice(i, 1);
@@ -293,7 +327,7 @@ function labelGroups(solids: Patch[]): Array<{ box: Box; patches: number; grids:
         }
       }
     }
-    groups.push({ box, patches, grids });
+    groups.push({ box, side: squareSide(extent), patches, grids });
   }
   return groups;
 }
@@ -321,19 +355,14 @@ export function locateColourLabel(data: Uint8ClampedArray, size: number, cropPx:
   if (!best) return { guide: { kind: 'partial' }, cellPx: 0 };
 
   const box = best.box;
-  // The coloured cells of both grids span the label's square, 25.2 cells a side, at any position;
-  // turned 45 degrees the box is up to 1.4x larger, so a tilted label reads a little close.
-  const cellPx = longSide(box) / GRID_SPAN_CELLS;
-  if (!inside(box) || !square(box)) return { guide: { kind: 'partial' }, box, cellPx };
+  // The coloured cells of both grids span the label's square, 25.2 cells a side.
+  const cellPx = best.side / GRID_SPAN_CELLS;
+  const upright = squareAround(box, best.side);
+  if (!inside(box) || !square(box)) return { guide: { kind: 'partial' }, box, square: upright, cellPx };
 
   const cameraCell = cellPx * (cropPx / size);
   const codePx = Math.round(cameraCell * LABEL_CELLS);
-  if (cameraCell < MIN_CELL_PX) return { guide: { kind: 'too_far', codePx }, box, cellPx };
-  if (codePx > cropPx * MAX_LABEL_SHARE) return { guide: { kind: 'too_close', codePx }, box, cellPx };
-  return { guide: { kind: 'ok', codePx }, box, cellPx };
-}
-
-/** The same guide the DataMatrix check gives; `codePx` is the SecureCode's width in camera px. */
-export function assessColourGrids(data: Uint8ClampedArray, size: number, cropPx: number): CodeGuide {
-  return locateColourLabel(data, size, cropPx).guide;
+  if (cameraCell < MIN_CELL_PX) return { guide: { kind: 'too_far', codePx }, box, square: upright, cellPx };
+  if (codePx > cropPx * MAX_LABEL_SHARE) return { guide: { kind: 'too_close', codePx }, box, square: upright, cellPx };
+  return { guide: { kind: 'ok', codePx }, box, square: upright, cellPx };
 }

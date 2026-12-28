@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIN_CODE_PX, assessCodes, guideHint, longSide, toStagePercent, type DetectedCode } from './codeGuide';
+import { MIN_CODE_PX, assessCodes, boundsOf, longSide, toStagePercent, type DetectedCode } from './codeGuide';
 
 /** A landscape code `w`×`h` decode px with its top-left at (x, y). */
 const code = (text: string, x: number, y: number, w: number, h: number): DetectedCode => ({
@@ -32,7 +32,6 @@ describe('code guide', () => {
     // 200 decode px on a 640 canvas scaled from a 622 px crop ≈ 194 camera px.
     const guide = assessCodes([code('DAGT', 0, 0, 200, 90), code('C2KY', 250, 100, 90, 200)], 640, 622);
     expect(guide).toEqual({ kind: 'too_far', codePx: 194 });
-    expect(guideHint(guide)).toBe('Move closer to the SecureCode');
   });
 
   it('asks to move back when the SecureCode would overflow the frame', () => {
@@ -44,12 +43,23 @@ describe('code guide', () => {
     const guide = assessCodes([code('DAGT', 60, 60, 311, 138), code('C2KY', 400, 220, 138, 311)], 622, 622);
     expect(guide).toEqual({ kind: 'ok', codePx: 311 });
     expect(guide.kind === 'ok' && guide.codePx).toBeGreaterThanOrEqual(MIN_CODE_PX);
-    expect(guideHint(guide)).toBe('Hold steady — capturing');
   });
 
   it('maps decode-canvas positions onto the stage', () => {
     expect(toStagePercent(0, 640, 0.864)).toBeCloseTo(6.8);
     expect(toStagePercent(640, 640, 0.864)).toBeCloseTo(93.2);
     expect(toStagePercent(320, 640, 0.864)).toBeCloseTo(50);
+  });
+
+  it('follows the enlarged preview, which grows about its middle', () => {
+    expect(toStagePercent(320, 640, 0.864, 1.8)).toBeCloseTo(50);
+    expect(toStagePercent(420, 640, 0.864, 1.8)).toBeCloseTo(74.3);
+    // Searched, but outside the picture shown.
+    expect(toStagePercent(600, 640, 0.864, 1.8)).toBeGreaterThan(100);
+  });
+
+  it('puts one box round both codes', () => {
+    const corners = [...code('DAGT', 10, 20, 300, 130).corners, ...code('C2KY', 320, 90, 130, 300).corners];
+    expect(boundsOf(corners)).toEqual({ x0: 10, y0: 20, x1: 450, y1: 390 });
   });
 });

@@ -1,4 +1,4 @@
-import { takeCaptureNote } from '../lib/captureNote';
+import { noteCapture, takeCaptureNote } from '../lib/captureNote';
 import { preparePhoto } from '../lib/preparePhoto';
 import { clearQrLink, linkedQrToken } from '../lib/qrLink';
 import { RetakeError, scanSessionId } from '../lib/retakes';
@@ -35,7 +35,7 @@ export const REQUEST_TIMEOUT_MS = 60_000;
 const SERVICE_MESSAGE = 'The verification service had a problem. Please try again in a moment.';
 const TOO_LARGE_MESSAGE = 'That photo is too large to send. Take a new one with the camera.';
 const UNREADABLE_MESSAGE =
-  "We couldn't find the SecureCode in that photo. Fit the whole code inside the frame, hold steady and try again.";
+  "We couldn't find the SecureCode in that photo. Keep the whole code in the picture, and hold steady.";
 const UNOPENABLE_MESSAGE =
   "That photo couldn't be opened. Take a new photo of the SecureCode, or upload it as a JPEG or PNG.";
 
@@ -104,13 +104,13 @@ export function toOffer(raw: unknown): Offer | undefined {
 
 // The server's retake reason (backend scan_decision.py) → one thing to change for the next photo.
 const RETAKE_ADVICE: Record<RetakeReason, string> = {
-  label_not_found: "We couldn't find the label. Fit the whole label inside the frame.",
+  label_not_found: "We couldn't find the label. Keep the whole label in the picture.",
   photo_dark: "It's too dark. Move to brighter light, or turn on the torch.",
   photo_glare: 'There is glare on the label. Tilt the pack a little, or turn off the torch.',
   photo_far: 'The label is too small in the photo. Move a little closer.',
-  photo_soft: 'The photo is out of focus. Hold the phone about 10–15 cm away, wait until the label looks sharp, and keep it steady.',
-  photo_video: "The live video isn't clear enough for this check. Tap “Take the photo” to use your phone's camera.",
-  grids_unclear: "The label's squares aren't clear. Hold steady, in good light, about 10–15 cm away.",
+  photo_soft: 'The photo is out of focus. Hold the phone a little further away, wait until the label looks sharp, and keep it steady.',
+  photo_video: "That picture came from video, which isn't clear enough for this check. Take a new photo.",
+  grids_unclear: "The label's squares aren't clear. In good light, wait until the label looks sharp, and keep the phone steady.",
   colours_missing: "The label's colours didn't show. Try again in daylight, without the torch.",
   colours_unreadable: "The label's colours can't be read clearly. Hold the phone a little further away, in daylight, with no shadow on the label and no torch.",
   print_mismatch: 'Take one more photo, straight on and steady, in good light.',
@@ -138,7 +138,7 @@ export function retakeMessage(reasons: string[], reason?: RetakeReason): string 
   if (reason) return RETAKE_ADVICE[reason];
   const hints = reasons.map((flag) => RETAKE_HINTS[flag]).filter((hint): hint is string => Boolean(hint));
   const lead = hints.length > 0 ? `The photo couldn't be checked: ${hints.join(', ')}.` : "The photo couldn't be checked clearly.";
-  return `${lead} Try again in good light with the SecureCode filling the frame.`;
+  return `${lead} Try again in good light, with the whole SecureCode in the picture.`;
 }
 
 /** The retake request from the server → the error the scan screen shows, with which try this was. */
@@ -147,8 +147,7 @@ function toRetakeError(raw: JsonObject): RetakeError {
   const tryNo = count(raw.try);
   const maxTries = count(raw.max_tries);
   const advice = retakeMessage(strings(raw.retake_reasons), reason);
-  const message = tryNo !== undefined && maxTries !== undefined ? `Try ${tryNo + 1} of ${maxTries}. ${advice}` : advice;
-  return new RetakeError(message, { reason, tryNo, maxTries });
+  return new RetakeError(advice, { reason, tryNo, maxTries });
 }
 
 /**
@@ -310,11 +309,18 @@ export function createEngineVerificationService({
         form.append('lng', String(location.position.lng));
         form.append('accuracy_m', String(location.position.accuracyM));
       }
-      const response = await request('/api/verify', { method: 'POST', body: form }, VERIFY_TIMEOUT_MS);
+      // No answer: the note stays with this photo, which may be sent again.
+      const response = await request('/api/verify', { method: 'POST', body: form }, VERIFY_TIMEOUT_MS).catch((error: unknown) => {
+        noteCapture(note);
+        throw error;
+      });
       // The server looked at this photo and can't use it: a new photo is needed, not this one again.
       if (response.status === 422) throw new RetakeError(await unreadableMessage(response));
       if (response.status === 413) throw new RetakeError(TOO_LARGE_MESSAGE);
-      if (!response.ok) throw new Error(SERVICE_MESSAGE);
+      if (!response.ok) {
+        noteCapture(note);
+        throw new Error(SERVICE_MESSAGE);
+      }
       // A retake request throws here, keeping the QR link for the next photo of the same scan.
       const result = toVerificationResult(await response.json());
       clearQrLink();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { locationForScan, locationPermission, skipLocation, startLocationFix } from './location';
+import { forgetLocationAnswer, locationForScan, locationPermission, locationSettled, skipLocation, startLocationFix } from './location';
 
 const originalGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
 const originalPermissions = Object.getOwnPropertyDescriptor(navigator, 'permissions');
@@ -35,6 +35,8 @@ function stubGps(outcome: Outcome, permission: PermissionState | 'throws' = 'pro
 }
 
 afterEach(() => {
+  forgetLocationAnswer('shared');
+  forgetLocationAnswer('skipped');
   for (const [name, descriptor] of [['geolocation', originalGeolocation], ['permissions', originalPermissions]] as const) {
     if (descriptor) Object.defineProperty(navigator, name, descriptor);
     else Reflect.deleteProperty(navigator, name);
@@ -81,9 +83,27 @@ describe('location, asked on every scan', () => {
     skipLocation();
     expect(await locationForScan(200)).toEqual({ status: 'declined' });
     expect(prompts()).toBe(0);
-    // The skip was used up by that scan: the next one reads the position again.
+    // Another photo of the same scan: the browser's question must not open over the check.
+    expect(await locationForScan(200)).toEqual({ status: 'declined' });
+    expect(prompts()).toBe(0);
+    // That scan has its answer: the next one reads the position again.
+    forgetLocationAnswer('skipped');
     expect((await locationForScan(200)).status).toBe('shared');
     expect(prompts()).toBe(1);
+  });
+
+  it("is settled, so a tap may open the phone's camera, only when nothing is left to ask", async () => {
+    stubGps('denied', 'prompt');
+    await locationPermission();
+    expect(locationSettled()).toBe(false);
+    await startLocationFix();
+    expect(locationSettled()).toBe(false);
+    skipLocation();
+    expect(locationSettled()).toBe(true);
+    forgetLocationAnswer('skipped');
+    stubGps('success', 'granted');
+    await locationPermission();
+    expect(locationSettled()).toBe(true);
   });
 
   it('stops waiting for a position that is slow to come and reports a timeout', async () => {

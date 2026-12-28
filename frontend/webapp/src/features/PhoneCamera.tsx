@@ -2,12 +2,18 @@ import { Camera } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { noteCapture } from '../lib/captureNote';
 import { prepareLabelPhoto } from '../lib/labelCrop';
-import { onPhonePhoto, openPhoneCamera } from '../lib/phoneCamera';
+import { isPhone, onPhonePhoto, openPhoneCamera, photoWasLost } from '../lib/phoneCamera';
+import type { RetakeHint } from '../lib/retakes';
+import { RetakeNote } from './RetakeNote';
 import { ScanReticle } from './ScanReticle';
 
 interface PhoneCameraProps {
   /** Called with the photo to verify, cut to the SecureCode. */
   onCapture: (photo: Blob) => void;
+  /** Set when the last photo of this scan was sent back: what to change this time. */
+  retake?: RetakeHint | null;
+  /** Why this screen took the live scanner's place, when it did. */
+  notice?: string;
 }
 
 const TIPS = [
@@ -15,37 +21,52 @@ const TIPS = [
   'Tap it on the screen to focus, then hold still.',
   'Use good light, with no shadow from your hand or phone.',
 ];
+const LOST = "The last photo didn't reach this page. Please take it again.";
 
-/** The scan page on an iPhone: one big button for the phone's own camera, and how the photo should look. */
-export function PhoneCamera({ onCapture }: PhoneCameraProps) {
+/** The scan page where the phone's own camera takes the photo: one big button, and how the photo should look. */
+export function PhoneCamera({ onCapture, retake, notice }: PhoneCameraProps) {
   const [checking, setChecking] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(() => (photoWasLost() ? LOST : null));
+  const [phone] = useState(isPhone);
   const onCaptureRef = useRef(onCapture);
+  const shown = useRef(false);
 
   useEffect(() => {
     onCaptureRef.current = onCapture;
   });
 
-  useEffect(
-    () =>
-      onPhonePhoto((photo) => {
-        setChecking(true);
-        setProblem(null);
-        noteCapture('path=app');
-        void prepareLabelPhoto(photo, { otherwise: 'whole' }).then((prepared) => {
-          if (prepared.kind === 'photo') {
-            onCaptureRef.current(prepared.photo);
-            return;
-          }
-          setProblem(prepared.hint);
-          setChecking(false);
-        });
-      }),
-    [],
-  );
+  useEffect(() => {
+    shown.current = true;
+    const stop = onPhonePhoto((photo) => {
+      setChecking(true);
+      setProblem(null);
+      noteCapture(isPhone() ? 'path=app' : 'path=upload');
+      void prepareLabelPhoto(photo, { otherwise: 'whole' }).then((prepared) => {
+        // The shopper left while the photo was being read: it must not pull them back.
+        if (!shown.current) return;
+        if (prepared.kind === 'photo') {
+          onCaptureRef.current(prepared.photo);
+          return;
+        }
+        setProblem(prepared.hint);
+        setChecking(false);
+      });
+    });
+    return () => {
+      shown.current = false;
+      stop();
+    };
+  }, []);
 
+  const open = phone ? 'Open the camera' : 'Choose a photo';
   return (
     <div>
+      {notice && !problem && (
+        <p role="note" className="mb-3 text-[0.84rem] text-ink">
+          {notice}
+        </p>
+      )}
+      {retake && <RetakeNote hint={retake} />}
       <button
         type="button"
         onClick={openPhoneCamera}
@@ -65,17 +86,19 @@ export function PhoneCamera({ onCapture }: PhoneCameraProps) {
         </span>
         <span className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brass px-4 py-3.5 text-[0.95rem] font-semibold text-brass-ink">
           <Camera size={18} aria-hidden="true" />
-          {checking ? 'Checking the photo…' : problem ? 'Take it again' : 'Open the camera'}
+          {checking ? 'Checking the photo…' : problem && phone ? 'Take it again' : open}
         </span>
       </button>
       <p role="status" className="mt-3 text-center text-[0.9rem] font-semibold text-ink empty:hidden">
         {problem}
       </p>
-      <ul className="mt-3 list-disc space-y-1.5 pl-5 text-[0.8rem] text-muted">
-        {TIPS.map((tip) => (
-          <li key={tip}>{tip}</li>
-        ))}
-      </ul>
+      {!retake && (
+        <ul className="mt-3 list-disc space-y-1.5 pl-5 text-[0.8rem] text-muted">
+          {TIPS.map((tip) => (
+            <li key={tip}>{tip}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

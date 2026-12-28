@@ -53,6 +53,6 @@ describe('the alert says why, in words that never call the product fake', () => 
 
   it('asks for daylight and a steady phone when no clear photo was had', () => {
     const page = show(notConfirmed('no_clear_photo'));
-    expect(page.getByText(/daylight, holding the phone steady about 10–15 cm/)).toBeInTheDocument();
+    expect(page.getByText(/daylight, holding the phone steady until the label looks sharp/)).toBeInTheDocument();
   });
 });

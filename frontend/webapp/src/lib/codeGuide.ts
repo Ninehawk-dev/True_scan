@@ -1,3 +1,5 @@
+import type { Box } from './colourGuide';
+
 /** A DataMatrix found in a frame, with its corners in decode-canvas pixels. */
 export interface DetectedCode {
   text: string;
@@ -52,22 +54,17 @@ export function assessCodes(codes: DetectedCode[], decodePx: number, cropPx: num
   return { kind: 'ok', codePx };
 }
 
-export function guideHint(guide: CodeGuide): string {
-  switch (guide.kind) {
-    case 'none':
-      return 'Point the camera at the SecureCode';
-    case 'partial':
-      return 'Fit the whole SecureCode inside the frame';
-    case 'too_far':
-      return 'Move closer to the SecureCode';
-    case 'too_close':
-      return 'Move back a little';
-    case 'ok':
-      return 'Hold steady — capturing';
-  }
+/** The upright box round some points. */
+export function boundsOf(points: DetectedCode['corners']): Box {
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
 }
 
-/** Decode-canvas point → percentage position on the stage, where the capture covers the central `cropShare`. */
-export function toStagePercent(value: number, decodePx: number, cropShare: number): number {
-  return ((1 - cropShare) / 2 + (value / decodePx) * cropShare) * 100;
+/**
+ * Decode-canvas point → percentage position on the picture shown, where the canvas covers the central
+ * `cropShare` and the preview is enlarged `enlarge` times about its middle.
+ */
+export function toStagePercent(value: number, decodePx: number, cropShare: number, enlarge = 1): number {
+  return 50 + (value / decodePx - 0.5) * cropShare * enlarge * 100;
 }

@@ -1,69 +1,82 @@
-import { Camera, CameraOff, Flashlight, FlashlightOff, ImageUp, Smartphone } from 'lucide-react';
+import { Camera, Flashlight, FlashlightOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from '../components/ui/Button';
-import { runBracket, TORCH_SETTLE_MS, type BracketCamera, type Reading } from '../lib/bracket';
+import { AIM_HINT, FOCUS_FLOOR, NEW_GATE, nextGate, type Gate, type Look } from '../lib/aimGate';
+import { followBox, NO_BOX } from '../lib/boxTrack';
+import { DARK, runBracket, TORCH_SETTLE_MS, type BracketCamera, type Reading } from '../lib/bracket';
 import { noteCapture } from '../lib/captureNote';
 import {
   applyControl,
   cameraControls,
   canFocus,
-  choosePath,
-  chooseZoom,
   currentZoom,
-  needsCameraApp,
+  isRealPhoto,
+  lensNumber,
   openBackCamera,
   setTorch,
-  streamSize,
   takeStill,
-  type CapturePath,
+  type LiveProblem,
 } from '../lib/capturePath';
-import { assessCodes, guideHint, toStagePercent, type CodeGuide, type DetectedCode } from '../lib/codeGuide';
+import { assessCodes, boundsOf, toStagePercent } from '../lib/codeGuide';
 import { createCodeReader, type CodeReader, type ReaderState } from '../lib/codeReader';
-import { assessColourGrids, locateColourLabel } from '../lib/colourGuide';
+import { locateColourLabel, type Box } from '../lib/colourGuide';
 import { cx } from '../lib/cx';
-import { glareShare, prepareLabelPhoto, type PreparedPhoto, type Square } from '../lib/labelCrop';
+import { glareShare, MAX_GLARE_SHARE, prepareLabelPhoto, type PreparedPhoto, type Square } from '../lib/labelCrop';
 import { boxBrightness, labelSharpness } from '../lib/labelSharpness';
-import { retakesSoFar, TRIES_BEFORE_CAMERA_APP } from '../lib/retakes';
+import { isIPhone } from '../lib/phoneCamera';
+import type { RetakeHint } from '../lib/retakes';
+import { CodeBox } from './CodeBox';
+import { RetakeNote } from './RetakeNote';
 import { ScanReticle } from './ScanReticle';
 
-// Capture only happens when the SecureCode is found at a usable size (a classic one by its two
-// DataMatrix codes, a colour-matrix one by its grids' colours), and the frame is also bright,
-// steady and sharp for LOCK_MS. The sharpest frame of a burst is uploaded after re-checking that
-// the SecureCode is still in it.
+// The live scanner, for phones whose browser can take a real photo (lib/capturePath.ts, `captureMode`).
+// A box shows that the SecureCode is found, one line says what to change, and when the size, the light and
+// the focus are right (lib/aimGate.ts) the photo is taken. What is sent is the camera's own still photo,
+// never a video frame. When this phone can't give one, the screen hands over to the phone's own camera
+// (onUnavailable).
+//
+// The picture on the screen is enlarged, the camera's is not: a small label looks as large as if the phone
+// were held close, while it stays where the lens can focus.
 //
 // The page is kept light for older phones: the video is scaled down on the GPU (canvases without
-// willReadFrequently, so a 4K frame is never copied to the CPU), only small buffers are read back,
+// willReadFrequently, so a frame is never copied to the CPU whole), only small buffers are read back,
 // the checks run about 10 times a second rather than on every animation frame, and zxing runs in
 // a Web Worker.
 const QUALITY = { brightMin: 55, brightMax: 235, overexposedMax: 0.1, sharpMin: 25, motionMax: 6 };
 /** Let exposure and focus settle, and give the shopper time to aim, before auto-capture. */
 const WARM_UP_MS = 1000;
-/** How long every check must pass without a break. Time, not frames: frame rates vary by phone. */
-const LOCK_MS = 800;
+/** The same, when the screen shows what to change this time: long enough to read it. */
+const READ_ADVICE_MS = 2500;
 /** How often the frame's light, sharpness and steadiness are checked. */
 const QUALITY_EVERY_MS = 100;
 /** Motion is measured per camera frame at this rate, whatever the time between checks. */
 const FRAME_MS = 1000 / 30;
-/** How often to look for the SecureCode, and how long a result counts as current. */
+/** How often to look for the SecureCode. */
 const DETECT_EVERY_MS = 200;
-const DETECTION_FRESH_MS = 700;
 /**
  * While colour grids are in view, the DataMatrix search runs on every n-th look only: a classic
  * label's DataMatrix modules are printed in dark colours, so the colour guide alone could take one
  * for colour grids. Found DataMatrix codes always win.
  */
 const CLASSIC_CHECK_EVERY = 3;
-const BURST = 3;
-/** After a tap on the shutter, wait at most this long for the shake to settle. */
+/** After a tap on the camera button, wait at most this long for the shake to settle. */
 const SETTLE_MS = 1500;
 /** A still is cut wider than the frame by this much: its field of view may differ a little from the video's. */
 const STILL_ROOM = 1.25;
 const ANALYSIS_PX = 180;
 const DECODE_PX = 640;
-/** The reticle covers this share of the square stage; the upload adds padding around it. */
-const RETICLE_SHARE = 0.72;
-const CROP_PADDING = 0.2;
-const CROP_SHARE = Math.min(RETICLE_SHARE * (1 + CROP_PADDING), 1);
+/** This share of the picture's short side is searched and measured (the focus floor was read on it). */
+const CROP_SHARE = 0.864;
+/** The aim gate counts a cell's size in a video this wide; other streams are converted. */
+const STREAM_LONG_PX = 1920;
+/** The preview is enlarged until a SecureCode at the right distance is this share of it. */
+const LABEL_SHARE = 0.34;
+/** That SecureCode's width in a STREAM_LONG_PX video: 27.2 cells of 7.5 px. */
+const LABEL_PX = 204;
+const MAX_ENLARGE = 3;
+/** The box is drawn this share of the grids' size outside them: they have a border of their own. */
+const BOX_ROOM = 0.06;
+/** The SecureCode must be this far inside the picture, in percent of it. */
+const EDGE = 1;
 
 const TOOL_BUTTON =
   'grid h-[46px] w-[46px] place-items-center rounded-full border border-line-strong bg-panel text-ink hover:border-ink disabled:cursor-not-allowed disabled:opacity-40';
@@ -73,15 +86,25 @@ const MEASURE_LOOKS = 3;
 const MEASURE_GAP_MS = 100;
 /** A colour label seen this recently counts as in view when the photo is taken. */
 const COLOUR_FRESH_MS = 1500;
-const USE_CAMERA_HINT = 'SecureCode found — tap “Take the photo”';
+/** Back on the page after a call or another app: the time given to the camera to come back by itself. */
+const RETURN_CHECK_MS = 600;
+/** Colours the server couldn't read or found pale: its advice is daylight and no torch, so none is tried. */
+const NO_TORCH_AFTER: ReadonlySet<string> = new Set(['colours_missing', 'colours_unreadable', 'photo_glare']);
 
 type CaptureStatus =
   | { kind: 'starting' }
   | { kind: 'aiming' }
   | { kind: 'tuning' }
   | { kind: 'capturing' }
-  | { kind: 'denied' }
-  | { kind: 'unavailable'; reason: string };
+  | { kind: 'checking' };
+
+/** The line on the picture for each step but aiming, which says what to do next. */
+const STEP: Record<Exclude<CaptureStatus['kind'], 'aiming'>, string> = {
+  starting: 'Starting camera…',
+  tuning: 'Finding the best light, hold still',
+  capturing: 'Taking the photo, hold still',
+  checking: 'Checking the photo…',
+};
 
 // One reader for the page's life: the worker and its wasm load once, not on every scan.
 let sharedReader: CodeReader | null = null;
@@ -101,11 +124,41 @@ function codeReader(): CodeReader {
   return sharedReader;
 }
 
+/** How the video is shown and measured, from its size. */
+interface View {
+  /** The preview is this much larger than the video fitted to the screen. */
+  enlarge: number;
+  /** Canvas px to px of a STREAM_LONG_PX video. */
+  toStreamPx: number;
+  /** Side of the searched square, in video px. */
+  cropPx: number;
+}
+
+function viewOf(video: HTMLVideoElement): View {
+  const long = Math.max(video.videoWidth, video.videoHeight) || STREAM_LONG_PX;
+  const short = Math.min(video.videoWidth, video.videoHeight) || long;
+  const cropPx = short * CROP_SHARE;
+  const labelPx = LABEL_PX * (long / STREAM_LONG_PX);
+  return {
+    enlarge: Math.min(Math.max((LABEL_SHARE * short) / labelPx, 1), MAX_ENLARGE),
+    toStreamPx: (cropPx / DECODE_PX) * (STREAM_LONG_PX / long),
+    cropPx,
+  };
+}
+
+const mapBox = (box: Box, map: (value: number) => number): Box => ({ x0: map(box.x0), y0: map(box.y0), x1: map(box.x1), y1: map(box.y1) });
+
+function grown(box: Box, share: number): Box {
+  const room = Math.max(box.x1 - box.x0, box.y1 - box.y0) * share;
+  return { x0: box.x0 - room, y0: box.y0 - room, x1: box.x1 + room, y1: box.y1 + room };
+}
+
 interface FrameAssessment {
-  guide: CodeGuide;
-  codes: DetectedCode[];
-  /** The SecureCode in view is a colour-matrix one (red/green/blue grids, no DataMatrix). */
-  colour: boolean;
+  look: Look;
+  /** Where the SecureCode is, in percent of the picture shown. */
+  box: Box | null;
+  /** Mean brightness of a colour label's grids. */
+  brightness: number | null;
 }
 
 /**
@@ -113,19 +166,36 @@ interface FrameAssessment {
  * colours. The colour guide runs first (cheap, on this thread); the DataMatrix search is skipped
  * while colour grids are in view, unless `checkClassic`. The frame's pixels go to the worker.
  */
-async function assessFrame(image: ImageData, cropPx: number, checkClassic: boolean): Promise<FrameAssessment> {
-  const colourGuide = assessColourGrids(image.data, DECODE_PX, cropPx);
-  const colourSeen = colourGuide.kind !== 'none';
-  if (colourSeen && !checkClassic) return { guide: colourGuide, codes: [], colour: true };
-  const codes = readerState === 'ready' ? await codeReader().find(image).catch(() => []) : [];
-  const guide = assessCodes(codes, DECODE_PX, cropPx);
-  if (guide.kind !== 'none') return { guide, codes, colour: false };
-  return { guide: colourGuide, codes, colour: colourSeen };
-}
+async function assessFrame(image: ImageData, view: View, frame: FrameReading, checkClassic: boolean): Promise<FrameAssessment> {
+  const { data } = image;
+  const found = locateColourLabel(data, DECODE_PX, view.cropPx);
+  const moving = frame.motion > QUALITY.motionMax;
+  const onScreen = (box: Box) => mapBox(box, (value) => toStagePercent(value, DECODE_PX, CROP_SHARE, view.enlarge));
+  const inView = (box: Box) => Math.min(box.x0, box.y0) >= EDGE && Math.max(box.x1, box.y1) <= 100 - EDGE;
 
-/** Codes compared at a few pixels' grain, so the outline only re-renders when it visibly moves. */
-function codesKey(codes: DetectedCode[]): string {
-  return codes.map((code) => code.text + code.corners.map((p) => `${Math.round(p.x / 4)},${Math.round(p.y / 4)}`).join(';')).join('|');
+  const colour = (): FrameAssessment => {
+    const { guide, box, square, cellPx } = found;
+    if (guide.kind === 'none') return { look: { kind: 'none' }, box: null, brightness: null };
+    const shown = box ? onScreen(grown(box, BOX_ROOM)) : null;
+    if (guide.kind === 'partial' || !box || !square || !inView(onScreen(box))) return { look: { kind: 'partial' }, box: shown, brightness: null };
+    const brightness = boxBrightness(data, DECODE_PX, square);
+    const light = brightness < QUALITY.brightMin ? 'dark' : glareShare(data, DECODE_PX, box) > MAX_GLARE_SHARE ? 'glare' : 'ok';
+    const sharpness = labelSharpness(data, DECODE_PX, square);
+    return { look: { kind: 'colour', cellPx: cellPx * view.toStreamPx, sharpness, moving, light }, box: shown, brightness };
+  };
+
+  // Measured before the search: the search takes the frame's pixels to its own thread, and none are left here.
+  const asColour = colour();
+  if (found.guide.kind !== 'none' && !checkClassic) return asColour;
+  const codes = readerState === 'ready' ? await codeReader().find(image).catch(() => []) : [];
+  const guide = assessCodes(codes, DECODE_PX, view.cropPx);
+  if (guide.kind === 'none') return asColour;
+  const bounds = boundsOf(codes.flatMap((code) => code.corners));
+  const box = onScreen(grown(bounds, BOX_ROOM));
+  if (guide.kind === 'partial' || !inView(onScreen(bounds))) return { look: { kind: 'partial' }, box, brightness: null };
+  const burnt = frame.brightness > QUALITY.brightMax || frame.overexposed > QUALITY.overexposedMax;
+  const light = frame.brightness < QUALITY.brightMin ? 'dark' : burnt ? 'glare' : 'ok';
+  return { look: { kind: 'classic', size: guide.kind, sharp: frame.sharpness >= QUALITY.sharpMin, moving, light }, box, brightness: null };
 }
 
 interface FrameReading {
@@ -182,17 +252,7 @@ function readFrame(ctx: CanvasRenderingContext2D, previous: Float32Array | null,
   };
 }
 
-function qualityHint(frame: FrameReading): string | null {
-  if (frame.motion > QUALITY.motionMax) return 'Hold steady';
-  if (frame.sharpness < QUALITY.sharpMin) return 'Focusing — hold still';
-  if (frame.brightness < QUALITY.brightMin) return 'Too dark — find more light';
-  if (frame.brightness > QUALITY.brightMax || frame.overexposed > QUALITY.overexposedMax) {
-    return 'Glare on the label — tilt it away from the light';
-  }
-  return null;
-}
-
-/** The square of video under the reticle (the stage is square and uses object-cover). */
+/** The middle square of video that is searched (the picture is square and uses object-cover). */
 function cropUnderReticle(video: HTMLVideoElement) {
   const side = Math.min(video.videoWidth, video.videoHeight) * CROP_SHARE;
   return { sx: (video.videoWidth - side) / 2, sy: (video.videoHeight - side) / 2, side };
@@ -212,30 +272,12 @@ function reticleInStill(video: HTMLVideoElement): (width: number, height: number
   };
 }
 
-/** Waits (up to SETTLE_MS) until the picture is steady for two checks in a row. */
-async function settle(video: HTMLVideoElement, ctx: CanvasRenderingContext2D): Promise<void> {
-  const until = performance.now() + SETTLE_MS;
-  let previous: Float32Array | null = null;
-  let previousAt = 0;
-  let steady = 0;
-  while (performance.now() < until && steady < 2) {
-    const { sx, sy, side } = cropUnderReticle(video);
-    ctx.drawImage(video, sx, sy, side, side, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
-    const now = performance.now();
-    const reading = readFrame(ctx, previous, previous ? now - previousAt : FRAME_MS);
-    steady = previous && reading.motion <= QUALITY.motionMax ? steady + 1 : 0;
-    previous = reading.gray;
-    previousAt = now;
-    await new Promise((resolve) => setTimeout(resolve, QUALITY_EVERY_MS));
-  }
-}
-
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** The colour label as the video shows it now: the sharpest of a few looks, or null when it isn't in view. */
-async function measureLabel(video: HTMLVideoElement, ctx: CanvasRenderingContext2D): Promise<Reading | null> {
+async function measureLabel(video: HTMLVideoElement, ctx: CanvasRenderingContext2D, looks = MEASURE_LOOKS): Promise<Reading | null> {
   let best: Reading | null = null;
-  for (let look = 0; look < MEASURE_LOOKS; look++) {
+  for (let look = 0; look < looks; look++) {
     if (look > 0) await pause(MEASURE_GAP_MS);
     const { sx, sy, side } = cropUnderReticle(video);
     ctx.drawImage(video, sx, sy, side, side, 0, 0, DECODE_PX, DECODE_PX);
@@ -243,8 +285,8 @@ async function measureLabel(video: HTMLVideoElement, ctx: CanvasRenderingContext
     const found = locateColourLabel(data, DECODE_PX, side);
     if (!found.box) continue;
     const reading: Reading = {
-      sharpness: labelSharpness(data, DECODE_PX, found.box),
-      brightness: boxBrightness(data, DECODE_PX, found.box),
+      sharpness: labelSharpness(data, DECODE_PX, found.square ?? found.box),
+      brightness: boxBrightness(data, DECODE_PX, found.square ?? found.box),
       glare: glareShare(data, DECODE_PX, found.box),
       cellPx: found.cellPx * (side / DECODE_PX),
       share: Math.max(found.box.x1 - found.box.x0, found.box.y1 - found.box.y0) / DECODE_PX,
@@ -265,38 +307,69 @@ function makeCanvas(size: number) {
   return { canvas, ctx: canvas.getContext('2d') };
 }
 
-interface LabelCaptureProps {
-  /** Called once with the photo to verify: the sharpest burst frame, or an uploaded file. */
-  onCapture: (photo: Blob) => void;
+/** Waits (up to SETTLE_MS) until the picture is steady, and a colour label in it sharp, twice in a row. */
+async function settle(video: HTMLVideoElement, colour: boolean): Promise<void> {
+  const { ctx } = makeCanvas(ANALYSIS_PX);
+  const labelCtx = colour ? makeCanvas(DECODE_PX).ctx : null;
+  if (!ctx) return;
+  const until = performance.now() + SETTLE_MS;
+  let previous: Float32Array | null = null;
+  let previousAt = 0;
+  let steady = 0;
+  while (performance.now() < until && steady < 2) {
+    const { sx, sy, side } = cropUnderReticle(video);
+    ctx.drawImage(video, sx, sy, side, side, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
+    const now = performance.now();
+    const reading = readFrame(ctx, previous, previous ? now - previousAt : FRAME_MS);
+    const still = previous !== null && reading.motion <= QUALITY.motionMax;
+    const label = still && labelCtx ? await measureLabel(video, labelCtx, 1) : null;
+    steady = still && (!labelCtx || (label !== null && label.sharpness >= FOCUS_FLOOR)) ? steady + 1 : 0;
+    previous = reading.gray;
+    previousAt = now;
+    await pause(QUALITY_EVERY_MS);
+  }
 }
 
+interface LabelCaptureProps {
+  /** Called once with the photo to verify, cut to the SecureCode. */
+  onCapture: (photo: Blob) => void;
+  /** This phone can't take the photo here: the phone's own camera has to. */
+  onUnavailable: (problem: LiveProblem) => void;
+  /** Set when the last photo of this scan was sent back: what to change this time. */
+  retake?: RetakeHint | null;
+}
+
+const isGone = (track: MediaStreamTrack | undefined) => !track || track.readyState === 'ended' || track.muted;
+
 /** Photographs the printed SecureCode for the engine, which checks the print itself. */
-export function LabelCapture({ onCapture }: LabelCaptureProps) {
+export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraAppRef = useRef<HTMLInputElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const pathRef = useRef<CapturePath>(choosePath());
   const aimingRef = useRef(false);
   const torchOnRef = useRef(false);
-  /** When a colour label was last seen in the live view. */
-  const colourSeenAtRef = useRef(-Infinity);
-  const resumeRef = useRef<() => void>(() => undefined);
+  /** The page was hidden while a photo was being taken: a photo that failed then says nothing about the phone. */
+  const wentAwayRef = useRef(false);
+  /** The colour label as last seen in the live view. */
+  const colourRef = useRef<{ at: number; look: Extract<Look, { kind: 'colour' }>; brightness: number } | null>(null);
+  const gateRef = useRef<Gate>(NEW_GATE);
+  /** Goes back to aiming, with something to say first when the photo just taken was no use. */
+  const resumeRef = useRef<(notice?: string) => void>(() => undefined);
   const onCaptureRef = useRef(onCapture);
+  const onUnavailableRef = useRef(onUnavailable);
   const [status, setStatus] = useState<CaptureStatus>({ kind: 'starting' });
   const [decoder, setDecoder] = useState<ReaderState>(readerState);
-  const [hint, setHint] = useState('Point the camera at the SecureCode');
-  const [progress, setProgress] = useState(0);
-  const [codes, setCodes] = useState<DetectedCode[]>([]);
+  const [hint, setHint] = useState(AIM_HINT.searching);
+  const [box, setBox] = useState<Box | null>(null);
+  const [ready, setReady] = useState(false);
+  const [enlarge, setEnlarge] = useState(1);
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  /** After retakes in a row, the phone's own camera app is put forward: it focuses closer and has a flash. */
-  const [cameraAppFirst] = useState(() => retakesSoFar() >= TRIES_BEFORE_CAMERA_APP);
-  /** This browser gives only video, so a colour label's photo has to come from the phone's own camera. */
-  const [videoOnly, setVideoOnly] = useState(() => choosePath() === 'frame');
+  const warmUpMs = retake ? READ_ADVICE_MS : WARM_UP_MS;
+  const tryTorch = !NO_TORCH_AFTER.has(retake?.reason ?? '');
 
   useEffect(() => {
     onCaptureRef.current = onCapture;
+    onUnavailableRef.current = onUnavailable;
   });
 
   useEffect(() => {
@@ -320,167 +393,86 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       onCaptureRef.current(prepared.photo);
       return;
     }
-    setHint(prepared.hint);
-    resumeRef.current();
+    resumeRef.current(prepared.hint);
   }, []);
 
-  /** `manual`: the shopper tapped the shutter, so the photo is sent even if the SecureCode wasn't recognised. */
+  /** `manual`: the shopper tapped the button, so the photo is sent even if the SecureCode wasn't recognised. */
   const capture = useCallback(
     async (manual: boolean) => {
       const video = videoRef.current;
-      if (!video || !video.videoWidth) return;
-      aimingRef.current = false;
       const track = streamRef.current?.getVideoTracks()[0];
+      if (!video || !video.videoWidth || !track) return;
+      aimingRef.current = false;
+      wentAwayRef.current = false;
       const userTorch = torchOnRef.current;
-      let note = `path=${pathRef.current} ${manual ? 'tap' : 'auto'}`;
       let usedTorch = userTorch;
+      const lens = lensNumber(track);
+      const iphone = isIPhone();
+      const { state } = gateRef.current;
       // The colour label was on the live video just now, so the photo should show it too.
-      const colourSeen = performance.now() - colourSeenAtRef.current <= COLOUR_FRESH_MS;
-      if (needsCameraApp(pathRef.current, colourSeen)) {
-        send({ kind: 'retake', hint: USE_CAMERA_HINT });
-        return;
-      }
+      const seen = colourRef.current && performance.now() - colourRef.current.at <= COLOUR_FRESH_MS ? colourRef.current : null;
+      const colourSeen = seen !== null;
+      let note = `path=still ${manual ? 'tap' : 'auto'} phone=${iphone ? 'ios' : 'android'}${lens === null ? '' : ` lens=${lens}`} gate=${state}`;
+      if (seen) note += ` cell=${seen.look.cellPx.toFixed(1)} sharp=${seen.look.sharpness.toFixed(2)} light=${Math.round(seen.brightness)}`;
 
-      // A colour label: try the other light and another zoom on the live video, keep the best, then
-      // take one photo under it. (A classic label is read by its DataMatrix codes and needs none of this.)
-      const tuneCtx = makeCanvas(DECODE_PX).ctx;
-      if (track && tuneCtx && colourSeen) {
+      // A dark colour label: try the torch on the live video, keep the better light, then take one photo
+      // under it. In good light it is left alone: a torch washes the colours out. (Never on an iPhone,
+      // which may switch it off for the photo.)
+      const tuneCtx = seen && seen.brightness < DARK && tryTorch && !userTorch && !iphone ? makeCanvas(DECODE_PX).ctx : null;
+      if (tuneCtx) {
         setStatus({ kind: 'tuning' });
-        const controls = cameraControls(track);
         const camera: BracketCamera = {
           measure: () => measureLabel(video, tuneCtx),
           wait: pause,
-          setTorch: controls.torch ? (on) => setTorch(track, on) : undefined,
-          // A camera still keeps the zoom only as a crop of the same sensor, so zoom is tried on the frame path only.
-          setZoom: pathRef.current === 'frame' && controls.zoom ? (zoom) => applyControl(track, { zoom }) : undefined,
+          setTorch: cameraControls(track).torch ? (on) => setTorch(track, on) : undefined,
         };
-        const chosen = await runBracket(camera, {
-          torch: userTorch,
-          zoom: currentZoom(track),
-          zoomMax: controls.zoom?.max,
-          zoomMin: controls.zoom?.min,
-        });
+        const chosen = await runBracket(camera, { torch: userTorch, zoom: currentZoom(track) });
         note += ` ${chosen.note}`;
         usedTorch = chosen.torch;
       }
       setStatus({ kind: 'capturing' });
       noteCapture(note);
-      // The torch the bracket chose is for this photo only; afterwards the shopper's own setting is back.
-      const restoreTorch = () => {
-        if (track && usedTorch !== userTorch) {
-          usedTorch = userTorch;
-          void setTorch(track, userTorch);
-        }
-      };
+      // A tap shakes the phone and a change of light makes the lens focus again: the photo waits for both.
+      if (manual || tuneCtx) await settle(video, colourSeen);
 
-      // Path A: the camera's own still photo, cut to what was under the frame if no colour label is found.
-      if (pathRef.current === 'still' && track) {
-        const still = await takeStill(track);
-        if (still) {
-          let prepared = await prepareLabelPhoto(still, { otherwise: reticleInStill(video) });
-          if (colourSeen && prepared.kind === 'photo' && !prepared.colour) {
-            // The video showed the label but the photo doesn't: light or focus was still moving when
-            // it was taken. Another photo after a pause costs a second; sending this one costs a try.
-            await pause(TORCH_SETTLE_MS);
-            const again = await takeStill(track);
-            noteCapture(`${note} still=again`);
-            if (again) {
-              const second = await prepareLabelPhoto(again, { otherwise: reticleInStill(video) });
-              if (second.kind !== 'photo' || second.colour) prepared = second;
-            }
+      // The camera's own still photo, cut to what was under the frame if no colour label is found.
+      const taken = await takeStill(track);
+      const still = taken && (await isRealPhoto(taken, track)) ? taken : null;
+      // The shopper left the screen while the photo was being taken: it must not pull them back.
+      if (!streamRef.current) return;
+      let prepared: PreparedPhoto | null = null;
+      if (still) {
+        setStatus({ kind: 'checking' });
+        prepared = await prepareLabelPhoto(still, { otherwise: reticleInStill(video) });
+        if (colourSeen && prepared.kind === 'photo' && !prepared.colour) {
+          // The video showed the label but the photo doesn't: light or focus was still moving when
+          // it was taken. Another photo after a pause costs a second; sending this one costs a try.
+          setStatus({ kind: 'capturing' });
+          await pause(TORCH_SETTLE_MS);
+          const again = await takeStill(track);
+          noteCapture(`${note} still=again`);
+          if (again) {
+            setStatus({ kind: 'checking' });
+            const second = await prepareLabelPhoto(again, { otherwise: reticleInStill(video) });
+            if (second.kind !== 'photo' || second.colour) prepared = second;
           }
-          restoreTorch();
-          send(prepared);
-          return;
         }
-        // No still, or too slow: frames from now on, from the largest stream the camera gives.
-        noteCapture(`${note} still=failed`);
-        pathRef.current = 'frame';
-        setVideoOnly(true);
-        if (needsCameraApp(pathRef.current, colourSeen)) {
-          restoreTorch();
-          send({ kind: 'retake', hint: USE_CAMERA_HINT });
-          return;
-        }
-        const { width, height } = streamSize('frame');
-        void applyControl(track, { width, height });
+        if (!streamRef.current) return;
       }
-
-      // Path B: the sharpest steady frame of a short burst.
-      const analysis = makeCanvas(ANALYSIS_PX);
-      const decode = makeCanvas(DECODE_PX);
-      if (!analysis.ctx || !decode.ctx) {
-        setStatus({ kind: 'unavailable', reason: "This browser can't capture photos." });
-        return;
-      }
-      // A tap shakes the phone: wait for it to settle, so the shake isn't in the picture.
-      if (manual) await settle(video, analysis.ctx);
-
-      const { sx, sy, side } = cropUnderReticle(video);
-      const full = document.createElement('canvas');
-      full.width = Math.round(side);
-      full.height = Math.round(side);
-      const fullCtx = full.getContext('2d');
-      if (!fullCtx) {
-        setStatus({ kind: 'unavailable', reason: "This browser can't capture photos." });
-        return;
-      }
-      // Only the sharpest frame is kept, and only it is encoded: a JPEG per frame froze
-      // the screen long enough for the phone to drift off the code before the burst ended.
-      let best = 0;
-      for (let shot = 0; shot < BURST; shot++) {
-        analysis.ctx.drawImage(video, sx, sy, side, side, 0, 0, ANALYSIS_PX, ANALYSIS_PX);
-        const { sharpness } = readFrame(analysis.ctx, null);
-        if (sharpness > best) {
-          best = sharpness;
-          fullCtx.drawImage(video, sx, sy, side, side, 0, 0, full.width, full.height);
-        }
-        await new Promise((resolve) => setTimeout(resolve, 110));
-      }
-      restoreTorch();
-      if (!best) {
-        send({ kind: 'retake', hint: 'Camera stalled — hold still and try again' });
-        return;
-      }
-
-      // Don't auto-upload a frame the engine can't read: the SecureCode must still be in it.
-      // A tap on the shutter is the shopper's call, so that photo goes unless it is plainly unusable.
-      if (!manual) {
-        decode.ctx.drawImage(full, 0, 0, DECODE_PX, DECODE_PX);
-        const seen = await assessFrame(decode.ctx.getImageData(0, 0, DECODE_PX, DECODE_PX), side, true);
-        if (seen.guide.kind !== 'ok') {
-          send({ kind: 'retake', hint: 'Moved too soon — hold still until the photo is taken' });
-          return;
-        }
-      }
-      const prepared = await prepareLabelPhoto(full, { otherwise: 'whole' });
-      // A colour label the live view had missed.
-      if (prepared.kind === 'photo' && needsCameraApp('frame', prepared.colour)) send({ kind: 'retake', hint: USE_CAMERA_HINT });
-      else send(prepared);
+      // The torch the bracket chose was for this photo only: the shopper's own setting is back.
+      if (usedTorch !== userTorch) void setTorch(track, userTorch);
+      if (prepared) send(prepared);
+      else if (wentAwayRef.current) send({ kind: 'retake', hint: AIM_HINT.searching });
+      else onUnavailableRef.current('still_failed');
     },
-    [send],
-  );
-
-  /** Path C: a photo from the phone's own camera app, found, judged and cut like the others. */
-  const fromCameraApp = useCallback(
-    async (file: File) => {
-      aimingRef.current = false;
-      setStatus({ kind: 'capturing' });
-      noteCapture('path=app');
-      send(await prepareLabelPhoto(file, { otherwise: 'whole' }));
-    },
-    [send],
+    [send, tryTorch],
   );
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (!window.isSecureContext) {
-      setStatus({ kind: 'unavailable', reason: 'The camera needs a secure (HTTPS) connection.' });
-      return;
-    }
-    if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
-      setStatus({ kind: 'unavailable', reason: "This browser can't use the camera." });
+    if (!window.isSecureContext || typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+      onUnavailableRef.current('no_camera');
       return;
     }
 
@@ -489,16 +481,12 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
     let previous: Float32Array | null = null;
     let previousAt = 0;
     let startedAt = 0;
-    let passingSince: number | null = null;
-    let shownHint = '';
-    let shownProgress = -1;
-    let shownCodes = '';
     let detecting = false;
     let lastDetectAt = 0;
     let looks = 0;
-    let guide: CodeGuide = { kind: 'none' };
-    let guideAt = 0;
-    let guideColour = false;
+    let track = NO_BOX;
+    let notice = '';
+    let noticeUntil = 0;
     const analysis = makeCanvas(ANALYSIS_PX);
     const decode = makeCanvas(DECODE_PX);
 
@@ -518,58 +506,44 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           detecting = true;
           lastDetectAt = now;
           const checkClassic = looks++ % CLASSIC_CHECK_EVERY === 0;
-          assessFrame(decode.ctx.getImageData(0, 0, DECODE_PX, DECODE_PX), side, checkClassic)
-            .then((seen) => {
-              if (cancelled) return;
-              guide = seen.guide;
-              guideAt = performance.now();
-              guideColour = seen.colour;
-              if (seen.colour && seen.guide.kind !== 'none') colourSeenAtRef.current = guideAt;
-              const key = codesKey(seen.codes);
-              if (key !== shownCodes) {
-                shownCodes = key;
-                setCodes(seen.codes);
-              }
+          assessFrame(decode.ctx.getImageData(0, 0, DECODE_PX, DECODE_PX), viewOf(video), reading, checkClassic)
+            .then(({ look, box: found, brightness }) => {
+              if (cancelled || !aimingRef.current) return;
+              const at = performance.now();
+              if (look.kind === 'colour') colourRef.current = { at, look, brightness: brightness ?? 0 };
+              const gate = nextGate(gateRef.current, look, at);
+              gateRef.current = gate;
+              track = followBox(track, found, at);
+              // React skips the render when nothing changed.
+              setBox(track.box);
+              setReady(gate.state === 'ready');
+              setHint(at < noticeUntil && gate.state !== 'ready' ? notice : AIM_HINT[gate.state]);
+              if (gate.fire && at >= noticeUntil && at - startedAt >= warmUpMs) void capture(false);
             })
             .catch(() => undefined)
             .finally(() => {
               detecting = false;
             });
         }
-
-        // A colour-matrix label needs no DataMatrix decoder, so it can be found while zxing loads.
-        const seen = now - guideAt <= DETECTION_FRESH_MS ? guide : ({ kind: 'none' } as const);
-        let problem: string | null;
-        let autoCapture = false;
-        if (seen.kind === 'ok') {
-          // iPhone: the photo comes from the phone's camera, which only a tap can open.
-          const byHand = needsCameraApp(pathRef.current, guideColour);
-          problem = byHand ? USE_CAMERA_HINT : null;
-          autoCapture = !byHand;
-        } else if (seen.kind === 'none' && readerState === 'loading') problem = 'Loading the scanner…';
-        else if (seen.kind === 'none' && readerState === 'failed') problem = null;
-        else problem = guideHint(seen);
-        problem ??= qualityHint(reading);
-
-        if (problem || !autoCapture) passingSince = null;
-        else passingSince ??= now;
-        const held = passingSince === null ? 0 : now - passingSince;
-
-        // Only re-render when the visible hint or progress step changes, not every frame.
-        const nextHint = problem ?? (autoCapture ? 'Hold steady — capturing' : 'Tap the shutter to take the photo');
-        const nextProgress = autoCapture ? Math.min(Math.round((held / LOCK_MS) * 10) / 10, 1) : 0;
-        if (nextHint !== shownHint) setHint((shownHint = nextHint));
-        if (nextProgress !== shownProgress) setProgress((shownProgress = nextProgress));
-        if (autoCapture && held >= LOCK_MS && now - startedAt >= WARM_UP_MS) {
-          void capture(false);
-          return;
-        }
       }
       frame = requestAnimationFrame(tick);
     };
 
+    /** Looks at the picture afresh, as when the scanner was opened. */
+    const aim = () => {
+      gateRef.current = NEW_GATE;
+      colourRef.current = null;
+      track = NO_BOX;
+      previous = null;
+      setBox(null);
+      setReady(false);
+      aimingRef.current = true;
+      setStatus({ kind: 'aiming' });
+      frame = requestAnimationFrame(tick);
+    };
+
     const openCamera = () => {
-      openBackCamera(streamSize(pathRef.current))
+      openBackCamera()
         .then(async (stream) => {
           if (cancelled) {
             stream.getTracks().forEach((track) => track.stop());
@@ -578,43 +552,38 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
           streamRef.current = stream;
           video.srcObject = stream;
           await video.play().catch(() => undefined);
-          const track = stream.getVideoTracks()[0];
-          if (track) {
-            const controls = cameraControls(track);
-            // No lens here that focuses: the page's photos would be blurred, the camera app's won't be.
-            if (!canFocus(track)) {
-              pathRef.current = 'frame';
-              setVideoOnly(true);
-            }
-            setTorchAvailable(Boolean(controls.torch));
-            if (controls.focusMode?.includes('continuous')) void applyControl(track, { focusMode: 'continuous' });
-            // On the frame path the video is the photo: zoom in so the phone stays where it can focus.
-            const zoom = pathRef.current === 'frame' ? chooseZoom(controls) : null;
-            if (zoom !== null) void applyControl(track, { zoom });
+          if (cancelled) return;
+          const camera = stream.getVideoTracks()[0];
+          // No lens here that focuses: photos taken here would be blurred, the phone's own won't be.
+          if (camera && !canFocus(camera)) {
+            onUnavailableRef.current('no_focus');
+            return;
           }
-          aimingRef.current = true;
+          if (camera) {
+            const controls = cameraControls(camera);
+            setTorchAvailable(Boolean(controls.torch));
+            if (controls.focusMode?.includes('continuous')) void applyControl(camera, { focusMode: 'continuous' });
+          }
+          setEnlarge(viewOf(video).enlarge);
+          // A camera just opened has its torch off.
+          torchOnRef.current = false;
+          setTorchOn(false);
           startedAt = performance.now();
-          setStatus({ kind: 'aiming' });
-          frame = requestAnimationFrame(tick);
+          aim();
         })
         .catch((error: unknown) => {
           if (cancelled) return;
           const name = error instanceof DOMException ? error.name : '';
-          if (name === 'NotAllowedError' || name === 'SecurityError') setStatus({ kind: 'denied' });
-          else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-            setStatus({ kind: 'unavailable', reason: 'No camera was found on this device.' });
-          } else setStatus({ kind: 'unavailable', reason: "The camera couldn't be started." });
+          if (name === 'NotAllowedError' || name === 'SecurityError') onUnavailableRef.current('denied');
+          else if (name === 'NotFoundError' || name === 'OverconstrainedError') onUnavailableRef.current('no_camera');
+          else onUnavailableRef.current('busy');
         });
     };
 
-    resumeRef.current = () => {
-      if (cancelled) return;
-      cancelAnimationFrame(frame);
-      passingSince = null;
-      previous = null;
-      const track = streamRef.current?.getVideoTracks()[0];
-      if (track && (track.readyState === 'ended' || track.muted)) {
-        // The phone's own camera took the lens away (iPhone): the old stream stays frozen, so ask again.
+    let mutedCheck = 0;
+    const reopenOrAim = () => {
+      if (isGone(streamRef.current?.getVideoTracks()[0])) {
+        // Another app took the camera, or the phone closed it while the page was hidden: ask again.
         streamRef.current?.getTracks().forEach((old) => old.stop());
         streamRef.current = null;
         aimingRef.current = false;
@@ -623,17 +592,39 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         return;
       }
       void video.play().catch(() => undefined);
-      aimingRef.current = true;
-      setStatus({ kind: 'aiming' });
-      frame = requestAnimationFrame(tick);
+      aim();
+    };
+    resumeRef.current = (said) => {
+      if (cancelled) return;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(mutedCheck);
+      if (said) {
+        notice = said;
+        noticeUntil = performance.now() + READ_ADVICE_MS;
+        setHint(said);
+      }
+      // An iPhone pauses the video for its photo and starts it again just after: that isn't a lost camera.
+      if (streamRef.current?.getVideoTracks()[0]?.muted) mutedCheck = window.setTimeout(reopenOrAim, RETURN_CHECK_MS);
+      else reopenOrAim();
     };
 
-    // Closing the phone's camera without a photo comes back here. (React has no prop for this event.)
-    const cameraApp = cameraAppRef.current;
-    const closedWithoutPhoto = () => {
-      if (streamRef.current) resumeRef.current();
+    // The phone was turned: the video's sides change places.
+    const onResize = () => setEnlarge(viewOf(video).enlarge);
+    video.addEventListener('resize', onResize);
+
+    // Coming back from another app or a locked screen can leave a frozen picture.
+    let returnCheck = 0;
+    const onVisibility = () => {
+      window.clearTimeout(returnCheck);
+      if (document.visibilityState === 'hidden') {
+        wentAwayRef.current = true;
+        return;
+      }
+      returnCheck = window.setTimeout(() => {
+        if (aimingRef.current && isGone(streamRef.current?.getVideoTracks()[0])) resumeRef.current();
+      }, RETURN_CHECK_MS);
     };
-    cameraApp?.addEventListener('cancel', closedWithoutPhoto);
+    document.addEventListener('visibilitychange', onVisibility);
 
     // Deferred a tick so React's dev double-mount doesn't open two camera streams.
     const timer = window.setTimeout(openCamera, 0);
@@ -642,90 +633,46 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
       cancelled = true;
       aimingRef.current = false;
       window.clearTimeout(timer);
-      cameraApp?.removeEventListener('cancel', closedWithoutPhoto);
+      window.clearTimeout(returnCheck);
+      window.clearTimeout(mutedCheck);
+      video.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibility);
       cancelAnimationFrame(frame);
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     };
-  }, [capture]);
+  }, [capture, warmUpMs]);
 
   const toggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track) return;
-    const constraint: MediaTrackConstraintSet & { torch: boolean } = { torch: !torchOn };
-    try {
-      await track.applyConstraints({ advanced: [constraint] });
+    if (await setTorch(track, !torchOn)) {
       torchOnRef.current = !torchOn;
       setTorchOn(!torchOn);
-    } catch {
-      setTorchAvailable(false);
-    }
+    } else setTorchAvailable(false);
   };
-
-  const blocked = status.kind === 'denied' || status.kind === 'unavailable';
-  const busy = status.kind === 'capturing' || status.kind === 'tuning';
-  const toStage = (value: number) => toStagePercent(value, DECODE_PX, CROP_SHARE);
 
   return (
     <div>
+      {retake && <RetakeNote hint={retake} />}
       <div className="relative grid aspect-square w-full place-items-center overflow-hidden rounded-2xl bg-shade">
         <video
           ref={videoRef}
           muted
           playsInline
           aria-label="Camera preview"
-          className={cx('absolute inset-0 h-full w-full object-cover', (status.kind === 'starting' || blocked) && 'invisible')}
+          style={{ transform: `scale(${enlarge})` }}
+          className={cx('absolute inset-0 h-full w-full object-cover', status.kind === 'starting' && 'invisible')}
         />
-        {blocked ? (
-          <div role="alert" className="relative flex max-w-[270px] flex-col items-center gap-3 px-4 text-center text-white">
-            <CameraOff size={32} aria-hidden="true" />
-            <p className="text-[0.95rem] font-semibold">
-              {status.kind === 'denied' ? 'Camera access is blocked' : 'Camera unavailable'}
-            </p>
-            <p className="text-[0.78rem] text-muted">
-              {status.kind === 'denied'
-                ? 'Allow camera access in your browser settings, or upload a photo of the SecureCode.'
-                : `${status.reason} You can upload a photo of the SecureCode instead.`}
-            </p>
-            <Button variant="ghost" onClick={() => fileInputRef.current?.click()}>
-              <ImageUp size={18} aria-hidden="true" />
-              Upload a photo
-            </Button>
-          </div>
-        ) : (
-          <>
-            <ScanReticle className="h-[72%] w-[72%]" />
-            {status.kind === 'aiming' && codes.length > 0 && (
-              <svg aria-hidden="true" className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none">
-                {codes.map((code) => (
-                  <polygon
-                    key={code.text}
-                    points={code.corners.map((point) => `${toStage(point.x)},${toStage(point.y)}`).join(' ')}
-                    fill="none"
-                    stroke="white"
-                    strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ))}
-              </svg>
-            )}
-            <div aria-hidden="true" className="absolute inset-x-8 top-4 h-1 overflow-hidden rounded-full bg-white/25">
-              <div className="h-full rounded-full bg-white" style={{ width: `${Math.round(progress * 100)}%` }} />
-            </div>
-            <p
-              aria-live="polite"
-              className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-4 pb-3 pt-8 text-center text-[0.8rem] font-medium text-white"
-            >
-              {status.kind === 'starting'
-                ? 'Starting camera…'
-                : status.kind === 'tuning'
-                  ? 'Finding the best light and zoom — hold still'
-                  : status.kind === 'capturing'
-                    ? 'Captured — checking…'
-                    : hint}
-            </p>
-          </>
-        )}
+        {/* As large as a SecureCode at the right distance. */}
+        <ScanReticle className={cx('h-[44%] w-[44%]', box && 'opacity-40')} />
+        {box && status.kind !== 'starting' && <CodeBox box={box} ready={ready || status.kind !== 'aiming'} />}
+        <p
+          aria-live="polite"
+          className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-4 pb-3 pt-8 text-center text-[0.8rem] font-medium text-white"
+        >
+          {status.kind === 'aiming' ? hint : STEP[status.kind]}
+        </p>
       </div>
 
       <div className="mt-4 flex items-center justify-center gap-[22px]">
@@ -742,87 +689,21 @@ export function LabelCapture({ onCapture }: LabelCaptureProps) {
         </button>
         <button
           type="button"
-          onClick={() => {
-            // Opened from the tap itself: a phone's camera can't be opened any later than that.
-            const colourSeen = performance.now() - colourSeenAtRef.current <= COLOUR_FRESH_MS;
-            if (needsCameraApp(pathRef.current, colourSeen)) cameraAppRef.current?.click();
-            else void capture(true);
-          }}
+          onClick={() => void capture(true)}
           disabled={status.kind !== 'aiming'}
           aria-label="Take photo now"
           className={cx(TOOL_BUTTON, 'h-[58px] w-[58px] border-2 border-ink')}
         >
           <Camera size={24} aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          aria-label="Upload a photo of the SecureCode"
-          className={TOOL_BUTTON}
-        >
-          <ImageUp size={20} aria-hidden="true" />
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          tabIndex={-1}
-          aria-hidden="true"
-          className="sr-only"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) {
-              noteCapture('path=upload');
-              onCaptureRef.current(file);
-            }
-          }}
-        />
-        <input
-          ref={cameraAppRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          tabIndex={-1}
-          aria-hidden="true"
-          className="sr-only"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) void fromCameraApp(file);
-          }}
-        />
+        {/* As wide as the flashlight, so the camera button sits in the middle. */}
+        <span aria-hidden="true" className="w-[46px]" />
       </div>
       <p className="mt-2 text-center text-[0.76rem] text-muted">
         {decoder === 'failed'
-          ? 'Auto-capture is unavailable here. Fit the SecureCode in the frame and tap the shutter.'
-          : 'Fit the whole SecureCode inside the frame. It captures automatically once it is clear and close enough, or tap the shutter.'}
+          ? 'Fit the SecureCode in the frame and tap the button.'
+          : 'It takes the photo by itself when the box turns solid. Or tap the button.'}
       </p>
-      {!blocked &&
-        (videoOnly || cameraAppFirst ? (
-          <div role="note" className="mt-3 flex flex-col items-center gap-2 rounded-2xl border border-line-strong bg-panel px-4 py-3 text-center">
-            <p className="text-[0.8rem] text-ink">
-              {videoOnly
-                ? 'On this phone the check needs a photo from your camera. Hold steady, with the SecureCode filling most of the picture.'
-                : "Still not clear? Your phone's own camera app can focus closer and use the flash. Take the photo there, holding the phone steady with the SecureCode filling most of the picture."}
-            </p>
-            <Button variant="primary" onClick={() => cameraAppRef.current?.click()} disabled={busy}>
-              <Smartphone size={18} aria-hidden="true" />
-              {videoOnly ? 'Take the photo' : "Use the phone's camera"}
-            </Button>
-          </div>
-        ) : (
-          <div className="mt-1 flex justify-center">
-            <button
-              type="button"
-              onClick={() => cameraAppRef.current?.click()}
-              disabled={busy}
-              className="text-[0.76rem] font-medium text-ink underline underline-offset-2 disabled:opacity-40"
-            >
-              Use the phone&apos;s camera app instead
-            </button>
-          </div>
-        ))}
     </div>
   );
 }

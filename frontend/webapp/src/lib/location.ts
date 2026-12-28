@@ -13,6 +13,12 @@ export const LOCATION_WAIT_MS = 10000;
 /** A backstop in case the browser never answers its own prompt. */
 const LOCATION_GIVE_UP_MS = 45000;
 
+/** `shared` holds until the page is reloaded, `skipped` for the scan going on. */
+export type LocationAnswer = 'shared' | 'skipped';
+let answered: LocationAnswer | null = null;
+/** What the browser last said about this site. */
+let known: PermissionState | null = null;
+
 const hasGeolocation = () => typeof navigator !== 'undefined' && 'geolocation' in navigator;
 
 /** False on a phone or browser with no location at all: there is nothing to ask. */
@@ -23,11 +29,25 @@ export async function locationPermission(): Promise<PermissionState> {
   if (!hasGeolocation()) return 'unsupported';
   try {
     const status = await navigator.permissions.query({ name: 'geolocation' });
+    known = status.state;
     return status.state;
   } catch {
     // Permissions API unavailable (older Safari): the only way to find out is to ask.
     return 'prompt';
   }
+}
+
+/** What the shopper already answered, so one scan doesn't ask twice. */
+export const locationAnswer = (): LocationAnswer | null => answered;
+
+/** The answer no longer counts: a skip is for one scan, and the next one asks again. */
+export function forgetLocationAnswer(answer: LocationAnswer): void {
+  if (answered === answer) answered = null;
+}
+
+/** Nothing is left to ask, so the phone's camera may open straight from the tap that starts a scan. */
+export function locationSettled(): boolean {
+  return !hasGeolocation() || answered !== null || known === 'granted';
 }
 
 // The browser's error codes. Spelled out because they are fixed by the standard and some test doubles omit the names.
@@ -43,6 +63,8 @@ function readPosition(): Promise<LocationReading> {
       if (settled) return;
       settled = true;
       clearTimeout(backstop);
+      if (reading.status === 'shared') answered = 'shared';
+      else if (reading.status === 'declined') forgetLocationAnswer('shared');
       resolve(reading);
     };
     const backstop = setTimeout(() => finish({ status: 'timeout' }), LOCATION_GIVE_UP_MS);
@@ -72,12 +94,14 @@ export function startLocationFix(): Promise<LocationReading> {
 
 /** The shopper chose to go on without location for this scan. It is still recorded, as "declined". */
 export function skipLocation(): void {
-  pendingFix = Promise.resolve({ status: 'declined' });
+  answered = 'skipped';
+  pendingFix = null;
 }
 
 /** The position for this scan, or why there isn't one, within `waitMs`. */
 export function locationForScan(waitMs = LOCATION_WAIT_MS): Promise<LocationReading> {
-  const pending = pendingFix ?? readPosition();
+  // After a skip the browser must not be asked: its question would open over the check.
+  const pending = pendingFix ?? (answered === 'skipped' ? Promise.resolve<LocationReading>({ status: 'declined' }) : readPosition());
   pendingFix = null;
   let timer: ReturnType<typeof setTimeout>;
   const late = new Promise<LocationReading>((resolve) => {

@@ -10,9 +10,11 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useLocationConsent } from '../hooks/useLocationConsent';
 import { useStartScan } from '../hooks/useStartScan';
 import { useVerificationService } from '../hooks/useVerificationService';
+import { noteCapture } from '../lib/captureNote';
 import { PHOTO_CODE, setPendingCapture } from '../lib/captureStore';
 import { normalizeCode } from '../lib/code';
 import { cx } from '../lib/cx';
+import { prepareLabelPhoto } from '../lib/labelCrop';
 import { startLocationFix } from '../lib/location';
 import { demoCodes } from '../services/verificationService';
 
@@ -28,6 +30,20 @@ export function ManualCode() {
   const hintId = useId();
   const errorId = useId();
   const consent = useLocationConsent();
+
+  /** An uploaded photo is found, judged and cut like one from the camera. */
+  const upload = async (file: File) => {
+    setError(undefined);
+    const prepared = await prepareLabelPhoto(file, { otherwise: 'whole' });
+    if (prepared.kind === 'retake') {
+      setError(prepared.hint);
+      return;
+    }
+    noteCapture('path=upload');
+    setPendingCapture(prepared.photo);
+    if (!consent.skipped) void startLocationFix();
+    navigate(`/verify/${PHOTO_CODE}`);
+  };
 
   const verify = (code: string) => navigate(`/verify/${encodeURIComponent(code)}`);
 
@@ -86,14 +102,16 @@ export function ManualCode() {
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
-                if (!file) return;
-                setPendingCapture(file);
-                if (!consent.skipped) void startLocationFix();
-                navigate(`/verify/${PHOTO_CODE}`);
+                if (file) void upload(file);
               }}
             />
           </label>
-          <Button variant="ghost" className="mt-2.5" onClick={() => startScan()}>
+          {error && (
+            <p role="alert" className="mt-2 text-center text-[0.84rem] font-semibold text-ink">
+              {error}
+            </p>
+          )}
+          <Button variant="ghost" className="mt-2.5" onClick={() => startScan({ sameScan: true })}>
             Use the camera instead
           </Button>
         </div>

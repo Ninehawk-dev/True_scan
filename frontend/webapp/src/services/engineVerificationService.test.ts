@@ -6,7 +6,7 @@ import {
   retakeMessage,
   toVerificationResult,
 } from './engineVerificationService';
-import { notePhotoChecked, RetakeError, scanSessionId } from '../lib/retakes';
+import { endScan, RetakeError, scanSessionId } from '../lib/retakes';
 import { noteCapture } from '../lib/captureNote';
 import { clearQrLink, linkScanToQr } from '../lib/qrLink';
 
@@ -77,6 +77,16 @@ describe('engine verification service', () => {
     await service.verifyImage(new Blob(['jpeg']));
     expect((fetchImpl.mock.calls[0]?.[1]?.body as FormData).get('notes')).toBe('path=still auto torch=on(1.40)');
     expect((fetchImpl.mock.calls[1]?.[1]?.body as FormData).get('notes')).toBeNull();
+  });
+
+  it('keeps the note with a photo that got no answer, for when it is sent again', async () => {
+    const answers = [() => { throw new TypeError('Failed to fetch'); }, () => json({}, 500), () => json(VERIFY)];
+    const { service, fetchImpl } = setup(() => answers.shift()!());
+    noteCapture('path=app');
+    await expect(service.verifyImage(new Blob(['jpeg']))).rejects.toThrow(/reach the verification service/);
+    await expect(service.verifyImage(new Blob(['jpeg']))).rejects.toThrow(/had a problem/);
+    await service.verifyImage(new Blob(['jpeg']));
+    expect(fetchImpl.mock.calls.map(([, init]) => (init?.body as FormData).get('notes'))).toEqual(['path=app', 'path=app', 'path=app']);
   });
 
   it('sends the QR a scan was started from until that scan has its answer', async () => {
@@ -154,14 +164,14 @@ describe('engine verification service', () => {
   });
 
   it('sends one session id for every photo of a scan, and a new one after an answer', async () => {
-    notePhotoChecked();
+    endScan();
     const forms: FormData[] = [];
     const { service } = setup((_url, init) => {
       forms.push(init?.body as FormData);
       return json({ retake_requested: true, retake_reasons: [], reason: 'photo_soft', try: forms.length, max_tries: 3 });
     });
     await expect(service.verifyImage(new Blob())).rejects.toThrow(
-      'Try 2 of 3. The photo is out of focus. Hold the phone about 10–15 cm away, wait until the label looks sharp, and keep it steady.',
+      'Photo 2 of 3. The photo is out of focus. Hold the phone a little further away, wait until the label looks sharp, and keep it steady.',
     );
     const error: unknown = await service.verifyImage(new Blob()).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RetakeError);
@@ -169,7 +179,7 @@ describe('engine verification service', () => {
     const first = forms[0]?.get('session_id');
     expect(first).toMatch(/^s_[0-9a-f]{32}$/);
     expect(forms[1]?.get('session_id')).toBe(first);
-    notePhotoChecked();
+    endScan();
     expect(scanSessionId()).not.toBe(first);
   });
 

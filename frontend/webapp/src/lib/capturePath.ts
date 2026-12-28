@@ -1,21 +1,28 @@
+import { isIPhone } from './phoneCamera';
+
 /**
- * Where the photo sent to the engine comes from. The live video is only for aiming: a video frame is
- * the worst picture a phone camera makes, and its still photo the best (full sensor, real autofocus,
- * the maker's own processing), even on an old phone whose video stream is small.
+ * How this phone photographs a SecureCode. One way for the whole visit, chosen before the scan screen
+ * is drawn, so a live scanner and the phone's own camera are never offered together.
  *
- * - still: ImageCapture.takePhoto(), where the browser has it (Android Chrome; Safari from iOS 18.4).
- * - frame: the sharpest steady frame of a short burst, everywhere else (iPhone browsers). Camera zoom,
- *   where offered, lets the phone stay far enough back to focus. Good enough for a classic label only:
- *   video washes out colour much as a copier does, so a colour label is never judged from it.
- * The phone's own camera app (a file input) is the third way: for every colour label on the frame path,
- * and offered after retakes on the still path.
+ * - live: a viewfinder in the page that takes the camera's own still photo by itself
+ *   (ImageCapture.takePhoto: Android Chrome, Safari from iOS 18.4). The video is only for aiming.
+ * - camera: one button that opens the phone's own camera, in any browser that can't take a sharp still:
+ *   a video frame washes out colour much as a copier does, so a label is never judged from one.
  */
+export type CaptureMode = 'live' | 'camera';
 
-export type CapturePath = 'still' | 'frame';
+/** A still that takes longer than this, retry included, is given up. (0.4-2 s on the phones tried.) */
+export const STILL_TIMEOUT_MS = 6000;
+/** Wait before asking again after the camera refused a photo: it is often only busy focusing. */
+const STILL_RETRY_MS = 300;
+/** An iPhone reconfigures its camera for a photo and needs longer to be ready for the next. */
+const IPHONE_RETRY_MS = 500;
+/** The video stream is only for aiming, so 1080p is enough and much lighter for an old phone. */
+const STREAM = { width: 1920, height: 1080 };
+const PHONE_CAMERA_KEY = 'scanner.phoneCamera';
 
-/** A still that takes longer than this is abandoned for a video frame, and the phone keeps to frames. */
-export const STILL_TIMEOUT_MS = 3000;
-const STILL_FAILED_KEY = 'scanner.stillFailed';
+/** Why the live scanner can't take the photo here. `busy` may pass; the others stay for the visit. */
+export type LiveProblem = 'denied' | 'no_camera' | 'no_focus' | 'still_failed' | 'busy';
 
 interface PhotoRange {
   min?: number;
@@ -38,6 +45,24 @@ export function stillWidth(range: PhotoRange | undefined): number | null {
   if (!range || typeof range.max !== 'number' || range.max <= 0) return null;
   return Math.max(range.min ?? 0, Math.min(range.max, STILL_WIDTH));
 }
+
+interface PhotoSize {
+  imageWidth?: number;
+  imageHeight?: number;
+}
+
+/**
+ * The size to ask this phone for. Safari chooses the photo by width and height together, and gives the
+ * smallest it has when either is missing, so an iPhone is asked for both, as its 4:3 sensor has them.
+ */
+export function photoSize(caps: { imageWidth?: PhotoRange; imageHeight?: PhotoRange } | undefined, iphone: boolean): PhotoSize | null {
+  const width = stillWidth(caps?.imageWidth);
+  if (width === null) return null;
+  if (!iphone) return { imageWidth: width };
+  const tallest = caps?.imageHeight?.max;
+  const height = Math.round((width * 3) / 4);
+  return { imageWidth: width, imageHeight: tallest ? Math.min(height, tallest) : height };
+}
 type PhotoGrabberConstructor = new (track: MediaStreamTrack) => PhotoGrabber;
 
 /** Camera controls some browsers offer beyond the standard track capabilities. */
@@ -52,44 +77,36 @@ function grabberClass(): PhotoGrabberConstructor | null {
   return typeof candidate === 'function' ? (candidate as PhotoGrabberConstructor) : null;
 }
 
-function stillFailedBefore(): boolean {
+function phoneCameraPreferred(): boolean {
   try {
-    return sessionStorage.getItem(STILL_FAILED_KEY) === '1';
+    return sessionStorage.getItem(PHONE_CAMERA_KEY) === '1';
   } catch {
     return false;
   }
 }
 
-function rememberStillFailed(): void {
+/** The live scanner didn't work on this phone: its own camera takes the photos for the rest of the visit. */
+export function preferPhoneCamera(): void {
   try {
-    sessionStorage.setItem(STILL_FAILED_KEY, '1');
+    sessionStorage.setItem(PHONE_CAMERA_KEY, '1');
   } catch {
-    // Private mode: the fallback still happens, just once per page.
+    // Private mode: the switch still happens, just once per scan screen.
   }
 }
 
-/** The path for this session: still photos where the browser can take them and they haven't failed. */
-export function choosePath(): CapturePath {
-  return grabberClass() && !stillFailedBefore() ? 'still' : 'frame';
+/** Whether this browser offers a way to take a photo from the live camera. */
+export const canTakeStill = (): boolean => grabberClass() !== null;
+
+/** The way this phone takes the photo. */
+export function captureMode(): CaptureMode {
+  return !grabberClass() || phoneCameraPreferred() ? 'camera' : 'live';
 }
 
-/** Whether a label must be photographed with the phone's own camera: a colour label where only video is on offer. */
-export function needsCameraApp(path: CapturePath, colour: boolean): boolean {
-  return path === 'frame' && colour;
-}
-
-/**
- * The video stream to ask for. On the still path the stream is only for aiming, so 1080p is enough and
- * much lighter for an old phone; on the frame path the frame is the photo, so the most the camera gives.
- */
-export function streamSize(path: CapturePath): { width: number; height: number } {
-  return path === 'still' ? { width: 1920, height: 1080 } : { width: 3840, height: 2160 };
-}
-
-/** A full-resolution still from the camera, or null (and the phone keeps to frames from now on). */
+/** A full-resolution still from the camera, or null when it can't give one. */
 export async function takeStill(track: MediaStreamTrack, timeoutMs = STILL_TIMEOUT_MS): Promise<Blob | null> {
   const Grabber = grabberClass();
   if (!Grabber) return null;
+  const iphone = isIPhone();
   let timer = 0;
   try {
     const timeout = new Promise<null>((resolve) => {
@@ -98,22 +115,49 @@ export async function takeStill(track: MediaStreamTrack, timeoutMs = STILL_TIMEO
     const grabber = new Grabber(track);
     const shoot = async (): Promise<Blob> => {
       const caps = await grabber.getPhotoCapabilities?.().catch(() => undefined);
-      const width = stillWidth(caps?.imageWidth);
-      if (width === null) return grabber.takePhoto();
+      const size = photoSize(caps, iphone);
+      if (size === null) return grabber.takePhoto();
       // A size the camera turns down is not worth losing the photo over.
-      return grabber.takePhoto({ imageWidth: width }).catch(() => grabber.takePhoto());
+      return grabber.takePhoto(size).catch(() => grabber.takePhoto());
     };
-    const photo = await Promise.race([shoot(), timeout]);
+    const retry = async (): Promise<Blob> => {
+      await new Promise((resolve) => window.setTimeout(resolve, iphone ? IPHONE_RETRY_MS : STILL_RETRY_MS));
+      return shoot();
+    };
+    const photo = await Promise.race([shoot().catch(retry), timeout]);
     if (photo && photo.size > 0) return photo;
   } catch {
-    // Falls through to the frame path.
+    // Refused twice.
   } finally {
     window.clearTimeout(timer);
   }
-  rememberStillFailed();
   return null;
 }
 
+/** A photo no larger than this many times the video is a video picture under another name. */
+const REAL_PHOTO = 1.2;
+
+/**
+ * Whether a photo is a real one. Safari falls back to the smallest size it has when it can't give the one
+ * asked for, and a photo of the video's own size is no better for reading colours than the video.
+ */
+export async function isRealPhoto(photo: Blob, track: MediaStreamTrack): Promise<boolean> {
+  if (!isIPhone() || typeof createImageBitmap !== 'function' || typeof track.getSettings !== 'function') return true;
+  const { width = 0, height = 0 } = track.getSettings();
+  try {
+    const picture = await createImageBitmap(photo);
+    const long = Math.max(picture.width, picture.height);
+    picture.close();
+    return long > Math.max(width, height) * REAL_PHOTO;
+  } catch {
+    return false;
+  }
+}
+
+/** Which lens a photo came from, for the scan log: "0" for Chrome's "camera2 0, facing back". */
+export function lensNumber(track: MediaStreamTrack): string | null {
+  return /^camera2? (\d+)/i.exec(track.label ?? '')?.[1] ?? null;
+}
 export function cameraControls(track: MediaStreamTrack): CameraControls {
   if (typeof track.getCapabilities !== 'function') return {};
   const caps = track.getCapabilities() as MediaTrackCapabilities & CameraControls;
@@ -123,10 +167,10 @@ export function cameraControls(track: MediaStreamTrack): CameraControls {
 
 /**
  * Whether a lens can photograph a small label: it focuses by itself, or it is the main lens (the one with
- * the torch). A browser that says nothing about its lens is taken at its word.
+ * the torch). A browser that says nothing about its lens (Safari never does) is taken at its word.
  */
 export function canFocus(track: MediaStreamTrack): boolean {
-  if (typeof track.getCapabilities !== 'function') return true;
+  if (typeof track.getCapabilities !== 'function' || isIPhone()) return true;
   const controls = cameraControls(track);
   return Boolean(controls.torch) || Boolean(controls.focusMode?.includes('continuous'));
 }
@@ -143,9 +187,9 @@ let goodLens: string | null = null;
  * blurred at any distance (26 Dec, one Android phone), and a blurred original reads like a copy. Only one
  * camera can be open at a time on many phones, so each is closed before the next is tried.
  */
-export async function openBackCamera(size: { width: number; height: number }): Promise<MediaStream> {
+export async function openBackCamera(): Promise<MediaStream> {
   const { mediaDevices } = navigator;
-  const wanted = { width: { ideal: size.width }, height: { ideal: size.height } };
+  const wanted = { width: { ideal: STREAM.width }, height: { ideal: STREAM.height } };
   const open = (lens: MediaTrackConstraints) => mediaDevices.getUserMedia({ video: { ...lens, ...wanted }, audio: false });
   const byId = (deviceId: string) => open({ deviceId: { exact: deviceId } }).catch(() => null);
   const anyBack = () => open({ facingMode: { ideal: 'environment' } });
@@ -198,21 +242,4 @@ export function setTorch(track: MediaStreamTrack, on: boolean): Promise<boolean>
 export function currentZoom(track: MediaStreamTrack): number {
   const settings = (typeof track.getSettings === 'function' ? track.getSettings() : {}) as MediaTrackSettings & { zoom?: number };
   return typeof settings.zoom === 'number' && settings.zoom > 0 ? settings.zoom : 1;
-}
-
-/**
- * Zoom on the frame path. A main lens can't focus on a 7.5 mm label held close, so phones are held
- * back and the label is small in the video. At 2x the phone stays at a distance it can focus at, and
- * the stream is drawn from the middle of the sensor instead of being shrunk from all of it, so more
- * of the sensor's real pixels land on the label (about 1.5x more on a 12 MP sensor with a 4K stream,
- * and a true second lens on phones that switch to one). Past 2x a digital crop only scales up, and that
- * can't be told from the video, so the zoom stops there.
- */
-export const ZOOM = 2;
-
-/** The zoom to use, or null when the camera offers none. */
-export function chooseZoom(controls: CameraControls): number | null {
-  const zoom = controls.zoom;
-  if (!zoom || zoom.max < ZOOM) return null;
-  return ZOOM;
 }

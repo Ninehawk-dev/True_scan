@@ -22,7 +22,7 @@ const INK_LEVEL = 0.6;
 const INK_SHARE = 0.03;
 /** Paper burnt out by glare: every channel at least this bright. */
 const GLARE_LEVEL = 250;
-const MAX_GLARE_SHARE = 0.03;
+export const MAX_GLARE_SHARE = 0.03;
 /** A picture without a colour label is sent whole, no larger than this (a classic label needs far less). */
 const MAX_PLAIN_SIDE = 2400;
 

@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PHOTO_CODE, setPendingCapture } from '../../lib/captureStore';
 import { NightVerifying } from './NightVerifying';
 
-vi.mock('../../lib/location', () => ({ locationForScan: () => new Promise(() => {}) }));
+vi.mock('../../lib/location', async (original) => ({
+  ...(await original<typeof import('../../lib/location')>()),
+  locationForScan: () => new Promise(() => {}),
+}));
 
 const show = () =>
   render(

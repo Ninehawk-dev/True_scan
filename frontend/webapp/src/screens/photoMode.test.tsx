@@ -51,10 +51,12 @@ describe('photo mode (engine-backed)', () => {
     const { router } = renderApp('/scan/manual', engineService({ ...REGISTERED, retake_requested: true, retake_reasons: ['is_overexposed'] }));
     await user.upload(screen.getByLabelText('Choose a photo'), new File(['jpeg'], 'label.jpg', { type: 'image/jpeg' }));
 
-    expect(await screen.findByRole('heading', { name: "We couldn't check that photo" })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'One more photo, please' })).toBeInTheDocument();
     expect(screen.getByText(/glare on the label/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Scan again' }));
+    await user.click(screen.getByRole('button', { name: 'Take another photo' }));
     expect(router.state.location.pathname).toBe('/scan');
+    // What to change is still there where the next photo is taken.
+    expect(await screen.findByText(/glare on the label/)).toBeInTheDocument();
   });
 
   it('shows the answer for a photo that named no label, instead of trying to verify a code', async () => {

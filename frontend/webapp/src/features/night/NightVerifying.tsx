@@ -104,14 +104,14 @@ export function NightVerifying() {
       <div className="night night-verify">
         <div className="night-verify-body" role="alert">
           <h1 className="night-verify-line">
-            {isPhoto ? "We couldn't check that photo" : "Couldn't verify right now"}
+            {!isPhoto ? "Couldn't verify right now" : state.retake ? 'One more photo, please' : "We couldn't check that photo"}
           </h1>
           <p className="night-verify-note">{state.message}</p>
           <div className="night-actions night-verify-actions">
             {isPhoto ? (
               <>
-                <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true })}>
-                  Scan again
+                <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true, sameScan: true })}>
+                  Take another photo
                 </button>
                 {/* Only when the photo never got an answer (no connection, a server fault). When the
                     server asked for another photo, the same one must not be sent again. */}
@@ -157,7 +157,7 @@ export function NightVerifying() {
         {still && <p className="night-verify-note">{slow ? 'Your connection may be slow' : 'This only takes a moment'}</p>}
         {slow && (
           <div className="night-actions night-verify-actions">
-            <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true })}>
+            <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true, sameScan: true })}>
               Take another photo
             </button>
           </div>
