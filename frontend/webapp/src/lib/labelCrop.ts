@@ -1,4 +1,4 @@
-import { locateColourLabel, MIN_CELL_PX, type Box } from './colourGuide';
+import { locateColourLabel, type Box } from './colourGuide';
 
 /**
  * Turns a picture (a camera still, the best video frame, or a photo from the phone's camera app) into
@@ -13,6 +13,11 @@ import { locateColourLabel, MIN_CELL_PX, type Box } from './colourGuide';
 export const LOCATE_PX = 640;
 /** The engine reads the grids and the pattern well at this many px per grid cell; more is just weight. */
 export const MAX_SENT_CELL_PX = 20;
+/**
+ * The server turns a photo back as too far below 200 px across the top grid, 11.2 px per cell. Said here, it
+ * costs no try and no upload. A little lower, because the cells are measured slightly small on this copy.
+ */
+export const MIN_SENT_CELL_PX = 10.8;
 /** Room left around the grids on each side, as a share of their extent. */
 const CROP_MARGIN = 0.25;
 /** The room left when ink crosses the edge of that cut, so part of the label may have been missed. */
@@ -152,7 +157,7 @@ export async function prepareLabelPhoto(source: Blob | HTMLCanvasElement, option
       const whole = found.guide.kind === 'ok' || found.guide.kind === 'too_far' || found.guide.kind === 'too_close';
       if (found.box && whole) {
         const cellPx = found.cellPx * (region.side / LOCATE_PX);
-        if (cellPx < MIN_CELL_PX) return { kind: 'retake', hint: 'Move closer — the SecureCode is too small in the photo' };
+        if (cellPx < MIN_SENT_CELL_PX) return { kind: 'retake', hint: 'Move a little closer. The SecureCode is too small in the photo' };
         if (glareShare(data, LOCATE_PX, found.box) > MAX_GLARE_SHARE) {
           return { kind: 'retake', hint: 'Glare on the label — tilt it away from the light' };
         }

@@ -86,12 +86,12 @@ ORIGINAL_26_DEC = {"status": "ok", "chroma_separation": 0.194, "unread": 0, "pil
                    "pattern_blur_blocks": 0.325, "tc_4": 0.650, "tone_light": 0.378, "pm_red_C": 42.16}
 
 
-def test_a_copy_with_the_signs_of_a_copy_is_answered_copy_suspected_on_its_second_photo():
+def test_a_print_with_the_signs_of_a_copy_but_no_second_measurement_waits_for_a_second_photo():
     a = sd.assess(_engine("AUTHENTIC", 0.824, COPY_26_DEC))
     assert (a.kind, a.reason, a.label_id) == ("label", sd.PRINT_PALE, 123)
     a.pattern_id = 7
     first = sd.decide(a, ACTIVE, [])
-    assert not first.final and first.reason == sd.PRINT_PALE               # one photo never calls it a copy
+    assert not first.final and first.reason == sd.PRINT_PALE               # one sign alone never calls it a copy
     d = sd.decide(a, ACTIVE, [a])
     assert d.final and d.state == scan_result.NOT_CONFIRMED and d.reason == sd.PRINT_PALE
     assert d.verdict == "SUSPICIOUS" and d.try_no == 2
@@ -136,6 +136,50 @@ def test_a_number_the_engine_did_not_measure_is_not_a_sign():
     assert not sd.copied_print({"tc_4": 0.5, "pattern_blur_blocks": 0.3, "pm_green_L": 45.0})   # no red
     assert not sd.copied_print({"tc_4": 0.5, "pm_red_C": 30.0})                                  # no blur
     assert not sd.copied_print({"tc_4": 0.5, "pattern_blur_blocks": 0.1, "pm_red_C": 30.0})      # too sharp for tone
+
+
+# ── One photo is enough when two separate measurements agree ──────────────────
+
+# print_measures.copy_signs of kept bench photos (tint, red, green), and what the photo was doubted for.
+SURE = {"pm_copy_tint": 0.0190, "pm_copy_red": 19.0, "pm_copy_green": 0.868}          # a clear colour copy
+WEAKEST_COPY = {"pm_copy_tint": 0.0279, "pm_copy_red": 24.6, "pm_copy_green": 0.885}  # about the least clear one
+MEAN_ORIGINAL = {"pm_copy_tint": 0.0375, "pm_copy_red": 33.8, "pm_copy_green": 0.904}
+UNREAD = {"status": "grids_unreadable", "chroma_separation": 0.056, "pilot_mismatch": 5, "unread": 40, "border_edge": 0.37}
+
+
+def _doubt(matrix, path="still"):
+    decoded = matrix["status"] == "ok"
+    a = sd.assess(_engine("AUTHENTIC" if decoded else "COUNTERFEIT", 0.824 if decoded else 0.0, matrix,
+                          seed=123 if decoded else None, retake_requested=not decoded,
+                          retake_reasons=[] if decoded else ["grid_unreadable"]), capture_path=path)
+    a.pattern_id = 7 if decoded else None
+    return a
+
+
+@pytest.mark.parametrize("signs", [SURE, WEAKEST_COPY])
+@pytest.mark.parametrize("matrix, reason", [(COPY_26_DEC, sd.PRINT_PALE), (UNREAD, sd.COLOURS_UNREADABLE)])
+def test_a_colour_copy_is_answered_on_its_first_photo(signs, matrix, reason):
+    a = _doubt({**matrix, **signs})
+    d = sd.decide(a, ACTIVE if a.label_id else None, [])
+    assert d.final and d.try_no == 1 and d.state == scan_result.NOT_CONFIRMED and d.reason == reason
+
+
+def test_an_original_that_is_doubted_or_scores_low_is_not_called_a_copy_from_one_photo():
+    # Doubted, but the copy score is an original's (the bench original of 26 Dec 18:22:28 scores +0.6).
+    held = sd.decide(_doubt({**UNREAD, **MEAN_ORIGINAL}), None, [])
+    assert not held.final and held.reason == sd.COLOURS_UNREADABLE
+    # Not doubted: the copy score alone decides nothing, however low.
+    alone = _doubt({**ORIGINAL_26_DEC, **SURE})
+    assert alone.kind == "pass" and sd.decide(alone, ACTIVE, []).state == scan_result.REGISTERED
+
+
+def test_the_copy_score_needs_all_three_signs_and_a_real_photo_in_focus():
+    assert sd.copy_score(MEAN_ORIGINAL) == pytest.approx(0)
+    for name in SURE:
+        part = {k: v for k, v in SURE.items() if k != name}
+        assert sd.copy_score(part) is None and not sd.decide(_doubt({**UNREAD, **part}), None, []).final
+    assert not sd.decide(_doubt({**UNREAD, **SURE}, path="frame"), None, []).final          # video washes colour out
+    assert not sd.decide(_doubt({**UNREAD, **SURE, "border_edge": 0.9}), None, []).final    # out of focus
 
 
 # ── An out-of-focus photo ──────────────────────────────────────────────────────

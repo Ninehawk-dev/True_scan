@@ -1,6 +1,7 @@
-"""How the label was printed, measured from one photo: for observation only.
+"""How the label was printed, measured from one photo.
 
-None of these numbers decides anything. They are kept on every colour-label scan (and every bench
+Most of these numbers are for observation only and decide nothing; `copy_signs` and the red and green
+strengths are read by backend/scan_decision.py. They are kept on every colour-label scan (and every bench
 photo) so that a physical bench can show which of them, if any, tell an original print from a copy.
 Every key starts with "pm_" so the scan record picks them up as a group.
 
@@ -189,6 +190,107 @@ def grid_measures(bgr: np.ndarray, homography: np.ndarray, m1, m2) -> dict:
         out["pm_edge_ratio"] = round(out["pm_edge_cell"] / max(out["pm_edge_border"], 1e-3), 3)
     if len(bleed) >= 8:
         out["pm_bleed"] = round(float(np.median(bleed)), 3)
+    return out
+
+
+# ── The three signs of a colour copy ────────────────────────────────────────────
+
+_CS = 32                                 # rectified px per module
+_CPAD = 1.2                              # modules of paper kept round the code
+_CEDGE = 0.75                            # every photo is brought to this edge width (modules) first
+_LUMA = np.array([0.299, 0.587, 0.114], np.float32)
+_XYZ = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+
+
+def _to_linear(srgb: np.ndarray) -> np.ndarray:
+    x = np.clip(srgb, 0, 255) / 255.0
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4).astype(np.float32)
+
+
+def _to_srgb(linear: np.ndarray) -> np.ndarray:
+    x = np.clip(linear, 0, 1)
+    return (255 * np.where(x <= 0.0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - 0.055)).astype(np.float32)
+
+
+def copy_signs(bgr: np.ndarray, homography: np.ndarray, m1, m2, border_edge) -> dict:
+    """Three numbers a colour copier lowers, all from the photo itself: no key, no reference pattern, so they
+    are there even when the label can't be decoded.
+
+      pm_copy_tint   how much colour the pattern's light blocks still carry (a copier evens their faint tints out)
+      pm_copy_red    colour strength of the red cells, in linear light
+      pm_copy_green  how much red and blue light the green cells take away
+
+    A sharp photo and a soft one of the same print differ in all three, so every photo is first blurred, in
+    linear light, to the same edge width. `m1` / `m2` are the colours as READ. Returns {} when there is too
+    little to measure."""
+    side = int(round((matrix_label.AUTH_PX / M + 2 * _CPAD) * _CS))
+    k = M / _CS
+    to_label = np.array([[k, 0, -_CPAD * M], [0, k, -_CPAD * M], [0, 0, 1]], np.float64)
+    flat = cv2.warpPerspective(bgr, homography @ to_label, (side, side),
+                               flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_REPLICATE)
+    lin = _to_linear(flat[..., ::-1].astype(np.float32))
+    if border_edge is not None and border_edge < _CEDGE:
+        lin = cv2.GaussianBlur(lin, (0, 0), _CS * float(np.sqrt(_CEDGE ** 2 - border_edge ** 2)) / 2.563)
+    rgb = _to_srgb(lin)
+
+    def px(v: float) -> int:
+        return int(round((v + _CPAD) * _CS))
+
+    def centre(img, mx, my, lo=0.35, hi=0.65):
+        return img[px(my + lo):px(my + hi), px(mx + lo):px(mx + hi)].reshape(-1, 3)
+
+    cells = {"K": [], "R": [], "G": [], "B": []}
+    names = {-1: "R", 0: "G", 1: "B"}
+    top_x, top_y = matrix_label.TOP_RECT[0] / M, matrix_label.TOP_RECT[1] / M
+    right_x, right_y = matrix_label.RIGHT_RECT[0] / M, matrix_label.RIGHT_RECT[1] / M
+    for r in range(8):
+        for c in range(18):
+            inner = 1 <= r <= 6 and 1 <= c <= 16
+            for grid, at in ((m1, (top_x + c, top_y + r)), (m2, (right_x + 7 - r, right_y + c))):
+                ink = names.get(grid[r - 1][c - 1]) if inner else "K"
+                if ink is not None:
+                    cells[ink].append(at)
+
+    def black_and_paper(img):
+        black = np.median(np.concatenate([centre(img, x, y, 0.4, 0.6) for x, y in cells["K"]]), axis=0)
+        ring = []
+        for bx, by, bw, bh in ((0, 0, 18, 8), (right_x, right_y, 8, 18)):
+            for t in np.linspace(0.08, 0.92, 15):
+                spots = [(bx + bw * t, by - 0.85), (bx - 0.85, by + bh * t), (bx + bw + 0.85, by + bh * t)]
+                if by > 1:
+                    spots.append((bx + bw * t, by + bh + 0.85))
+                for x, y in spots:
+                    ring.append(img[px(y) - 2:px(y) + 3, px(x) - 2:px(x) + 3].reshape(-1, 3).mean(axis=0))
+        ring = np.array(ring)
+        grey = ring.mean(axis=1)
+        return black, np.median(ring[grey >= np.median(grey)], axis=0)
+
+    black, paper = black_and_paper(lin)
+    norm = (lin - black) / np.maximum(paper - black, 1e-4)
+    out = {}
+    if len(cells["R"]) >= 5:
+        red = np.median(np.array([np.median(centre(norm, x, y), axis=0) for x, y in cells["R"]]), axis=0)
+        t = (_XYZ @ np.clip(red, 0, None)) / (_XYZ @ np.ones(3))
+        f = np.where(t > 0.008856, np.cbrt(t), 7.787 * t + 16 / 116)
+        out["pm_copy_red"] = round(float(np.hypot(500 * (f[0] - f[1]), 200 * (f[1] - f[2]))), 2)
+    if len(cells["G"]) >= 5:
+        green = np.median(np.array([np.median(centre(norm, x, y), axis=0) for x, y in cells["G"]]), axis=0)
+        out["pm_copy_green"] = round(float(1 - (green[0] + green[2]) / 2), 4)
+
+    # The pattern, block by block: the colour left once what follows from brightness alone is taken out.
+    black, paper = black_and_paper(rgb)
+    y0 = px(right_y)
+    pattern = ((rgb - black) / np.maximum(paper - black, 1.0))[y0:px(right_y + 18), px(0):px(18)]
+    size = pattern.shape[0] / 32
+    means = np.array([pattern[int(round((i + 0.2) * size)):int(round((i + 0.8) * size)),
+                              int(round((j + 0.2) * size)):int(round((j + 0.8) * size))].reshape(-1, 3).mean(axis=0)
+                      for i in range(5, 27) for j in range(5, 27)])
+    luma = means @ _LUMA
+    basis = np.stack([np.ones_like(luma), luma, luma ** 2], axis=1)
+    rest = [axis - basis @ np.linalg.lstsq(basis, axis, rcond=None)[0]
+            for axis in ((means[:, 0] - means[:, 1]) / np.sqrt(2), (means[:, 0] + means[:, 1] - 2 * means[:, 2]) / np.sqrt(6))]
+    light = np.argsort(luma)[2 * (len(luma) // 3):]
+    out["pm_copy_tint"] = round(float(np.sqrt(rest[0][light].var() + rest[1][light].var())), 4)
     return out
 
 

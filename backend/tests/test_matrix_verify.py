@@ -262,6 +262,30 @@ def test_print_measures_are_kept_on_the_scan_record_and_change_no_answer(world, 
     assert result["verdict"] == "AUTHENTIC" and m["status"] == "ok"           # observation only
 
 
+def test_the_signs_of_a_copy_are_measured_even_when_the_label_cannot_be_decoded(world, db, tmp_path):
+    """A colour copy often reads too badly to name its label: its print is measured all the same."""
+    import scan_decision
+    path = _label_photo(_run(world, db)[0], tmp_path)
+    signs = ("pm_copy_tint", "pm_copy_red", "pm_copy_green")
+    good = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))["matrix"]
+    assert good["status"] == "ok" and all(isinstance(good[k], float) for k in signs)
+
+    img = cv2.imread(path).astype(np.float32)
+    grey = img @ np.array([0.114, 0.587, 0.299], np.float32)
+    washed = grey[..., None] + 0.16 * (img - grey[..., None])                  # most of the colour gone
+    rng = np.random.default_rng(3)                                             # and what is left is blotchy
+    h, w = grey.shape
+    blotches = cv2.resize(rng.normal(0, 16, (h // 24, w // 24, 3)).astype(np.float32), (w, h), interpolation=cv2.INTER_NEAREST)
+    washed += blotches * (grey < 200)[..., None]
+    copy = str(tmp_path / "washed.png")
+    cv2.imwrite(copy, np.clip(washed, 0, 255).astype(np.uint8))
+    result = cdp_engine.verify_pattern(copy, uploads_dir=str(tmp_path))
+    m = result["matrix"]
+    assert m["status"] != "ok" and all(isinstance(m[k], float) for k in signs), m
+    assert m["pm_copy_red"] < good["pm_copy_red"] and m["pm_copy_green"] < good["pm_copy_green"]
+    assert scan_decision.measures_of(result)["pm_copy_red"] == m["pm_copy_red"]
+
+
 def _measure_photo(img):
     """The grid measures of a photo of a rendered label, through the reader's own homography."""
     import matrix_reader

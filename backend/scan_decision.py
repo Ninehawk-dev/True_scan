@@ -17,8 +17,9 @@ its earlier tries):
      on the next photo with a similar measurement, or when the scan reaches its last try. A shaking
      hand changes between photos; a print does not. A label with no colour at all on a well-lit
      photo (a black-and-white copy) is final at once. Colours that read badly (COLOURS_UNREADABLE) or
-     a print with the signs of a copy (PRINT_PALE) wait for a second photo: one photo's light, or the
-     phone's own processing, can make an original read like a colour copy.
+     a print with the signs of a copy (PRINT_PALE) are final at once when a second, separate measurement
+     of the same photo agrees (surely_copied); otherwise they wait for a second photo: one photo's
+     light, or the phone's own processing, can make an original read like a colour copy.
      An out-of-focus photo says nothing about the print: whatever it looks like, it asks for another
      photo (SOFT_EDGE).
      A frame of the live video is not a photo: it can never lead to one of these colour answers,
@@ -82,6 +83,18 @@ GREEN_PALE = 40.0
 FADED_TC4 = 0.52
 FADED_GREEN = 46.0
 RED_STRONG = 50.0
+# The second measurement that lets one photo call a label a copy (print_measures.copy_signs): how much colour
+# the pattern's light blocks keep, the strength of the red and the depth of the green, each as (mean, spread)
+# over the 21 kept bench originals of 22 and 26 Dec. Their mean standard score is the copy score.
+#                                   21 originals        20 colour copies (4 of them on an iPhone)
+#   copy score                      -1.3 to 1.7         -4.5 to -2.0
+#   doubted, and below SURE_COPY    0                   20
+# The doubt itself comes from other numbers, so both have to be wrong for an original to be called a copy.
+# The one bench original that is doubted scores +0.6. Dimming, blurring, halving or warming those photos by
+# computer moved no original past the limit; taking a quarter of the colour out moved 12, so a phone with very
+# pale colours is the known risk. Chosen on the photos it is tested on: provisional, like the limits above.
+COPY_SIGNS = (("pm_copy_tint", 0.0375, 0.0048), ("pm_copy_red", 33.8, 4.4), ("pm_copy_green", 0.904, 0.010))
+SURE_COPY = -1.65
 # Out of focus: the step from paper to the grids' black border, in grid cells (matrix_reader._border_edge).
 # A blurred photo mixes neighbouring cells, so an original's colours read weak and wrong, as a copy's do.
 # On 26 Dec seven blurred photos were answered "Copy suspected" at 0.87-1.22, one of them (17:32:00) of a
@@ -299,6 +312,23 @@ def copied_print(measures: dict) -> bool:
     return red is not None and ((red < RED_WEAK and (pale or pale_green)) or (red < RED_STRONG and faded))
 
 
+def copy_score(measures: dict) -> Optional[float]:
+    """How far below the bench originals this print's colour lies, in spreads (see COPY_SIGNS); None unless all
+    three signs were measured."""
+    values = [(_number(measures.get(name)), mean, spread) for name, mean, spread in COPY_SIGNS]
+    if any(value is None for value, _, _ in values):
+        return None
+    return sum((value - mean) / spread for value, mean, spread in values) / len(values)
+
+
+def surely_copied(attempt: Attempt) -> bool:
+    """Whether one photo is enough to call the label a copy: its colours or print are doubted, and the
+    separate copy score agrees."""
+    score = copy_score(attempt.measures)
+    return (attempt.kind == "label" and attempt.reason in (COLOURS_UNREADABLE, PRINT_PALE)
+            and score is not None and score < SURE_COPY)
+
+
 def _clearly_good(attempt: Attempt, line: float) -> bool:
     score = attempt.measures.get("score")
     # The tiny allowance is for arithmetic only: 0.65 + 0.05 is 0.7000000000000001 in floating point,
@@ -383,11 +413,12 @@ def decide(attempt: Attempt, pattern: Optional[dict], history: list[Attempt], *,
         # No colour at all on a well-lit photo is final at once: on 22 Dec black-and-white copies read
         # 0.02-0.08 apart and no original below 0.097; colour_missing means under 0.03.
         repeated = bool(history) and _same_problem(history[-1], attempt)
-        # No other sign is, however strong. An iPhone's own photo of an original read three of its
-        # reference colours wrong at chroma 0.065, as a copy does, and the same label registered cleanly
-        # 18 s later (27 Dec 11:58:59 and 11:59:17); one photo in dim, cool light gave an original the
-        # signs of a copied print (26 Dec 19:04). A second photo of a copy shows its signs again.
-        at_once = attempt.reason == COLOURS_MISSING
+        # A colour doubt alone is not. An iPhone's own photo of an original read three of its reference
+        # colours wrong at chroma 0.065, as a copy does, and the same label registered cleanly 18 s later
+        # (27 Dec 11:58:59 and 11:59:17); one photo in dim, cool light gave an original the signs of a
+        # copied print (26 Dec 19:04). With the copy score agreeing it is final (surely_copied); without
+        # it, a second photo of a copy shows its signs again.
+        at_once = attempt.reason == COLOURS_MISSING or surely_copied(attempt)
         # On the last try the doubt stands only when an earlier photo of the scan was doubted too.
         # A first doubt on the last photo, after two poor ones, is still one photo's evidence.
         second_doubt = last_try and any(h.kind == "label" for h in history)

@@ -76,9 +76,9 @@ describe('what the live scanner asks for', () => {
 
   it('keeps a size that was right a little past the limit, in both directions', () => {
     const right = look(start, label(), 400);
-    expect(look(right, label({ cellPx: READY_CELL.max + 0.2 }), 600).states).not.toContain('too_close');
-    expect(look(right, label({ cellPx: READY_CELL.min - 0.2 }), 600).states).not.toContain('too_far');
-    expect(look(start, label({ cellPx: READY_CELL.max + 0.2 }), 600).gate.state).toBe('too_close');
+    expect(look(right, label({ cellPx: READY_CELL.max + 0.1 }), 600).states).not.toContain('too_close');
+    expect(look(right, label({ cellPx: READY_CELL.min - 0.1 }), 600).states).not.toContain('too_far');
+    expect(look(start, label({ cellPx: READY_CELL.max + 0.1 }), 600).gate.state).toBe('too_close');
   });
 
   it('asks for more distance after three seconds out of focus, and offers the button after six', () => {
@@ -91,7 +91,7 @@ describe('what the live scanner asks for', () => {
 
   it('keeps saying which way to move while the shopper is getting there', () => {
     const far = look(start, label({ cellPx: 5.5 }), 4000);
-    const close = look(far, label({ cellPx: 9.5 }), 4000);
+    const close = look(far, label({ cellPx: 10 }), 4000);
     expect(close.states).not.toContain('tap');
     expect(look(close, label({ sharpness: 0.2 }), 1000).gate.state).toBe('blurred');
   });

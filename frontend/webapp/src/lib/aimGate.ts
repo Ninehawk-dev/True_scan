@@ -7,14 +7,15 @@
 /**
  * Every number below is PROVISIONAL, from photos stored up to 28 Dec 2026, until the phone bench is done.
  *
- * Size, in px per grid cell of a 1920 px wide video. A camera still has about 1.7 times as many, and stills
- * at 12-14 px per cell read best: larger ones were mostly taken too close for the lens to focus.
+ * Size, in px per grid cell of a 1920 px wide video. A camera still has about 1.7 times as many. The server
+ * refuses one under 11.2 px per cell as too far, so the smaller limit gives 12; the larger gives 15-16, where
+ * a lens held that close may not focus: the focus check has the last word there.
  */
-export const READY_CELL = { min: 6.5, max: 8.5 };
+export const READY_CELL = { min: 7, max: 9.2 };
 /** Once the size is right it stays right this far past the limits, so the box doesn't flicker at the edge. */
-const CELL_SLACK = 0.3;
+const CELL_SLACK = 0.2;
 /** Sizes a photo taken by hand can still be read at: outside them "tap the button" would waste a try. */
-const TAP_CELL = { min: 5, max: 11 };
+const TAP_CELL = { min: 6.7, max: 11 };
 /** labelSharpness (best of the last looks) below this gave soft photos in 6 of 10 cases. */
 export const FOCUS_FLOOR = 0.4;
 /** A look counts as focused when it is this close to the sharpest of the last PEAK_MS: the lens has settled. */

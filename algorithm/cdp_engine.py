@@ -3510,6 +3510,19 @@ def _matrix_answer(status, ts, uploads_dir, info, aligned=None, detection=None, 
     }
 
 
+def _copy_signs(captured_bgr, read):
+    """The three signs of a colour copy (print_measures.copy_signs), or nothing when they can't be measured:
+    a measure that fails must never stop a check."""
+    if read is None:
+        return {}
+    try:
+        import print_measures
+        return print_measures.copy_signs(captured_bgr, read.homography, read.m1, read.m2, read.stats.get("border_edge"))
+    except Exception as _e:
+        print(f"[MATRIX] copy signs failed ({_e})")
+        return {}
+
+
 def _matrix_front(captured_bgr, ts, uploads_dir):
     """Step 1 for colour-matrix labels: read the grids, align by their corners, check the issue.
 
@@ -3524,6 +3537,7 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         if exc.reason == "not_found":
             return None
         print(f"[MATRIX] grids found but {exc.reason}: {exc.detail} {exc.info or ''}")
+        exc.info = {**(exc.info or {}), **_copy_signs(captured_bgr, getattr(exc, "read", None))}
         # Grids that are there but unreadable ask for another photo; they never go to the classic
         # Data Matrix reader, which can't read them and would only spend minutes trying.
         return {"answer": _matrix_answer(exc.reason, ts, uploads_dir, dict(exc.info, detail=exc.detail),
@@ -3535,6 +3549,7 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
             # The three distances between the label's own reference colours (matrix_reader._classify),
             # and how wide the border's edge is in the photo (matrix_reader._border_edge).
             **{k: read.stats[k] for k in ("sep_rg", "sep_rb", "sep_gb", "border_edge") if k in read.stats}}
+    info.update(_copy_signs(captured_bgr, read))
     print(f"[MATRIX] grids read: {info}")
 
     dbg_align = {}

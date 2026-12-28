@@ -480,7 +480,9 @@ def read_grids(image_bgr: np.ndarray) -> GridRead:
         raise MatrixReadError("colour_missing", f"pilot colours {best.chroma_separation:.3f} apart", info)
     if best is not None:
         # An all-ink pair with a solid border, in the label's layout, but its pilots don't read.
-        raise MatrixReadError("grids_unreadable", unreadable.detail if unreadable else "pilot cells misread", info)
+        failed = MatrixReadError("grids_unreadable", unreadable.detail if unreadable else "pilot cells misread", info)
+        failed.read = best                             # its print can still be measured (print_measures.copy_signs)
+        raise failed
     if unreadable is not None:
         raise unreadable
     raise MatrixReadError("not_found", "no pair of colour grids found")
