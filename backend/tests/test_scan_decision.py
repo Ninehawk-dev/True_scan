@@ -173,6 +173,29 @@ def test_an_original_that_is_doubted_or_scores_low_is_not_called_a_copy_from_one
     assert alone.kind == "pass" and sd.decide(alone, ACTIVE, []).state == scan_result.REGISTERED
 
 
+# Live copies of 28 Dec, 18:16:11 (its score failed by a published model) and 18:20:58 (grids unread, colours not weak).
+def test_a_copy_whose_pattern_score_also_fails_is_answered_on_its_first_photo():
+    a = sd.assess(_engine("AUTHENTIC", 0.8148, {**COPY_26_DEC, **SURE}), score_verdict="COUNTERFEIT")
+    a.pattern_id = 7
+    d = sd.decide(a, ACTIVE, [])
+    assert d.final and d.try_no == 1 and d.reason == sd.PRINT_PALE and d.state == scan_result.NOT_CONFIRMED
+    # An original whose score fails has no sign of a copy: a mismatch, and another photo, as before.
+    original = sd.assess(_engine("SUSPICIOUS", 0.62, {**ORIGINAL_26_DEC, **MEAN_ORIGINAL}))
+    assert original.reason == sd.PRINT_MISMATCH and not sd.decide(original, ACTIVE, []).final
+
+
+def test_a_copy_whose_grids_do_not_read_though_its_colours_are_not_weak_is_a_copy_not_a_poor_photo():
+    unread = {"status": "uncorrectable", "chroma_separation": 0.13, "pilot_mismatch": 3, "unread": 60, "border_edge": 0.31}
+    d = sd.decide(_doubt({**unread, **SURE}), None, [])
+    assert d.final and d.reason == sd.COLOURS_UNREADABLE
+    # Without the copy score, or out of focus, or with few cells unread, it is still the photo's fault.
+    for matrix in (unread, {**unread, **MEAN_ORIGINAL}, {**unread, **SURE, "unread": 12}):
+        held = _doubt(matrix)
+        assert (held.kind, held.reason) == ("photo", sd.GRIDS_UNCLEAR) and not sd.decide(held, None, []).final
+    assert _doubt({**unread, **SURE, "border_edge": 0.9}).reason == sd.PHOTO_SOFT
+    assert _doubt({**unread, **SURE}, path="frame").reason == sd.PHOTO_VIDEO
+
+
 def test_the_copy_score_needs_all_three_signs_and_a_real_photo_in_focus():
     assert sd.copy_score(MEAN_ORIGINAL) == pytest.approx(0)
     for name in SURE:

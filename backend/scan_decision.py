@@ -260,19 +260,23 @@ def _sort(result: dict, score_verdict: Optional[str]) -> Attempt:
             return Attempt("no_code", NOT_ISSUED, measures)
         if weak_colour:
             return Attempt("label", COLOURS_UNREADABLE, measures)
+        if _colours_doubtful(matrix) and _scores_as_copy(measures):
+            # The colours are not weak overall, but too many cells can't be read and the copy score agrees: the
+            # print, not the photo. Copies ended as "no clear photo" after three tries this way (28 Dec 18:21).
+            return Attempt("label", COLOURS_UNREADABLE, measures)
         return Attempt("photo", GRIDS_UNCLEAR, measures)
     if result.get("retake_requested"):
         flags = set(result.get("retake_reasons") or [])
         reason = next((code for flag, code in _RETAKE_FLAGS if flag in flags), PHOTO_SOFT)
         return Attempt("photo", reason, measures, label_id=seed)
-    verdict = score_verdict or result.get("verdict")
-    if verdict == "AUTHENTIC":
-        if _colours_doubtful(matrix):
-            # The print score passed, but the colours read like a copy's: a doubt, never a pass.
-            return Attempt("label", COLOURS_UNREADABLE, measures, label_id=seed)
-        if copied_print(measures):
-            # Clean colours and a passing score, but the print shows the signs of a copy.
-            return Attempt("label", PRINT_PALE, measures, label_id=seed)
+    # The signs of a copy come before the pattern score, whichever way that went. A pass is never given over
+    # them; and a copy that also fails the score is told so on its first photo, not held as a mere mismatch
+    # (28 Dec 18:15 to 18:22: a published model failed the copies' scores, and each needed two or three photos).
+    if _colours_doubtful(matrix):
+        return Attempt("label", COLOURS_UNREADABLE, measures, label_id=seed)
+    if copied_print(measures):
+        return Attempt("label", PRINT_PALE, measures, label_id=seed)
+    if (score_verdict or result.get("verdict")) == "AUTHENTIC":
         return Attempt("pass", "", measures, label_id=seed)
     return Attempt("label", PRINT_MISMATCH, measures, label_id=seed)
 
@@ -324,9 +328,13 @@ def copy_score(measures: dict) -> Optional[float]:
 def surely_copied(attempt: Attempt) -> bool:
     """Whether one photo is enough to call the label a copy: its colours or print are doubted, and the
     separate copy score agrees."""
-    score = copy_score(attempt.measures)
     return (attempt.kind == "label" and attempt.reason in (COLOURS_UNREADABLE, PRINT_PALE)
-            and score is not None and score < SURE_COPY)
+            and _scores_as_copy(attempt.measures))
+
+
+def _scores_as_copy(measures: dict) -> bool:
+    score = copy_score(measures)
+    return score is not None and score < SURE_COPY
 
 
 def _clearly_good(attempt: Attempt, line: float) -> bool:
