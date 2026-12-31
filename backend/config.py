@@ -100,6 +100,10 @@ GODMODE_TOTP_SECRET = os.environ.get("GODMODE_TOTP_SECRET", "").strip()
 # a label placement that asks for a QR is refused while it is.
 VERIFY_BASE_URL = os.environ.get("VERIFY_BASE_URL", "").strip().rstrip("/")
 
+# The short scanner link in the small QR printed in a colour label's corner (artwork.CORNER): at most
+# 20 characters, in capitals, so it fits the smallest QR. Set it empty to switch that QR off.
+SHORT_LINK = os.environ.get("SHORT_LINK", "HTTPS://TSCN.IN/S").strip().upper()
+
 
 def verify_address_is_test() -> bool:
     """True when the QR address is one nobody owns for good: a bare IP, localhost, or a free name that just

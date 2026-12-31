@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  QR_SIDES, defaultJoinedQr, defaultQr, footprintMm, joinedQr, markSizeMm, placementProblem, withJoinedQr,
+  QR_SIDES, cornerQr, defaultJoinedQr, defaultQr, footprintMm, joinedQr, markSizeMm, placementProblem, withJoinedQr, withQrFor,
 } from '../components/ArtworkEditor';
 import { ApiError, buildUrl, detailMessage, filenameFrom, request, setStepUpHandler, setToken, setUnauthorizedHandler } from './api';
 import type { ArtworkPage, Placement } from './types';
@@ -162,6 +162,42 @@ describe('placement rules (mirror the engine)', () => {
     // What the QR opens stays as chosen when the code moves.
     const common = withJoinedQr({ ...small, x_mm: 50, qr: { ...joinedQr(small, 'below'), link: 'common' } });
     expect(common.qr).toMatchObject({ joined: 'below', link: 'common' });
+  });
+
+  // The numbers artwork.corner_qr gives for the same placements: the two must agree.
+  it('puts the small QR in the corner of the code, turning and growing with it', () => {
+    const small: Placement = { page: 0, x_mm: 30, y_mm: 30, size_mm: 7.5, rotation: 0, white_backing: true };
+    const at = (changes: Partial<Placement>) => {
+      const { x_mm, y_mm, size_mm } = cornerQr({ ...small, ...changes });
+      return [x_mm, y_mm, size_mm];
+    };
+    expect(at({})).toEqual([38.792, 29.619, 4.929]);
+    expect(at({ rotation: 90 })).toEqual([38.792, 38.792, 4.929]);
+    expect(at({ rotation: 180 })).toEqual([29.619, 38.792, 4.929]);
+    expect(at({ rotation: 270 })).toEqual([29.619, 29.619, 4.929]);
+    expect(at({ size_mm: 15 })).toEqual([46.583, 28.238, 9.857]);
+    expect(at({ white_backing: false })).toEqual([37.792, 28.619, 4.929]);
+    expect(markSizeMm(small, cornerQr(small))[0]).toBeCloseTo(13.72, 2);
+  });
+
+  it('allows the corner QR under 12 mm and over the code, but not off the page', () => {
+    const small: Placement = { page: 0, x_mm: 30, y_mm: 30, size_mm: 7.5, rotation: 0, white_backing: true };
+    expect(placementProblem({ ...small, qr: cornerQr(small) }, pages)).toBeNull();
+    const top = { ...small, y_mm: 0 };
+    expect(placementProblem({ ...top, qr: cornerQr(top) }, pages)).toMatch(/corner reaches just past the code/);
+    expect(withJoinedQr({ ...small, x_mm: 50, qr: cornerQr(small) }).qr).toEqual(cornerQr({ ...small, x_mm: 50 }));
+  });
+
+  it('gives a colour label the corner QR and never leaves it on a classic label', () => {
+    const page = pages[0] as ArtworkPage;
+    const free: Placement = { page: 0, x_mm: 5, y_mm: 5, size_mm: 7.5, rotation: 0, white_backing: true, qr: { x_mm: 40, y_mm: 5, size_mm: 14 } };
+    const colour = withQrFor('NH-C1', free, page);
+    expect(colour.qr?.joined).toBe('corner');
+    expect(withQrFor('NH-C1', colour, page)).toBe(colour);
+    expect(withQrFor('classic', free, page)).toBe(free);
+    const classic = withQrFor('classic', colour, page);
+    expect(classic.qr?.joined).toBeUndefined();
+    expect(placementProblem(classic, pages)).toBeNull();
   });
 });
 

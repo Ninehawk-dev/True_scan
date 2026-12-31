@@ -396,13 +396,17 @@ export interface QrSpec {
   x_mm: number;
   y_mm: number;
   size_mm: number;
-  /** Set when the QR is joined to the SecureCode as one mark: the server then works out the three numbers. */
-  joined?: QrSide | null;
+  /** Set when the QR is joined to the SecureCode as one mark: the server then works out the three numbers.
+   *  'corner' is the small QR between a colour label's two grids; it always opens the scanner. */
+  joined?: QrSide | 'corner' | null;
   /** What the QR opens: 'common' the scanner, the same QR on every label; 'label' this label's own page. */
   link?: QrLink;
 }
 
 export type QrLink = 'label' | 'common';
+
+/** How a label's SecureCode is printed: red, green and blue grids, or two Data Matrix codes. */
+export type LabelFormat = 'NH-C1' | 'classic';
 
 export const MIN_QR_MM = 12;
 /** A joined QR is as tall as the code block, but never larger than this (artwork.py). */

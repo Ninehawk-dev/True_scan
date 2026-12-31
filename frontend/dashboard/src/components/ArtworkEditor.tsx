@@ -2,7 +2,7 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { errorText } from '../lib/api';
 import {
-  MAX_JOINED_QR_MM, MIN_QR_MM, type ArtworkConfig, type ArtworkPage, type PatternSize, type Placement, type QrLink, type QrSide,
+  MAX_JOINED_QR_MM, MIN_QR_MM, type ArtworkConfig, type ArtworkPage, type LabelFormat, type PatternSize, type Placement, type QrLink, type QrSide,
   type QrSpec, type Rotation, type SeamBand,
 } from '../lib/types';
 import { Chip } from './ui';
@@ -142,9 +142,40 @@ export function joinedQr(p: Placement, side: QrSide, quietMm = 1): QrSpec {
   return { joined: side, x_mm: round3(at[side][0]), y_mm: round3(at[side][1]), size_mm: round3(size) };
 }
 
+/** Engine layout, in units of a 504-unit pattern: the white beside each grid, and where the pattern starts. */
+const GRID_QUIET = 34 / 504;
+const PATTERN_TOP = 258 / 504;
+/** The corner QR's ink is 4.5 mm beside a 7.5 mm pattern: 21 modules, with one module of white round them. */
+const CORNER_MODULE = 4.5 / 7.5 / 21;
+
+/**
+ * Mirrors artwork.corner_qr: the small QR in the empty corner between a colour label's two grids. It is
+ * part of the mark, so it turns with the code, and it reaches a little past the code's own square.
+ */
+export function cornerQr(p: Placement, quietMm = 1): QrSpec {
+  const module = p.size_mm * CORNER_MODULE;
+  const size = 23 * module;
+  const block = p.size_mm * BLOCK_PER_PATTERN;
+  let dx = p.size_mm * (1 + GRID_QUIET) - module + size / 2 - block / 2;
+  let dy = p.size_mm * (PATTERN_TOP - GRID_QUIET) + module - size / 2 - block / 2;
+  for (let turn = 0; turn < p.rotation; turn += 90) [dx, dy] = [-dy, dx];
+  const half = footprintMm(p.size_mm, p.white_backing, quietMm) / 2 - size / 2;
+  return { joined: 'corner', link: 'common', x_mm: round3(p.x_mm + half + dx), y_mm: round3(p.y_mm + half + dy), size_mm: round3(size) };
+}
+
+/** The QR a run starts with: a colour label carries the small one in its corner, a classic label never does. */
+export function withQrFor(format: LabelFormat, p: Placement, page: ArtworkPage, quietMm = 1): Placement {
+  if (format === 'NH-C1') return p.qr?.joined === 'corner' ? p : { ...p, qr: cornerQr(p, quietMm) };
+  return p.qr?.joined === 'corner' ? { ...p, qr: defaultQr(page, p, quietMm) } : p;
+}
+
 /** The whole mark (code and joined QR) as width × height in mm, for the note under the switch. */
 export function markSizeMm(p: Placement, qr: QrSpec, quietMm = 1): [number, number] {
   const foot = footprintMm(p.size_mm, p.white_backing, quietMm);
+  if (qr.joined === 'corner') {
+    const at = cornerQr({ ...p, x_mm: 0, y_mm: 0, rotation: 0 }, quietMm);
+    return [foot - at.y_mm, foot - at.y_mm];
+  }
   const gap = p.white_backing ? 0 : quietMm;
   const long = foot + gap + qr.size_mm;
   const short = Math.max(foot, qr.size_mm);
@@ -153,7 +184,8 @@ export function markSizeMm(p: Placement, qr: QrSpec, quietMm = 1): [number, numb
 
 /** A placement whose joined QR follows the code: called after every change to the draft. */
 export function withJoinedQr(p: Placement, quietMm = 1): Placement {
-  return p.qr?.joined ? { ...p, qr: { ...p.qr, ...joinedQr(p, p.qr.joined, quietMm) } } : p;
+  if (!p.qr?.joined) return p;
+  return { ...p, qr: { ...p.qr, ...(p.qr.joined === 'corner' ? cornerQr(p, quietMm) : joinedQr(p, p.qr.joined, quietMm)) } };
 }
 
 /** A new QR opens the scanner: one plain link, the same on every label. */
@@ -162,15 +194,19 @@ export const DEFAULT_QR_LINK: QrLink = 'common';
 /** Mirrors the engine's QR checks (artwork.py): size, on the page, clear of the code and the band. */
 export function qrProblem(qr: QrSpec, p: Placement, page: ArtworkPage, quietMm = 1): string | null {
   if (![qr.x_mm, qr.y_mm, qr.size_mm].every(Number.isFinite)) return 'The QR code needs a position and a size in mm.';
-  if (qr.size_mm < MIN_QR_MM) return `The QR code must be at least ${MIN_QR_MM} mm: smaller ones don't scan reliably once printed.`;
+  const corner = qr.joined === 'corner';
+  if (qr.size_mm < MIN_QR_MM && !corner) return `The QR code must be at least ${MIN_QR_MM} mm: smaller ones don't scan reliably once printed.`;
   if (qr.x_mm < 0 || qr.y_mm < 0 || qr.x_mm + qr.size_mm > page.width_mm + 1e-6 || qr.y_mm + qr.size_mm > page.height_mm + 1e-6) {
+    if (corner) {
+      return `The small QR in the SecureCode's corner reaches just past the code and runs off the page. Move the SecureCode away from the edge (the page is ${page.width_mm} × ${page.height_mm} mm).`;
+    }
     if (qr.joined) {
       return `The QR code joined on that side runs off the page. Move the SecureCode, or join the QR on another side (the page is ${page.width_mm} × ${page.height_mm} mm).`;
     }
     return `The QR code runs off the page. Keep it within ${page.width_mm} × ${page.height_mm} mm.`;
   }
   const block = footprintMm(p.size_mm, p.white_backing, quietMm);
-  if (overlaps(qr.x_mm, qr.y_mm, qr.size_mm, qr.size_mm, p.x_mm, p.y_mm, block, block)) {
+  if (!corner && overlaps(qr.x_mm, qr.y_mm, qr.size_mm, qr.size_mm, p.x_mm, p.y_mm, block, block)) {
     return 'The QR code would print on top of the SecureCode. Move one of them apart.';
   }
   const band = p.seam;
@@ -480,6 +516,8 @@ export function PagePreview({ loadPdf, fileVersion, page, placement, quietMm, on
               top: (trimT + placement.qr.y_mm) * px,
               width: placement.qr.size_mm * px,
               height: placement.qr.size_mm * px,
+              // The corner QR sits on the code's own white, so it is drawn over it.
+              zIndex: placement.qr.joined === 'corner' ? 1 : undefined,
             }}
           >
             <span>QR</span>
@@ -719,7 +757,7 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
             </span>
           </span>
         </label>
-        {qr ? (
+        {qr && qr.joined !== 'corner' ? (
           <div className="field">
             <label htmlFor="qr-link">What the QR opens</label>
             <select id="qr-link" value={qr.link ?? 'label'} onChange={(e) => set({ qr: { ...qr, link: e.target.value as QrLink } })}>
@@ -765,6 +803,8 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
                 value={qr.joined}
                 onChange={(e) => set({ qr: { ...joinedQr(draft, e.target.value as QrSide, quiet), link: qr.link } })}
               >
+                {/* Chosen while making a colour label run; it can be kept here, not picked. */}
+                {qr.joined === 'corner' ? <option value="corner" disabled>In its corner (colour labels)</option> : null}
                 {QR_SIDES.map((side) => (
                   <option key={side} value={side}>
                     {side.charAt(0).toUpperCase() + side.slice(1)}

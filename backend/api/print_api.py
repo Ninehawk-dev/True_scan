@@ -24,8 +24,8 @@ import config
 import matrix_keys
 import mfa
 from artwork import (MAX_ARTWORK_BYTES, MIN_GUTTER_MM, MIN_MARGIN_MM, MIN_QR_MM, PAPERS, PATTERN_SIZES_MM, PROOF_TOKEN, QUIET_MM,
-                     build_print_pdf, build_sheet_pdf, describe_pdf, footprint_mm, sheet_defaults, sheet_layout,
-                     validate_placement, with_resolved_qr)
+                     build_print_pdf, build_sheet_pdf, describe_pdf, footprint_mm, has_corner_qr, sheet_defaults,
+                     sheet_layout, short_link, validate_placement, with_resolved_qr)
 from auth import current_account
 from api.brand_api import _label_tools, brand_scope, require_brand_admin
 from database import download_raw_file, get_db, get_next_id, reserve_ids, upload_raw_file
@@ -129,11 +129,13 @@ class QrSpec(BaseModel):
     scan itself doesn't also check.
 
     `joined` makes the QR one mark with the SecureCode: it sits on that side of the code, and its
-    position and size are worked out by the server (artwork.joined_qr), not taken from here."""
-    x_mm: float = Field(0.0, ge=0)
-    y_mm: float = Field(0.0, ge=0)
-    size_mm: float = Field(MIN_QR_MM, ge=MIN_QR_MM, le=60)
-    joined: Optional[Literal["left", "right", "above", "below"]] = None
+    position and size are worked out by the server (artwork.joined_qr), not taken from here. "corner"
+    is the small QR between a colour label's two grids (artwork.corner_qr); only that one may be
+    smaller than 12 mm, which artwork.validate_placement checks."""
+    x_mm: float = 0.0
+    y_mm: float = 0.0
+    size_mm: float = Field(MIN_QR_MM, gt=0, le=60)
+    joined: Optional[Literal["left", "right", "above", "below", "corner"]] = None
     # "label": this label's own page, a different QR on every label. "common": just the scanner, the
     # same plain link on every label (artwork.common_link).
     link: Literal["label", "common"] = "label"
@@ -268,13 +270,15 @@ def artwork_file(cid: int, request: Request, brand_id: Optional[int] = Query(Non
     return _send_once(_artwork_to_temp(doc), media_type="application/pdf", filename=doc["filename"])
 
 
-def _proof(doc: dict) -> FileResponse:
+def _proof(doc: dict, label_format: str = matrix_keys.CLASSIC) -> FileResponse:
     """A one-unit print file with a throwaway sample code, so placement can be checked before printing."""
     artwork = _artwork_to_temp(doc)
     try:
         sheet = {**sheet_defaults(), **(doc.get("sheet") or {})}
+        colour = ({"label_format": matrix_keys.FORMAT, "matrix_key_version": matrix_keys.current_version()}
+                  if label_format == matrix_keys.FORMAT else {})
         sample = lambda: {"seed": secrets.randbelow(2 ** 31), "serial_number": "PROOF", "pattern_size": 512, "block_size": 16,
-                          "token": PROOF_TOKEN, "proof": True}
+                          "token": PROOF_TOKEN, "proof": True, **colour}
         if sheet.get("enabled"):
             page = doc["pages"][doc["placement"].get("page", 0)]
             count = max(sheet_layout(sheet, page, doc["placement"])["per_sheet"], 1)
@@ -287,8 +291,12 @@ def _proof(doc: dict) -> FileResponse:
 
 
 @router.get("/api/brand/artwork/{cid}/proof")
-def artwork_proof(cid: int, request: Request, brand_id: Optional[int] = Query(None)):
-    return _proof(_brand_config(brand_scope(request, "labels", brand_id), cid))
+def artwork_proof(cid: int, request: Request, brand_id: Optional[int] = Query(None),
+                  label_format: Literal["classic", "NH-C1"] = Query("classic")):
+    doc = _brand_config(brand_scope(request, "labels", brand_id), cid)
+    if label_format == matrix_keys.FORMAT:
+        _ensure_colour_labels(request)
+    return _proof(doc, label_format)
 
 
 @router.delete("/api/brand/artwork/{cid}")
@@ -368,8 +376,21 @@ def _check_vendor(scope: int, vendor_id: Optional[int]) -> Optional[dict]:
     return vendor
 
 
+def _ensure_colour_labels(request: Request) -> None:
+    """Colour-matrix labels: platform staff only, and only with the keys they are made from."""
+    if current_account(request)["role"] != "godmode":
+        raise HTTPException(403, "Colour-matrix labels are still being tested; only platform staff can make them")
+    if not matrix_keys.configured():
+        raise HTTPException(503, "Colour-matrix labels need MATRIX_KEYS on the server")
+
+
 def _ensure_qr_possible(placement: dict) -> None:
-    if placement.get("qr") and not config.VERIFY_BASE_URL:
+    if has_corner_qr(placement):
+        try:
+            short_link()
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+    elif placement.get("qr") and not config.VERIFY_BASE_URL:
         raise HTTPException(422, "This label has a QR code, but the verification address isn't set up yet "
                                  "(VERIFY_BASE_URL). Remove the QR from the placement or set the address first.")
 
@@ -558,10 +579,11 @@ def create_print_job(body: PrintJobBody, request: Request, brand_id: Optional[in
         raise HTTPException(first.status, first.detail)
     doc, vendor, product = found["doc"], found["vendor"], found["product"]
     if body.label_format == matrix_keys.FORMAT:
-        if current_account(request)["role"] != "godmode":
-            raise HTTPException(403, "Colour-matrix labels are still being tested; only platform staff can make them")
-        if not matrix_keys.configured():
-            raise HTTPException(503, "Colour-matrix labels need MATRIX_KEYS on the server")
+        _ensure_colour_labels(request)
+    elif has_corner_qr(doc["placement"]):
+        # Printed and scanned only on colour labels so far, so a classic run doesn't carry it.
+        raise HTTPException(422, "The small QR in the corner is for colour-matrix labels only. Choose that label type, "
+                                 "or place the QR on its own")
 
     serials = _serials(body)
     now = datetime.utcnow()

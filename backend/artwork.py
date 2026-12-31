@@ -41,6 +41,12 @@ MIN_QR_MM = 12.0
 # at least the minimum, and never larger than this beside the 15 mm pattern.
 MAX_JOINED_QR_MM = 16.0
 JOIN_SIDES = ("left", "right", "above", "below")
+# The small QR printed in the empty corner between a colour label's two grids. It carries only the short
+# scanner link (config.SHORT_LINK), which fits the smallest QR (version 1, 21 modules), so its ink is
+# 4.5 mm beside the 7.5 mm pattern. It has 1 module of white of its own and keeps the grids' own white.
+CORNER = "corner"
+CORNER_MODULES = 21
+CORNER_INK_PER_PATTERN = 4.5 / 7.5
 # Stands in for the verification address on proofs, so placement can be checked before the real
 # address exists. It is never used on a real print file.
 PROOF_VERIFY_BASE = "https://verify.invalid"
@@ -224,12 +230,84 @@ def joined_qr(placement: dict) -> dict:
     return {"x_mm": round(qx, 3), "y_mm": round(qy, 3), "size_mm": round(size, 3)}
 
 
+def _corner_box(size_mm: float) -> tuple[float, float, float]:
+    """The corner QR's white square on an unturned code: its left and bottom edges, in mm to the right
+    of and below the code block's top-left corner, and its side. It reaches past the block's top and
+    right edges, so the bottom edge is what is fixed."""
+    px = size_mm / matrix_label.PATTERN_PX
+    module = size_mm * CORNER_INK_PER_PATTERN / CORNER_MODULES
+    left = (matrix_label.PATTERN_PX + matrix_label.QUIET_PX) * px - module
+    bottom = (matrix_label.PATTERN_RECT[1] - matrix_label.QUIET_PX) * px + module
+    return left, bottom, (CORNER_MODULES + 2) * module
+
+
+def corner_qr(placement: dict) -> dict:
+    """Where the corner QR (with its white) lands on the artwork. It is part of the mark, so it turns
+    with the code."""
+    left, bottom, side = _corner_box(placement["size_mm"])
+    block = placement["size_mm"] * BLOCK_PER_PATTERN
+    dx, dy = left + side / 2 - block / 2, bottom - side / 2 - block / 2     # from the code's centre, y down
+    for _ in range(int(placement.get("rotation") or 0) // 90):
+        dx, dy = -dy, dx
+    half = footprint_mm(placement["size_mm"], placement.get("white_backing", True)) / 2 - side / 2
+    return {"x_mm": round(placement["x_mm"] + half + dx, 3), "y_mm": round(placement["y_mm"] + half + dy, 3),
+            "size_mm": round(side, 3)}
+
+
+def has_corner_qr(placement: dict) -> bool:
+    return (placement.get("qr") or {}).get("joined") == CORNER
+
+
+def short_link() -> str:
+    """The link the corner QR carries. Raises ValueError when none is set, or when it would need a
+    bigger QR than the corner holds (over 20 characters, or letters outside the compact QR alphabet)."""
+    link = config.SHORT_LINK
+    if not link:
+        raise ValueError("The small corner QR needs the short scanner link (SHORT_LINK)")
+    if len(link) > 20 or not all(ch in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:" for ch in link):
+        raise ValueError("The short scanner link must be at most 20 characters, in capitals, to fit the corner QR")
+    return link
+
+
+def draw_corner_qr(c: rl_canvas.Canvas, left_pt: float, bottom_pt: float, size_mm: float) -> None:
+    """The small QR in the corner of a code drawn with its bottom-left corner at (left_pt, bottom_pt).
+    Drawn in the code's own frame, so it turns with it."""
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+
+    qr = QrCodeWidget(short_link(), barLevel="M", barBorder=0).qr
+    qr.make()
+    count = qr.getModuleCount()
+    if count != CORNER_MODULES:
+        raise ValueError("The short scanner link doesn't fit the corner QR")
+    left, bottom, side = _corner_box(size_mm)
+    module = side / (count + 2)
+    x0 = left_pt + left * mm
+    y0 = bottom_pt + (size_mm * BLOCK_PER_PATTERN - bottom) * mm
+    c.setFillColorCMYK(0, 0, 0, 0)
+    c.rect(x0, y0, side * mm, side * mm, stroke=0, fill=1)
+    c.setFillColorCMYK(0, 0, 0, 1)
+    # Dark modules side by side are one rect: no hairline seams between them.
+    for row in range(count):
+        y = y0 + (count - row) * module * mm
+        start = None
+        for col in range(count + 1):
+            dark = col < count and qr.isDark(row, col)
+            if dark and start is None:
+                start = col
+            elif not dark and start is not None:
+                c.rect(x0 + (start + 1) * module * mm, y, (col - start) * module * mm, module * mm, stroke=0, fill=1)
+                start = None
+
+
 def resolved_qr(placement: dict) -> Optional[dict]:
     """The QR's position and size as printed: worked out from the code for a joined QR (whatever
     numbers were stored with it), as placed for a free one, None when the label has no QR."""
     qr = placement.get("qr")
     if not qr:
         return None
+    if qr.get("joined") == CORNER:
+        # It always opens the scanner: the label's own address is too long for a QR this small.
+        return {**qr, "link": "common", **corner_qr(placement)}
     if qr.get("joined") in JOIN_SIDES:
         return {**qr, **joined_qr(placement)}
     return qr
@@ -246,22 +324,25 @@ def _check_qr(placement: dict, page: dict, block: float) -> Optional[str]:
     if not qr:
         return None
     joined = qr.get("joined")
-    if joined is not None and joined not in JOIN_SIDES:
-        return "A joined QR code sits left, right, above or below the SecureCode"
+    if joined is not None and joined != CORNER and joined not in JOIN_SIDES:
+        return "A joined QR code sits left, right, above or below the SecureCode, or in its corner"
     if qr.get("link", "label") not in QR_LINKS:
         return "A QR code opens either this label's own page or the scanner"
     qr = resolved_qr(placement)
     x, y, size = qr.get("x_mm"), qr.get("y_mm"), qr.get("size_mm")
     if not all(isinstance(v, (int, float)) for v in (x, y, size)):
         return "The QR code needs a position and a size in mm"
-    if size < MIN_QR_MM:
+    if size < MIN_QR_MM and joined != CORNER:
         return f"The QR code must be at least {MIN_QR_MM:g} mm: smaller ones don't scan reliably once printed"
     if x < 0 or y < 0 or x + size > page["width_mm"] + 1e-6 or y + size > page["height_mm"] + 1e-6:
+        if joined == CORNER:
+            return (f"The small QR in the SecureCode's corner reaches just past the code, and would run off the page: "
+                    f"move the SecureCode away from the edge (the page is {page['width_mm']} × {page['height_mm']} mm)")
         if joined:
             return (f"The QR code joined on that side would run off the page: move the SecureCode, or join the QR "
                     f"on another side (the page is {page['width_mm']} × {page['height_mm']} mm)")
         return f"The QR code would run off the page: keep it within {page['width_mm']} × {page['height_mm']} mm"
-    if _overlap(x, y, size, size, placement["x_mm"], placement["y_mm"], block, block):
+    if joined != CORNER and _overlap(x, y, size, size, placement["x_mm"], placement["y_mm"], block, block):
         return "The QR code would print on top of the SecureCode: move one of them apart"
     band = placement.get("seam")
     if band and _overlap(x, y, size, size, band["x_mm"], band["y_mm"], band["width_mm"], band["height_mm"]):
@@ -458,9 +539,11 @@ def _overlay_page(page: PageObject, placement: dict, pattern: dict, pattern_png:
         c.setFillColorCMYK(0, 0, 0, 0)  # paper white: knocks out the artwork under the code
         c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
     draw_code(c, pattern, pattern_png, -code_pt / 2, -code_pt / 2, size_mm)
+    if has_corner_qr(placement):
+        draw_corner_qr(c, -code_pt / 2, -code_pt / 2, size_mm)
     c.restoreState()
 
-    qr = resolved_qr(placement)
+    qr = None if has_corner_qr(placement) else resolved_qr(placement)
     if qr:
         _draw_label_qr(c, pattern, qr, box_left - float(page.mediabox.left) + qr["x_mm"] * mm,
                        box_bottom - float(page.mediabox.bottom) + box_h - qr["y_mm"] * mm)
@@ -558,8 +641,10 @@ def build_sheet_pdf(artwork_path: str, placement: dict, sheet: dict, patterns: I
                     c.setFillColorCMYK(0, 0, 0, 0)
                     c.rect(-foot_pt / 2, -foot_pt / 2, foot_pt, foot_pt, stroke=0, fill=1)
                 draw_code(c, pattern, png, -code_pt / 2, -code_pt / 2, size_mm)
+                if has_corner_qr(placement):
+                    draw_corner_qr(c, -code_pt / 2, -code_pt / 2, size_mm)
                 c.restoreState()
-                qr = resolved_qr(placement)
+                qr = None if has_corner_qr(placement) else resolved_qr(placement)
                 if qr:
                     _draw_label_qr(c, pattern, qr, (left_mm + qr["x_mm"] * scale) * mm,
                                    (layout["paper_height_mm"] - top_mm - qr["y_mm"] * scale) * mm)

@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { MIN_QR_MM } from '../../lib/types';
-import { PagePreview, defaultBand, defaultQr, footprintMm, placementProblem } from '../../components/ArtworkEditor';
+import {
+  PagePreview, cornerQr, defaultBand, defaultQr, footprintMm, placementProblem, withJoinedQr, withQrFor,
+} from '../../components/ArtworkEditor';
 import PdfPreview from '../../components/PdfPreview';
 import ProductFields, { emptyProduct, productPayload, productProblems } from '../../components/ProductFields';
 import SheetPanel from '../../components/SheetPanel';
@@ -15,6 +17,7 @@ import { defaultSheet, sheetLayout, sheetsFor } from '../../lib/sheet';
 import type {
   ArtworkConfig,
   JobCheckResult,
+  LabelFormat,
   PatternSize,
   Placement,
   PrintJob,
@@ -28,6 +31,10 @@ type Step = 1 | 2 | 3;
 type Fields = Partial<Record<keyof ProductDetails, string>>;
 
 const STEPS = ['Product', 'Batch', 'Artwork and print'];
+const FORMAT_NAMES: Record<LabelFormat, string> = {
+  'NH-C1': 'Colour matrix NH-C1',
+  classic: 'Classic (two Data Matrix codes)',
+};
 /** What stays the same from one batch to the next, and what changes with each one. */
 const PRODUCT_KEYS: (keyof ProductDetails)[] = ['name', 'brand', 'origin', 'description', 'fssai_license'];
 const BATCH_KEYS: (keyof ProductDetails)[] = ['batch_no', 'mfg_date', 'expiry_date'];
@@ -66,28 +73,46 @@ function pickFields(all: Fields, keys: (keyof ProductDetails)[]): Fields {
 }
 
 /** The scannable QR and the seal band: optional extras on the label, each with its position. */
-function CodeExtras({ config, placement, onChange, testAddress }: { config: ArtworkConfig; placement: Placement; onChange(next: Placement): void; testAddress?: boolean }) {
+function CodeExtras({ config, placement, onChange, testAddress, format }: { config: ArtworkConfig; placement: Placement; onChange(next: Placement): void; testAddress?: boolean; format: LabelFormat }) {
   const page = config.pages[placement.page] ?? config.pages[0];
   if (!page) return null;
   const { qr, seam } = placement;
   const num = (value: number) => (Number.isFinite(value) ? value : '');
+  const colour = format === 'NH-C1';
+  const corner = qr?.joined === 'corner';
+  const small = cornerQr(placement, config.quiet_mm);
+  const ownQr = () => defaultQr(page, placement, config.quiet_mm);
   return (
     <div className="grid" style={{ gap: 12 }}>
       <label className="check" htmlFor="run-qr">
         <input id="run-qr" type="checkbox" checked={Boolean(qr)}
-               onChange={(e) => onChange({ ...placement, qr: e.target.checked ? defaultQr(page, placement, config.quiet_mm) : null })} />
+               onChange={(e) => onChange({ ...placement, qr: e.target.checked ? (colour ? small : ownQr()) : null })} />
         <span>
           QR code for shoppers to scan
           <br />
-          <span className="small muted">Opens the verification page for this exact label. At least {MIN_QR_MM} mm square, flat, printed black on white.</span>
+          <span className="small muted">
+            {corner
+              ? 'The same QR on every label. It opens the scanner.'
+              : `Opens the verification page for this exact label. At least ${MIN_QR_MM} mm square, flat, printed black on white.`}
+          </span>
         </span>
       </label>
-      {qr && testAddress ? (
+      {qr && colour ? (
+        <div className="field">
+          <label htmlFor="run-qr-place">Where the QR goes</label>
+          <select id="run-qr-place" value={corner ? 'corner' : 'own'}
+                  onChange={(e) => onChange({ ...placement, qr: e.target.value === 'corner' ? small : ownQr() })}>
+            <option value="corner">In the SecureCode's corner, {((small.size_mm * 21) / 23).toFixed(1)} mm</option>
+            <option value="own">On its own, {MIN_QR_MM} mm or larger</option>
+          </select>
+        </div>
+      ) : null}
+      {qr && !corner && testAddress ? (
         <p className="notice warn">
           QR codes use a test address. Don't print these for sale: a printed QR address can never be changed.
         </p>
       ) : null}
-      {qr ? (
+      {qr && !qr.joined ? (
         <div className="inline">
           <div className="field">
             <label htmlFor="run-qr-x">QR from left (mm)</label>
@@ -151,9 +176,11 @@ export default function NewRun() {
   const [shelfDays, setShelfDays] = useState<number | null>(null);
   const expiryTouched = useRef(false);
   const [run, setRun] = useState<Run>(blankRun);
-  // Colour-matrix labels are still being tested: only platform staff see the choice.
+  // Colour-matrix labels are still being tested: only platform staff can make them, and for staff they
+  // are what a run makes unless classic is chosen.
   const isStaff = account?.role === 'godmode';
-  const [labelFormat, setLabelFormat] = useState<'classic' | 'NH-C1'>('classic');
+  const [staffFormat, setStaffFormat] = useState<LabelFormat>('NH-C1');
+  const labelFormat: LabelFormat = isStaff ? staffFormat : 'classic';
   const [tried, setTried] = useState<{ 1: boolean; 2: boolean }>({ 1: false, 2: false });
   const [serverProblems, setServerProblems] = useState<{ field: string; message: string }[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -237,9 +264,21 @@ export default function NewRun() {
     setConfig(found);
     setProofBytes(null);
     if (found) {
-      setPlacement(found.placement);
+      const on = found.pages[found.placement.page] ?? found.pages[0];
+      setPlacement(on ? withQrFor(labelFormat, found.placement, on, found.quiet_mm) : found.placement);
       setSheet(found.sheet ?? defaultSheet());
     }
+  }
+
+  /** A colour label starts with the small QR in its corner; a classic label can't carry that one. */
+  function chooseFormat(format: LabelFormat) {
+    setStaffFormat(format);
+    if (config && page) setPlacement((p) => withQrFor(format, p, page, config.quiet_mm));
+  }
+
+  /** Every change to the placement goes through here, so a joined QR follows the code. */
+  function place(changes: Partial<Placement>) {
+    setPlacement((p) => withJoinedQr({ ...p, ...changes }, config?.quiet_mm));
   }
 
   // Artwork chosen by the link (?newJob=) or remembered from the last run of the product.
@@ -364,7 +403,7 @@ export default function NewRun() {
 
   useEffect(() => {
     setProofBytes(null);
-  }, [placement, sheet]);
+  }, [placement, sheet, labelFormat]);
 
   const printProblem = !config
     ? 'Choose or upload the artwork first.'
@@ -375,7 +414,7 @@ export default function NewRun() {
     const bytes = await proof.run(async () => {
       const updated = await api.patch<ArtworkConfig>(`/api/brand/artwork/${config.id}`, { placement, sheet });
       setConfig(updated);
-      return api.bytes(`/api/brand/artwork/${config.id}/proof`);
+      return api.bytes(`/api/brand/artwork/${config.id}/proof`, { label_format: labelFormat });
     });
     if (bytes) setProofBytes(bytes);
   }
@@ -403,7 +442,7 @@ export default function NewRun() {
         product: productPayload(product),
         vendor_id: run.vendor,
         due_on: run.due || null,
-        label_format: isStaff ? labelFormat : 'classic',
+        label_format: labelFormat,
       });
       // The labels exist now: a preview that fails must not hide that.
       let bytes: ArrayBuffer | null = null;
@@ -601,6 +640,21 @@ export default function NewRun() {
                      onChange={(e) => editRun({ quantity: e.target.valueAsNumber })} />
               {tried[2] && !validQuantity ? <span className="field-error" role="alert">Quantity must be between 1 and 5,000.</span> : <span className="hint">Up to 5,000 in one run. Each label gets its own code.</span>}
             </div>
+            {isStaff ? (
+              <div className="field">
+                <label htmlFor="run-format">Label type</label>
+                <select id="run-format" value={labelFormat} onChange={(e) => chooseFormat(e.target.value as LabelFormat)}>
+                  {(Object.keys(FORMAT_NAMES) as LabelFormat[]).map((f) => (
+                    <option key={f} value={f}>{FORMAT_NAMES[f]}</option>
+                  ))}
+                </select>
+                <span className="hint">
+                  {labelFormat === 'NH-C1'
+                    ? 'Red, green and blue grids. Platform staff only, until the print and copy tests pass.'
+                    : 'The older label. It has no colour grids.'}
+                </span>
+              </div>
+            ) : null}
           </div>
           <p className="small muted">
             Serial numbers <span className="mono">{first} → {last}</span>, continuing after your last run.
@@ -644,16 +698,6 @@ export default function NewRun() {
                          onChange={(e) => editRun({ name: e.target.value, nameTouched: true })} />
                 </div>
               </div>
-              {isStaff ? (
-                <div className="field">
-                  <label htmlFor="run-format">Label type</label>
-                  <select id="run-format" value={labelFormat} onChange={(e) => setLabelFormat(e.target.value === 'NH-C1' ? 'NH-C1' : 'classic')}>
-                    <option value="classic">Classic (two Data Matrix codes)</option>
-                    <option value="NH-C1">Colour matrix NH-C1 (test only)</option>
-                  </select>
-                  <span className="hint">Colour matrix prints red, green and blue grids. Platform staff only, until the print and copy tests pass.</span>
-                </div>
-              ) : null}
             </div>
           </details>
           {tried[2] && batchProblem ? <p className="notice error" role="alert">{batchProblem}</p> : null}
@@ -734,26 +778,26 @@ export default function NewRun() {
                   <div className="artboard">
                     <PagePreview loadPdf={loadPdf} fileVersion={config.artwork_url} page={page} placement={placement}
                                  quietMm={config.quiet_mm}
-                                 onMove={(x_mm, y_mm) => setPlacement((p) => ({ ...p, x_mm, y_mm }))}
-                                 onBand={placement.seam ? (seam) => setPlacement((p) => ({ ...p, seam })) : undefined} />
+                                 onMove={(x_mm, y_mm) => place({ x_mm, y_mm })}
+                                 onBand={placement.seam ? (seam) => place({ seam }) : undefined} />
                   </div>
                   <div className="grid" style={{ gap: 10 }}>
                     <div className="inline">
                       <div className="field">
                         <label htmlFor="run-x">From left edge (mm)</label>
                         <input id="run-x" className="mono" type="number" min={0} step="any" value={Number.isFinite(placement.x_mm) ? placement.x_mm : ''}
-                               onChange={(e) => setPlacement((p) => ({ ...p, x_mm: e.target.valueAsNumber }))} />
+                               onChange={(e) => place({ x_mm: e.target.valueAsNumber })} />
                       </div>
                       <div className="field">
                         <label htmlFor="run-y">From top edge (mm)</label>
                         <input id="run-y" className="mono" type="number" min={0} step="any" value={Number.isFinite(placement.y_mm) ? placement.y_mm : ''}
-                               onChange={(e) => setPlacement((p) => ({ ...p, y_mm: e.target.valueAsNumber }))} />
+                               onChange={(e) => place({ y_mm: e.target.valueAsNumber })} />
                       </div>
                     </div>
                     <div className="inline">
                       <div className="field">
                         <label htmlFor="run-size">Pattern size</label>
-                        <select id="run-size" value={placement.size_mm} onChange={(e) => setPlacement((p) => ({ ...p, size_mm: Number(e.target.value) as PatternSize }))}>
+                        <select id="run-size" value={placement.size_mm} onChange={(e) => place({ size_mm: Number(e.target.value) as PatternSize })}>
                           {([7.5, 15] as PatternSize[]).map((s) => (
                             <option key={s} value={s}>
                               {s} mm{s === 7.5 ? ' (recommended)' : ''} · {footprintMm(s, placement.white_backing, config.quiet_mm).toFixed(1)} mm block
@@ -763,7 +807,7 @@ export default function NewRun() {
                       </div>
                       <div className="field">
                         <label htmlFor="run-rot">Rotation</label>
-                        <select id="run-rot" value={placement.rotation} onChange={(e) => setPlacement((p) => ({ ...p, rotation: Number(e.target.value) as Rotation }))}>
+                        <select id="run-rot" value={placement.rotation} onChange={(e) => place({ rotation: Number(e.target.value) as Rotation })}>
                           {[0, 90, 180, 270].map((r) => (
                             <option key={r} value={r}>{r}° clockwise</option>
                           ))}
@@ -772,7 +816,7 @@ export default function NewRun() {
                     </div>
                     <label className="check" htmlFor="run-white">
                       <input id="run-white" type="checkbox" checked={placement.white_backing}
-                             onChange={(e) => setPlacement((p) => ({ ...p, white_backing: e.target.checked }))} />
+                             onChange={(e) => place({ white_backing: e.target.checked })} />
                       <span>
                         Paper-white margin behind the code
                         <br />
@@ -784,7 +828,7 @@ export default function NewRun() {
                         The code covers {Math.round(codeShare * 100)}% of the label's width. Check the proof — on a small label it can sit over your design.
                       </p>
                     ) : null}
-                    <CodeExtras config={config} placement={placement} onChange={setPlacement} testAddress={overview.data?.qr_address_is_test} />
+                    <CodeExtras config={config} placement={placement} onChange={place} format={labelFormat} testAddress={overview.data?.qr_address_is_test} />
                   </div>
                 </div>
                 {printProblem ? <p className="notice error">{printProblem}</p> : null}
@@ -836,6 +880,12 @@ export default function NewRun() {
                 <span>Product</span>
                 <b>{product.name} · batch {product.batch_no}</b>
               </div>
+              {isStaff ? (
+                <div>
+                  <span>Label type</span>
+                  <b>{FORMAT_NAMES[labelFormat]}</b>
+                </div>
+              ) : null}
               <div>
                 <span>Labels</span>
                 <Chip tone="neutral">{formatNumber(validQuantity ? run.quantity : 0)}</Chip>
