@@ -35,10 +35,10 @@ export default function SetupChecklist() {
     { key: 'art', title: 'Have your label ready as a print-ready PDF, and upload it', done: realJobs.length > 0 || (artwork.data ?? []).length > 0, to: '/brand/bulk?upload=1', action: 'Upload the PDF' },
     {
       key: 'vendor',
-      title: 'Choose a printing vendor, or print the labels yourself',
+      title: 'Add a printing vendor, or print the labels yourself',
       done: vendors.data.some((v) => v.status === 'active') || realJobs.some(printsItself),
       to: '/brand/vendors',
-      action: 'Choose a vendor',
+      action: 'Add a vendor',
     },
     { key: 'job', title: 'Create your first print job', done: realJobs.length > 0 || products.data.length > 0, to: '/brand/bulk/new', action: 'Create a print job' },
     {

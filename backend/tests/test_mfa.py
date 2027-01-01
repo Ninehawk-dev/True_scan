@@ -188,6 +188,8 @@ def test_step_up_is_needed_for_risky_actions(world, db):
     r = world.job(stale, cfg, quantity=5)
     assert r.status_code == 403 and r.json()["code"] == "step_up_required"
     assert c.post("/api/brand/vendors", headers=stale, json={"vendor_id": vendor}).json()["code"] == "step_up_required"
+    assert c.post("/api/brand/vendors/new", headers=stale, json={"name": "New Press", "admin_username": "new.press",
+                                                                 "admin_password": "a-long-password-1"}).json()["code"] == "step_up_required"
 
     # Entering a code on that session unlocks it.
     assert c.post("/api/auth/mfa/stepup", headers=stale, json={"code": _code(secret)}).status_code == 200

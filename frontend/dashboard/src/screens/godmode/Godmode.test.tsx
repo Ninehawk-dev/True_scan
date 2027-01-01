@@ -160,6 +160,28 @@ describe('Godmode console', () => {
     expect(screen.queryByRole('menuitem', { name: 'Suspend' })).toBeNull();
   });
 
+  it('adds a printing vendor, shows its sign-in details once, and says which vendors a brand added', async () => {
+    const vendor = (over: Record<string, unknown>) => ({ id: 4, name: 'PrintWorks', status: 'active', created_at: '2026-09-02T10:00:00', admins: 1, operators: 0, brands: 1, presses: 1, jobs: 0, added_by_brand_name: null, ...over });
+    const fetchMock = mockEngine({
+      ...signedInAsGodmode(),
+      'GET /api/godmode/vendors': [vendor({}), vendor({ id: 5, name: 'Shree Prints', added_by_brand_name: 'Aurelia' })],
+      'POST /api/godmode/vendors': { vendor: vendor({ id: 6, name: 'New Press' }), admin: { username: 'new.press' } },
+    });
+    renderAt('/godmode/vendors');
+    const user = userEvent.setup();
+    expect(await screen.findByText('Added by Aurelia')).toBeInTheDocument();
+    expect(screen.getAllByText(/^Added by/)).toHaveLength(1);
+
+    await user.type(screen.getByLabelText('Company name'), 'New Press');
+    await user.type(screen.getByLabelText('First admin: username or email'), 'new.press');
+    await user.click(screen.getByRole('button', { name: 'Create vendor and admin' }));
+    const card = await screen.findByRole('region', { name: "Sign-in details for New Press's admin" });
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
+    const sent = JSON.parse(String((post?.[1] as RequestInit).body)) as { name: string; admin_password: string };
+    expect(sent.name).toBe('New Press');
+    expect(within(card).getByText(sent.admin_password)).toBeInTheDocument();
+  });
+
   it('filters the activity log through the engine, and pages back', async () => {
     const fetchMock = mockEngine({
       ...signedInAsGodmode(),

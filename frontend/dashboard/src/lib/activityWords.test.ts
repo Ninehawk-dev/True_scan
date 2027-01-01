@@ -13,6 +13,13 @@ describe('activityText', () => {
     expect(activityText(event('printjob.declare', { names, after: { units: 1, outcome: 'rejected' } }), 'brand')).toBe('Declared 1 label of July run: rejected');
   });
 
+  it('says who opened the account of a printing vendor: a brand, or the platform', () => {
+    const names = { 'brand:2': 'Aurelia', 'vendor:4': 'PrintWorks' };
+    expect(activityText(event('vendor.create', { names }), 'brand')).toBe('Added the printing vendor PrintWorks');
+    expect(activityText(event('vendor.create', { names }), 'vendor')).toBe('Aurelia opened your account');
+    expect(activityText(event('vendor.create', { names: { 'vendor:4': 'PrintWorks' } }), 'vendor')).toBe('Platform admin opened your account');
+  });
+
   it('still reads as words when nothing but the action is known', () => {
     expect(activityText(event('printjob.close'), 'brand')).toBe('Closed a print job');
     expect(activityText(event('something.brand_new'), 'brand')).toBe('Something brand new');

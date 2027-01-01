@@ -48,7 +48,7 @@ export default function VendorDetail() {
         backTo="/godmode/vendors"
         title={vendor.name}
         status={<OrgStatusChip status={vendor.status} />}
-        meta={`Added ${formatDate(vendor.created_at)} · ${plural(team.length, 'person', 'people')} · ${plural(stats.presses, 'press', 'presses')}`}
+        meta={`Added ${formatDate(vendor.created_at)}${vendor.added_by_brand_name ? ` by ${vendor.added_by_brand_name}` : ''} · ${plural(team.length, 'person', 'people')} · ${plural(stats.presses, 'press', 'presses')}`}
         actions={actions.buttons}
       />
       {actions.panel}

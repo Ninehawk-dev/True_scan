@@ -172,7 +172,7 @@ export default function GodmodeHome() {
                     <b>Create a brand.</b> Give its first admin a temporary password; they set their own at first sign-in.
                   </li>
                   <li>
-                    <b>Add a printing vendor.</b> Brands then choose which vendors may print for them.
+                    <b>Add a printing vendor.</b> Brands then choose which vendors may print for them. They can also add their own.
                   </li>
                   <li>
                     <b>Approve the vendor's press</b> once they register it. Only then can they accept print jobs.

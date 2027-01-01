@@ -577,7 +577,13 @@ export default function ArtworkEditor({ config, adapter, onChange, scope = 'artw
 
   // Loading the page's data again must not undo a move that isn't saved: only other saved numbers do.
   const saved = JSON.stringify(config.placement);
-  useEffect(() => setDraft(normal(JSON.parse(saved) as Placement)), [saved]);
+  const shown = useRef(saved);
+  useEffect(() => {
+    // Not when the editor opens: it starts with these numbers, and a change made at that moment would be lost.
+    if (shown.current === saved) return;
+    shown.current = saved;
+    setDraft(normal(JSON.parse(saved) as Placement));
+  }, [saved]);
 
   const page = config.pages[draft.page] ?? config.pages[0];
   const problem = placementProblem(draft, config.pages, quiet);

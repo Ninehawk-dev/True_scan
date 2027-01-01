@@ -123,7 +123,7 @@ export interface BrandRecord {
 }
 
 export interface VendorRecord {
-  vendor: { id: number; name: string; status: OrgStatus; created_at: string };
+  vendor: { id: number; name: string; status: OrgStatus; created_at: string; added_by_brand_name?: string | null };
   stats: { presses: number; presses_pending: number; brands: number; jobs: number; jobs_open: number };
   team: ToolAccount[];
   presses: Press[];
@@ -675,6 +675,14 @@ export interface Vendor {
   brands: number;
   presses: number;
   jobs: number;
+  /** The brand that added it; empty when the platform's staff did. */
+  added_by_brand_name?: string | null;
+}
+
+/** What comes back when a printing vendor is opened, by the platform's staff or by a brand. */
+export interface NewVendor {
+  vendor: { id: number; name: string };
+  admin: { username: string };
 }
 
 export interface Engagement {

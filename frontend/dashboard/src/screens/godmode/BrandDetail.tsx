@@ -125,7 +125,7 @@ export default function BrandDetail() {
         <TabPanel id="vendors">
           <section className="panel scroll" aria-label="Printing vendors">
             {vendors.length === 0 ? (
-              <Empty>This brand doesn't work with a printing vendor yet. Its admin can choose one, or you can.</Empty>
+              <Empty>This brand doesn't work with a printing vendor yet. Its admin can add one, or you can.</Empty>
             ) : (
               <table>
                 <thead>

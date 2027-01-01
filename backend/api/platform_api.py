@@ -181,7 +181,8 @@ def vendor_record(vid: int):
     jobs = sorted(db.print_jobs.find({"vendor_id": vid}, {"_id": 0}), key=lambda j: j["created_at"], reverse=True)
     engagements = sorted(db.engagements.find({"vendor_id": vid}, {"_id": 0}), key=lambda e: e["created_at"])
     return {
-        "vendor": {"id": vid, "name": vendor["name"], "status": _status(vendor), "created_at": _iso(vendor["created_at"])},
+        "vendor": {"id": vid, "name": vendor["name"], "status": _status(vendor), "created_at": _iso(vendor["created_at"]),
+                   "added_by_brand_name": brand_names.get(vendor.get("added_by_brand"))},
         "stats": {"presses": db.presses.count_documents({"vendor_id": vid}),
                   "presses_pending": db.presses.count_documents({"vendor_id": vid, "status": "pending"}),
                   "brands": sum(e["status"] == "active" for e in engagements),

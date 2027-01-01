@@ -1,7 +1,20 @@
 import { useState } from 'react';
 
 /** Shows a new account's sign-in details once, so the admin can pass them on privately. */
-export default function SecretCard({ title, username, password, onDone }: { title: string; username: string; password: string; onDone(): void }) {
+export default function SecretCard({
+  title,
+  username,
+  password,
+  ifLost = 'reset the password',
+  onDone,
+}: {
+  title: string;
+  username: string;
+  password: string;
+  /** What the reader can do when the password gets lost: not everyone may reset it. */
+  ifLost?: string;
+  onDone(): void;
+}) {
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   const address = `${window.location.origin}/sign-in`;
   async function copy() {
@@ -16,7 +29,7 @@ export default function SecretCard({ title, username, password, onDone }: { titl
     <section className="panel grid" style={{ gap: 10, borderColor: 'var(--warn)' }} aria-label={title}>
       <h3>{title}</h3>
       <p className="small">
-        Share these privately. They'll choose their own password the first time they sign in. This password won't be shown again; if it gets lost, reset the password.
+        Share these privately. They'll choose their own password the first time they sign in. This password won't be shown again; if it gets lost, {ifLost}.
       </p>
       <dl className="kv">
         <dt>Sign in at</dt>

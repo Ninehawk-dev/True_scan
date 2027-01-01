@@ -2,7 +2,8 @@
 run on, and their own team.
 
   Godmode   creates a vendor (and its first admin), approves presses, resets a lost authenticator.
-  Brand     (admins only) chooses which vendors it works with: an "engagement".
+  Brand     (admins only) chooses which vendors it works with: an "engagement". It can also add a
+            vendor of its own, which other brands are not shown.
   Vendor    (admins only) registers presses and adds its own operators.
 
 The jobs themselves are in print_api.py, because they share its helpers.
@@ -47,8 +48,10 @@ class VendorBody(BaseModel):
 def list_vendors():
     db = get_db()
     out = []
+    brands = {b["id"]: b["name"] for b in db.brands.find({}, {"_id": 0, "id": 1, "name": 1})}
     for vendor in sorted(db.vendors.find({}, {"_id": 0}), key=lambda v: v["created_at"]):
         out.append({**_row(vendor),
+                    "added_by_brand_name": brands.get(vendor.get("added_by_brand")),
                     "admins": db.accounts.count_documents({"vendor_id": vendor["id"], "role": "vendor_admin", "status": {"$ne": "suspended"}}),
                     "operators": db.accounts.count_documents({"vendor_id": vendor["id"], "role": "vendor_operator"}),
                     "brands": db.engagements.count_documents({"vendor_id": vendor["id"], "status": "active"}),
@@ -57,19 +60,29 @@ def list_vendors():
     return out
 
 
+def _vendor_called(name: str) -> Optional[dict]:
+    return next((v for v in get_db().vendors.find({}, {"_id": 0}) if clean_name(v["name"]).lower() == name.lower()), None)
+
+
+def _open_vendor(body: VendorBody, created_by: str, brand_id: Optional[int] = None) -> tuple[dict, dict]:
+    """(the new vendor, its first admin). `brand_id` is the brand that added it, when it wasn't the platform."""
+    vendor = {"id": get_next_id("vendors"), "name": clean_name(body.name), "status": "active", "created_at": datetime.utcnow()}
+    if brand_id is not None:
+        vendor["added_by_brand"] = brand_id
+    admin = create_account(username=body.admin_username, password=body.admin_password, role="vendor_admin",
+                           brand_id=None, vendor_id=vendor["id"], name=body.admin_name, company=vendor["name"],
+                           created_by=created_by)
+    get_db().vendors.insert_one(dict(vendor))
+    return vendor, admin
+
+
 @router.post("/api/godmode/vendors")
 def create_vendor(body: VendorBody, request: Request):
     mfa.require_step_up(request)
-    db = get_db()
-    name = clean_name(body.name)
-    if any(clean_name(v["name"]).lower() == name.lower() for v in db.vendors.find({}, {"_id": 0, "name": 1})):
+    if _vendor_called(clean_name(body.name)):
         raise HTTPException(409, "A vendor with that name already exists")
-    vendor = {"id": get_next_id("vendors"), "name": name, "status": "active", "created_at": datetime.utcnow()}
-    admin = create_account(username=body.admin_username, password=body.admin_password, role="vendor_admin",
-                           brand_id=None, vendor_id=vendor["id"], name=body.admin_name, company=name,
-                           created_by="godmode")
-    db.vendors.insert_one(dict(vendor))
-    audit.record(request, "vendor.create", f"vendor:{vendor['id']}", after={"name": name, "admin": admin["username"]})
+    vendor, admin = _open_vendor(body, "godmode")
+    audit.record(request, "vendor.create", f"vendor:{vendor['id']}", after={"name": vendor["name"], "admin": admin["username"]})
     return {"vendor": _row(vendor), "admin": admin}
 
 
@@ -143,13 +156,28 @@ def brand_vendors(request: Request, brand_id: Optional[int] = Query(None)):
 
 @router.get("/api/brand/vendors/directory")
 def vendor_directory(request: Request, brand_id: Optional[int] = Query(None)):
-    """Vendors on the platform that this brand could engage: id and name only."""
+    """Vendors on the platform that this brand could engage: id and name only. A vendor that another
+    brand added is left out, so nobody learns who prints for someone else."""
     from api.brand_api import brand_scope
     scope = brand_scope(request, "labels", brand_id)
     db = get_db()
     engaged = {e["vendor_id"] for e in db.engagements.find({"brand_id": scope, "status": "active"}, {"vendor_id": 1})}
     return [{"id": v["id"], "name": v["name"]} for v in sorted(db.vendors.find({"status": "active"}, {"_id": 0}), key=lambda v: v["name"].lower())
-            if v["id"] not in engaged]
+            if v["id"] not in engaged and _may_choose(request, scope, v)]
+
+
+def _may_choose(request: Request, brand_id: int, vendor: dict) -> bool:
+    """A vendor the platform opened is there for every brand. One that a brand added is there for that brand,
+    for the platform (which can connect it to another brand) and for a brand it has worked with before."""
+    return (vendor.get("added_by_brand") in (None, brand_id) or current_account(request)["role"] == "godmode"
+            or bool(get_db().engagements.find_one({"brand_id": brand_id, "vendor_id": vendor["id"]})))
+
+
+def _start_engagement(request: Request, brand_id: int, vendor_id: int) -> dict:
+    engagement = {"id": get_next_id("engagements"), "brand_id": brand_id, "vendor_id": vendor_id, "status": "active",
+                  "created_at": datetime.utcnow(), "created_by": current_account(request)["username"]}
+    get_db().engagements.insert_one(dict(engagement))
+    return engagement
 
 
 class EngageBody(BaseModel):
@@ -162,22 +190,41 @@ def engage_vendor(body: EngageBody, request: Request, brand_id: Optional[int] = 
     mfa.require_step_up(request)
     db = get_db()
     vendor = db.vendors.find_one({"id": body.vendor_id, "status": "active"}, {"_id": 0})
-    if not vendor:
+    if not vendor or not _may_choose(request, scope, vendor):
         raise HTTPException(404, "Vendor not found")
-    now, who = datetime.utcnow(), current_account(request)["username"]
     existing = db.engagements.find_one({"brand_id": scope, "vendor_id": body.vendor_id}, {"_id": 0})
     if existing and existing["status"] == "active":
         raise HTTPException(409, "You already work with this vendor")
     if existing:
-        changes = {"status": "active", "reactivated_at": now, "reactivated_by": who}
+        changes = {"status": "active", "reactivated_at": datetime.utcnow(), "reactivated_by": current_account(request)["username"]}
         db.engagements.update_one({"brand_id": scope, "vendor_id": body.vendor_id}, {"$set": changes})
         engagement = {**existing, **changes}
     else:
-        engagement = {"id": get_next_id("engagements"), "brand_id": scope, "vendor_id": body.vendor_id,
-                      "status": "active", "created_at": now, "created_by": who}
-        db.engagements.insert_one(dict(engagement))
+        engagement = _start_engagement(request, scope, body.vendor_id)
     audit.record(request, "engagement.create", f"brand:{scope}/vendor:{body.vendor_id}", after={"status": "active"})
     return _engagement_out(engagement, {vendor["id"]: vendor["name"]})
+
+
+@router.post("/api/brand/vendors/new")
+def add_own_vendor(body: VendorBody, request: Request, brand_id: Optional[int] = Query(None)):
+    """A printing company that isn't on TrueScan yet: opens its account with a first admin and starts
+    working with it. Its presses still wait for the platform's approval, like every vendor's."""
+    scope = require_brand_admin(request, brand_id)
+    mfa.require_step_up(request)
+    known = _vendor_called(clean_name(body.name))
+    if known:
+        if get_db().engagements.find_one({"brand_id": scope, "vendor_id": known["id"], "status": "active"}):
+            raise HTTPException(409, f"You already work with {known['name']}")
+        if known["status"] == "active" and _may_choose(request, scope, known):
+            raise HTTPException(409, f"{known['name']} is already on TrueScan. Choose it from the list instead.")
+        raise HTTPException(409, "A printing vendor with this name is already on TrueScan. Ask TrueScan to connect you.")
+    vendor, admin = _open_vendor(body, current_account(request)["username"], scope)
+    target = f"brand:{scope}/vendor:{vendor['id']}"
+    audit.record(request, "vendor.create", target, after={"name": vendor["name"], "admin": admin["username"]})
+    engagement = _start_engagement(request, scope, vendor["id"])
+    audit.record(request, "engagement.create", target, after={"status": "active"})
+    return {"vendor": {"id": vendor["id"], "name": vendor["name"]}, "admin": {"username": admin["username"]},
+            "engagement": _engagement_out(engagement, {vendor["id"]: vendor["name"]})}
 
 
 @router.delete("/api/brand/vendors/{vendor_id}")

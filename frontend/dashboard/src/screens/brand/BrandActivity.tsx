@@ -6,7 +6,7 @@ import type { BrandActivity as Feed } from '../../lib/types';
 const KINDS: [string, string][] = [
   ['', 'All activity'],
   ['team.', 'Team changes'],
-  ['engagement.', 'Printing vendors'],
+  ['engagement.,vendor.create', 'Printing vendors'],
   ['printjob.,artwork.', 'Print jobs'],
   ['label.,alert.,report.', 'Labels & alerts'],
   ['recall.,offer.,shopper_screen.', 'Recalls & offers'],

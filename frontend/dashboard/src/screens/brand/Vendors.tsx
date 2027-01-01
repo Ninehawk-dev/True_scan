@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import NewVendorForm from '../../components/NewVendorForm';
+import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { formatDate } from '../../lib/format';
 import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
-import type { Engagement } from '../../lib/types';
+import type { Engagement, NewVendor } from '../../lib/types';
 import { TECHNOLOGY_LABELS } from '../vendor/Presses';
 
 interface DirectoryEntry {
@@ -37,6 +39,7 @@ export default function Vendors() {
   const directory = useLoad((signal) => api.get<DirectoryEntry[]>('/api/brand/vendors/directory', undefined, signal), [api]);
   const [choice, setChoice] = useState('');
   const [ending, setEnding] = useState<Engagement | null>(null);
+  const [secret, setSecret] = useState<{ title: string; username: string; password: string } | null>(null);
   const engage = useAction();
   const revoke = useAction();
 
@@ -69,8 +72,13 @@ export default function Vendors() {
     <>
       <PageHead
         title="Printing vendors"
-        description="Choose which printing companies you work with. A vendor only ever sees the jobs you offer to them, never your scans, warranties or other brands."
+        description="Add the printing companies you work with. A vendor only ever sees the jobs you offer to them, never your scans, warranties or other brands."
       />
+      {secret ? (
+        <div style={{ marginBottom: 16 }}>
+          <SecretCard {...secret} ifLost="ask TrueScan to reset it" onDone={() => setSecret(null)} />
+        </div>
+      ) : null}
       <div className="grid split">
         <section className="panel scroll" aria-labelledby="vendors-title">
           <header>
@@ -78,7 +86,7 @@ export default function Vendors() {
           </header>
           {engagements.error ? <ErrorNote message={engagements.error} onRetry={engagements.reload} /> : null}
           {engagements.loading && !engagements.data ? <Loading /> : null}
-          {engagements.data && rows.length === 0 ? <Empty>You haven't engaged a printing vendor yet. Pick one on the right to start.</Empty> : null}
+          {engagements.data && rows.length === 0 ? <Empty>You don't work with a printing vendor yet. Add the company that prints your labels.</Empty> : null}
           {rows.length > 0 ? (
             <table>
               <thead>
@@ -118,32 +126,49 @@ export default function Vendors() {
           ) : null}
         </section>
 
-        <form className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="engage-title">
-          <h3 id="engage-title">Work with a vendor</h3>
-          <div className="field">
-            <label htmlFor="engage-vendor">Vendor</label>
-            <select id="engage-vendor" value={choice} onChange={(e) => setChoice(e.target.value)}>
-              <option value="">Choose a vendor…</option>
-              {(directory.data ?? []).map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-            {directory.data && directory.data.length === 0 ? (
-              <span className="hint">No other vendors are registered on TrueScan yet. A platform admin adds printing companies.</span>
-            ) : null}
-          </div>
-          {engage.error ? (
-            <p className="notice error" role="alert">
-              {engage.error}
-            </p>
+        <div className="stack">
+          {directory.loading && !directory.data ? <Loading /> : null}
+          {/* With nothing to choose from there is only the form for a new one. */}
+          {(directory.data ?? []).length > 0 ? (
+            <form className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="engage-title">
+              <h3 id="engage-title">Choose one already on TrueScan</h3>
+              <div className="field">
+                <label htmlFor="engage-vendor">Vendor</label>
+                <select id="engage-vendor" value={choice} onChange={(e) => setChoice(e.target.value)}>
+                  <option value="">Choose a vendor…</option>
+                  {(directory.data ?? []).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {engage.error ? (
+                <p className="notice error" role="alert">
+                  {engage.error}
+                </p>
+              ) : null}
+              <button type="submit" className="btn primary" disabled={engage.busy || !choice}>
+                {engage.busy ? 'Adding…' : 'Work with this vendor'}
+              </button>
+            </form>
           ) : null}
-          <button type="submit" className="btn primary" disabled={engage.busy || !choice}>
-            {engage.busy ? 'Adding…' : 'Work with this vendor'}
-          </button>
-          <p className="small muted">This asks for a fresh authenticator code. Only brand admins can do it.</p>
-        </form>
+          {directory.error ? <ErrorNote message={directory.error} onRetry={directory.reload} /> : null}
+          <NewVendorForm
+            hidden={Boolean(secret) || (directory.loading && !directory.data)}
+            title="Add a new printing vendor"
+            submitLabel="Add this vendor"
+            usernameHint="The person at the printing company who signs in first. They can add their own team."
+            note="They sign in and add their press. Once TrueScan approves the press, they can accept your jobs."
+            create={(body) => api.post<NewVendor>('/api/brand/vendors/new', body)}
+            onCreated={(created, password) => {
+              setSecret({ title: `Sign-in details for ${created.vendor.name}`, username: created.admin.username, password });
+              toast(`You now work with ${created.vendor.name}`);
+              engagements.reload();
+              directory.reload();
+            }}
+          />
+        </div>
       </div>
 
       {ending ? (

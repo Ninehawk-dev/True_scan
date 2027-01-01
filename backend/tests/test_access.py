@@ -161,6 +161,108 @@ def test_godmode_creates_a_vendor_and_approves_a_press(world, db):
     assert [p["id"] for p in c.get("/api/godmode/presses", headers=god, params={"status": "approved"}).json()] == [press_id]
 
 
+NEW_VENDOR = {"name": "Shree Prints", "admin_username": "Shree.Admin", "admin_name": "Asha", "admin_password": "a-long-password-1"}
+
+
+def test_a_brand_adds_its_own_vendor_and_gives_it_a_job(world, db):
+    brand = world.brand("Acme")
+    admin, c = world.account("brand_admin", brand_id=brand), world.client
+    made = c.post("/api/brand/vendors/new", headers=admin, json=NEW_VENDOR)
+    assert made.status_code == 200, made.text
+    vendor = made.json()["vendor"]["id"]
+    assert made.json()["vendor"]["name"] == "Shree Prints" and made.json()["admin"] == {"username": "shree.admin"}
+    assert "password" not in made.text
+    assert [(e["vendor_name"], e["status"]) for e in c.get("/api/brand/vendors", headers=admin).json()] == [("Shree Prints", "active")]
+    assert c.get("/api/brand/vendors/directory", headers=admin).json() == []
+
+    # Its first admin signs in with the temporary password, must choose another, and then sees only its own side.
+    signed_in = c.post("/api/auth/login", json={"username": "shree.admin", "password": "a-long-password-1"}).json()
+    assert signed_in["account"]["must_change_password"] is True and signed_in["account"]["role"] == "vendor_admin"
+    assert db.accounts.find_one({"username": "shree.admin"})["vendor_id"] == vendor
+    db.accounts.update_one({"username": "shree.admin"}, {"$set": {"must_change_password": False}})
+    printer = {"Authorization": f"Bearer {signed_in['token']}"}
+    assert c.get("/api/brand/vendors", headers=printer).status_code == 403
+
+    # It can be offered a job straight away, and still can't accept one on a press nobody has approved.
+    job = world.job(admin, world.artwork(brand), quantity=5, vendor_id=vendor).json()
+    assert [j["id"] for j in c.get("/api/vendor/jobs", headers=printer).json()] == [job["id"]]
+    press = c.post("/api/vendor/presses", headers=printer, json={"name": "Press 1", "technology": "offset"}).json()
+    assert press["status"] == "pending"
+    assert c.post(f"/api/vendor/jobs/{job['id']}/accept", headers=printer, json={"press_id": press["id"]}).status_code >= 400
+    god = world.account("godmode")
+    assert c.post(f"/api/godmode/presses/{press['id']}/decision", headers=god, json={"decision": "approved"}).status_code == 200
+    assert c.post(f"/api/vendor/jobs/{job['id']}/accept", headers=printer, json={"press_id": press["id"]}).status_code == 200
+
+
+def test_only_a_brand_admin_adds_a_vendor_and_only_for_its_own_brand(world, db):
+    brand, other = world.brand("Acme"), world.brand("Other")
+    c = world.client
+    member = world.account("brand_member", brand_id=brand, permissions=["labels"])
+    printer = world.account("vendor_admin", vendor_id=world.vendor("Rival Press"))
+    assert c.post("/api/brand/vendors/new", json=NEW_VENDOR).status_code == 401
+    assert c.post("/api/brand/vendors/new", headers=member, json=NEW_VENDOR).status_code == 403
+    assert c.post("/api/brand/vendors/new", headers=printer, json=NEW_VENDOR).status_code == 403
+    admin = world.account("brand_admin", brand_id=brand)
+    assert c.post("/api/brand/vendors/new", headers=admin, params={"brand_id": other}, json=NEW_VENDOR).status_code == 403
+    assert db.vendors.count_documents({}) == 1 and db.accounts.count_documents({"username": "shree.admin"}) == 0
+
+
+def test_a_vendor_a_brand_added_stays_out_of_other_brands_lists(world, db):
+    brand, other = world.brand("Acme"), world.brand("Other")
+    world.vendor("PrintCo")
+    admin, stranger, god = world.account("brand_admin", brand_id=brand), world.account("brand_admin", brand_id=other), world.account("godmode")
+    c = world.client
+    vendor = c.post("/api/brand/vendors/new", headers=admin, json=NEW_VENDOR).json()["vendor"]["id"]
+    names = lambda headers, **params: [v["name"] for v in c.get("/api/brand/vendors/directory", headers=headers, params=params).json()]
+
+    assert names(stranger) == ["PrintCo"]
+    assert c.post("/api/brand/vendors", headers=stranger, json={"vendor_id": vendor}).status_code == 404   # not by its number either
+    # Ended by mistake: the brand that added it can pick it again.
+    assert c.delete(f"/api/brand/vendors/{vendor}", headers=admin).status_code == 200
+    assert names(admin) == ["PrintCo", "Shree Prints"]
+    assert c.post("/api/brand/vendors", headers=admin, json={"vendor_id": vendor}).status_code == 200
+    # The platform can connect it to another brand, which may then come back to it as well.
+    assert names(god, brand_id=other) == ["PrintCo", "Shree Prints"]
+    assert c.post("/api/brand/vendors", headers=god, params={"brand_id": other}, json={"vendor_id": vendor}).status_code == 200
+    assert c.delete(f"/api/brand/vendors/{vendor}", headers=stranger).status_code == 200
+    assert names(stranger) == ["PrintCo", "Shree Prints"]
+
+    listed = {v["name"]: v["added_by_brand_name"] for v in c.get("/api/godmode/vendors", headers=god).json()}
+    assert listed == {"PrintCo": None, "Shree Prints": "Acme"}
+    assert c.get(f"/api/godmode/vendors/{vendor}", headers=god).json()["vendor"]["added_by_brand_name"] == "Acme"
+
+
+def test_a_vendor_name_or_username_that_is_taken_is_refused_in_plain_words(world, db):
+    brand, other = world.brand("Acme"), world.brand("Other")
+    admin, stranger = world.account("brand_admin", brand_id=brand), world.account("brand_admin", brand_id=other)
+    world.vendor("PrintCo")
+    c = world.client
+    add = lambda headers, **change: c.post("/api/brand/vendors/new", headers=headers, json={**NEW_VENDOR, **change})
+    assert add(admin).status_code == 200
+
+    listed = add(admin, name="printCO", admin_username="a.new.one")
+    assert listed.status_code == 409 and "Choose it from the list" in listed.json()["detail"]
+    mine = add(admin, name="shree  prints", admin_username="a.new.one")
+    assert mine.status_code == 409 and mine.json()["detail"] == "You already work with Shree Prints"
+    theirs = add(stranger, admin_username="a.new.one")
+    assert theirs.status_code == 409 and "Ask TrueScan to connect you" in theirs.json()["detail"] and "Acme" not in theirs.text
+    taken = add(stranger, name="Another Press")                                 # the username belongs to someone else
+    assert taken.status_code == 409 and "username" in taken.json()["detail"]
+    assert sorted(v["name"] for v in db.vendors.find({})) == ["PrintCo", "Shree Prints"]   # nothing half made
+
+
+def test_both_sides_read_in_their_activity_who_opened_the_vendor(world, db):
+    brand = world.brand("Acme")
+    admin, c = world.account("brand_admin", brand_id=brand), world.client
+    vendor = c.post("/api/brand/vendors/new", headers=admin, json=NEW_VENDOR).json()["vendor"]["id"]
+    seen = c.get("/api/brand/activity", headers=admin, params={"prefix": "engagement.,vendor.create"}).json()["events"]
+    assert [e["action"] for e in seen] == ["engagement.create", "vendor.create"]
+    assert seen[1]["names"][f"vendor:{vendor}"] == "Shree Prints"
+    printer = world.account("vendor_admin", vendor_id=vendor)
+    theirs = [e for e in c.get("/api/vendor/activity", headers=printer).json()["events"] if e["action"] == "vendor.create"]
+    assert [(e["actor"], e["names"][f"brand:{brand}"]) for e in theirs] == [("Acme", "Acme")]
+
+
 def test_a_vendor_cannot_approve_its_own_press(world):
     vendor = world.vendor()
     vendor_admin = world.account("vendor_admin", vendor_id=vendor)

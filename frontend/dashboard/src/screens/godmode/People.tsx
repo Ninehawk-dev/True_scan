@@ -14,7 +14,7 @@ import { OrgStatusChip } from './parts';
 const MATRIX: [string, string, string, string, string, string][] = [
   ['Generator & lab tools', '✓', '–', '–', '–', '–'],
   ['Create labels and print jobs', '✓', '✓', 'If granted', '–', '–'],
-  ['Choose printing vendors', '✓', '✓', '–', '–', '–'],
+  ['Add and choose printing vendors', '✓', '✓', '–', '–', '–'],
   ['Scans, GPS locations and alerts', '✓', '✓', 'If granted', '–', '–'],
   ['Warranties (personal data)', '✓', '✓', 'If granted', '–', '–'],
   ['Offers & ads', '✓', '✓', 'If granted', '–', '–'],

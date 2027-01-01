@@ -183,6 +183,65 @@ describe('Brand vendors', () => {
     expect(screen.getByText(/None approved yet/)).toBeInTheDocument();
   });
 
+  it('adds a printing vendor that is not on TrueScan yet and shows its sign-in details once', async () => {
+    const added = { id: 1, brand_id: 2, vendor_id: 9, vendor_name: 'Shree Prints', status: 'active', created_at: '2027-01-02T10:00:00', jobs: 0, jobs_open: 0, presses: [] };
+    const sent: Record<string, unknown>[] = [];
+    mockEngine({
+      ...signedIn(),
+      'GET /api/brand/vendors': () => (sent.length ? [added] : []),
+      'GET /api/brand/vendors/directory': [],
+      'POST /api/brand/vendors/new': (_url: URL, init: RequestInit) => {
+        sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return { vendor: { id: 9, name: 'Shree Prints' }, admin: { username: 'shree.admin' }, engagement: added };
+      },
+    });
+    renderAt('/brand/vendors');
+    const user = userEvent.setup();
+    const button = await screen.findByRole('button', { name: 'Add this vendor' });
+    expect(button).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Work with this vendor' })).not.toBeInTheDocument(); // nothing to choose from
+    await user.type(screen.getByLabelText('Company name'), ' Shree Prints ');
+    await user.type(screen.getByLabelText('First admin: username or email'), 'shree.admin');
+    await user.click(button);
+
+    const card = await screen.findByRole('region', { name: 'Sign-in details for Shree Prints' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ name: 'Shree Prints', admin_username: 'shree.admin', admin_name: null });
+    const password = String(sent[0]?.admin_password);
+    expect(password).toHaveLength(16);
+    expect(within(card).getByText(password)).toBeInTheDocument();
+    expect(within(card).getByText(/ask TrueScan to reset it/)).toBeInTheDocument();
+    expect(await screen.findByText(/None approved yet/)).toBeInTheDocument(); // in the list straight away
+    expect(screen.queryByRole('button', { name: 'Add this vendor' })).not.toBeInTheDocument(); // one password at a time
+
+    await user.click(within(card).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByText(password)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Company name')).toHaveValue('');
+    expect(screen.getByLabelText('Temporary password')).not.toHaveValue(password);
+  });
+
+  it('offers the vendors already on TrueScan as well, and keeps what was typed when a new one is refused', async () => {
+    const chosen = vi.fn((_url: URL, _init: RequestInit): unknown => ({ id: 1, vendor_id: 4, vendor_name: 'PrintWorks', status: 'active' }));
+    mockEngine({
+      ...signedIn(),
+      'GET /api/brand/vendors': [],
+      'GET /api/brand/vendors/directory': [{ id: 4, name: 'PrintWorks' }],
+      'POST /api/brand/vendors': chosen,
+    });
+    renderAt('/brand/vendors');
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText('Company name'), 'PrintWorks');
+    await user.type(screen.getByLabelText('First admin: username or email'), 'print.admin');
+    await user.click(screen.getByRole('button', { name: 'Add this vendor' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByLabelText('Company name')).toHaveValue('PrintWorks');
+
+    await user.selectOptions(screen.getByLabelText('Vendor'), 'PrintWorks');
+    await user.click(screen.getByRole('button', { name: 'Work with this vendor' }));
+    await waitFor(() => expect(chosen).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(String(chosen.mock.calls[0]?.[1].body))).toEqual({ vendor_id: 4 });
+  });
+
   it('asks before ending a vendor engagement and says how many jobs are open', async () => {
     const revoke = vi.fn((): unknown => ({ ok: true }));
     mockEngine({
@@ -226,7 +285,7 @@ describe('Getting started checklist', () => {
     renderAt('/brand/overview');
     expect(await screen.findByText('Getting started')).toBeInTheDocument();
     expect(screen.getByText('4 steps left')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Choose a vendor' })).toHaveAttribute('href', '/brand/vendors');
+    expect(screen.getByRole('link', { name: 'Add a vendor' })).toHaveAttribute('href', '/brand/vendors');
   });
 
   it('goes away once everything is done', async () => {

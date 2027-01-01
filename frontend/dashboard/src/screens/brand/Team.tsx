@@ -193,7 +193,7 @@ export default function Team() {
         title="Team & access"
         description={
           <>
-            Share access with colleagues. Each person only sees what you allow. Printing vendors aren't added here: you engage them in{' '}
+            Share access with colleagues. Each person only sees what you allow. Printing vendors aren't added here: you add them in{' '}
             <Link to="/brand/vendors">Printing vendors</Link>.
           </>
         }

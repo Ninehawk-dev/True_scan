@@ -1,12 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import NewVendorForm from '../../components/NewVendorForm';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { errorText, request } from '../../lib/api';
-import { formatDate, temporaryPassword } from '../../lib/format';
+import { formatDate } from '../../lib/format';
 import { useAction, useLoad } from '../../lib/hooks';
-import type { Press, Vendor } from '../../lib/types';
+import type { NewVendor, Press, Vendor } from '../../lib/types';
 import { PRESS_STATUS, TECHNOLOGY_LABELS } from '../vendor/Presses';
 import { OrgStatusChip } from './parts';
 
@@ -125,33 +126,12 @@ export default function Vendors() {
   const toast = useToast();
   const vendors = useLoad((signal) => request<Vendor[]>('GET', '/api/godmode/vendors', { signal }), []);
   const navigate = useNavigate();
-  const [form, setForm] = useState({ name: '', admin_username: '', admin_name: '', admin_password: temporaryPassword() });
   const [secret, setSecret] = useState<{ title: string; username: string; password: string } | null>(null);
-  const action = useAction();
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    const created = await action.run(() =>
-      request<{ vendor: Vendor; admin: { username: string } }>('POST', '/api/godmode/vendors', {
-        body: {
-          name: form.name.trim(),
-          admin_username: form.admin_username.trim(),
-          admin_name: form.admin_name.trim() || null,
-          admin_password: form.admin_password,
-        },
-      }),
-    );
-    if (!created) return;
-    setSecret({ title: `Sign-in details for ${created.vendor.name}'s admin`, username: created.admin.username, password: form.admin_password });
-    setForm({ name: '', admin_username: '', admin_name: '', admin_password: temporaryPassword() });
-    vendors.reload();
-    toast(`Created ${created.vendor.name}`);
-  }
 
   const rows = vendors.data ?? [];
   return (
     <>
-      <PageHead title="Printing vendors" description="Printing companies on the platform. Brands choose which of them to work with; each vendor only sees the jobs offered to it." />
+      <PageHead title="Printing vendors" description="Printing companies on the platform. Brands choose which of them to work with, or add their own; each vendor only sees the jobs offered to it." />
       <div className="stack">
         {secret ? <SecretCard title={secret.title} username={secret.username} password={secret.password} onDone={() => setSecret(null)} /> : null}
         <div className="grid split">
@@ -183,6 +163,7 @@ export default function Vendors() {
                         </Link>{' '}
                         {v.status === 'suspended' ? <OrgStatusChip status="suspended" /> : null}
                         {v.admins === 0 ? <Chip tone="warn">no active admin</Chip> : null}
+                        {v.added_by_brand_name ? <div className="small muted">Added by {v.added_by_brand_name}</div> : null}
                       </td>
                       <td className="small">
                         {v.admins} admin{v.admins === 1 ? '' : 's'} · {v.operators} operator{v.operators === 1 ? '' : 's'}
@@ -197,44 +178,18 @@ export default function Vendors() {
               </table>
             ) : null}
           </section>
-          {/* The next vendor's password must not stand beside the one that is being passed on. */}
-          <form hidden={Boolean(secret)} className="panel grid" style={{ gap: 12, display: secret ? 'none' : undefined }} onSubmit={submit} aria-labelledby="new-vendor-title">
-            <h3 id="new-vendor-title">Add a printing vendor</h3>
-            <div className="field">
-              <label htmlFor="vendor-name">Company name</label>
-              <input id="vendor-name" maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="vendor-admin-user">First admin: username or email</label>
-              <input id="vendor-admin-user" autoCapitalize="none" spellCheck={false} value={form.admin_username} onChange={(e) => setForm({ ...form, admin_username: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="vendor-admin-name">First admin: name</label>
-              <input id="vendor-admin-name" maxLength={120} value={form.admin_name} onChange={(e) => setForm({ ...form, admin_name: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="vendor-admin-pass">Temporary password</label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <input id="vendor-admin-pass" className="mono" autoComplete="off" value={form.admin_password} onChange={(e) => setForm({ ...form, admin_password: e.target.value })} />
-                <button type="button" className="btn small" onClick={() => setForm({ ...form, admin_password: temporaryPassword() })}>
-                  New
-                </button>
-              </div>
-            </div>
-            {action.error ? (
-              <p className="notice error" role="alert">
-                {action.error}
-              </p>
-            ) : null}
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={action.busy || !form.name.trim() || form.admin_username.trim().length < 3 || form.admin_password.length < 10}
-            >
-              {action.busy ? 'Creating…' : 'Create vendor and admin'}
-            </button>
-            <p className="small muted">This asks for a fresh authenticator code when Godmode has one set.</p>
-          </form>
+          <NewVendorForm
+            hidden={Boolean(secret)}
+            title="Add a printing vendor"
+            submitLabel="Create vendor and admin"
+            note="This asks for a fresh authenticator code when Godmode has one set."
+            create={(body) => request<NewVendor>('POST', '/api/godmode/vendors', { body })}
+            onCreated={(created, password) => {
+              setSecret({ title: `Sign-in details for ${created.vendor.name}'s admin`, username: created.admin.username, password });
+              vendors.reload();
+              toast(`Created ${created.vendor.name}`);
+            }}
+          />
         </div>
         <p className="small muted">
           A vendor's presses are approved on the <Link to="/godmode/presses">Press approvals</Link> page.
