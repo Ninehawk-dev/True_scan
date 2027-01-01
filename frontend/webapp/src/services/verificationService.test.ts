@@ -36,7 +36,9 @@ describe('mock verification service', () => {
     const { service } = makeService();
     const first = await service.verifyCode('TS-4XK9-2210-QW');
     const second = await service.verifyCode(' ts-4xk9-2210-qw ');
-    expect(second).toEqual(first);
+    // Each check is its own history row; everything else is the same.
+    expect({ ...second, scanId: undefined }).toEqual({ ...first, scanId: undefined });
+    expect(second.scanId).not.toBe(first.scanId);
   });
 
   it('writes every verification to history, newest first', async () => {

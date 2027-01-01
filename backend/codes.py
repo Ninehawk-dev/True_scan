@@ -223,3 +223,13 @@ def job_counts(job_id: int) -> dict:
 
 def now() -> datetime:
     return datetime.utcnow()
+
+
+def find_by_serial(serial: Optional[str], fields: dict) -> Optional[dict]:
+    """A label by its serial, whatever its capitals: to a person "ac-1" and "AC-1" are the same. An exact match comes first."""
+    serial = (serial or "").strip()
+    if not serial:
+        return None
+    patterns = get_db().patterns
+    return patterns.find_one({"serial_number": serial}, fields) or patterns.find_one(
+        {"serial_number": {"$regex": f"^{re.escape(serial)}$", "$options": "i"}}, fields)

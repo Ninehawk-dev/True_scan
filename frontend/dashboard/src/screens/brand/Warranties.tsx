@@ -28,7 +28,7 @@ export default function Warranties() {
     <>
       <PageHead
         title="Warranties"
-        description="Registrations from shoppers after a genuine scan. This is personal data: only admins and members given access can see it."
+        description="Shoppers who registered a warranty after a scan that matched your records. This is personal data: only admins and members given access can see it."
         actions={
           <button type="button" className="btn" disabled={rows.length === 0} onClick={exportCsv}>
             Export CSV

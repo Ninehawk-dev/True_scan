@@ -81,7 +81,8 @@ def test_brand_activity_shows_its_own_events_only_and_hides_internals(world):
     actions = {e["action"] for e in feed["events"]}
     assert "team.suspend" in actions
     assert all(e["actor"] != "out" for e in feed["events"])
-    assert all(set(e) <= {"seq", "at", "actor", "role", "action", "target", "before", "after"} for e in feed["events"])
+    assert all(set(e) <= {"seq", "at", "actor", "actor_name", "role", "action", "target", "names", "before", "after"}
+               for e in feed["events"])
     assert "hash" not in str(feed) and "ip" not in feed["events"][0]
 
 
@@ -108,3 +109,17 @@ def test_brand_vendors_list_approved_presses_and_open_jobs(world):
     row = world.client.get("/api/brand/vendors", headers=admin).json()[0]
     assert row["presses"] == [{"name": "Heidelberg", "technology": "offset"}]
     assert row["jobs"] == 0 and row["jobs_open"] == 0
+
+
+def test_one_label_at_a_time_never_repeats_a_serial(world):
+    """Reports and recalls find a label by its serial. A second label with the same one was made without a word."""
+    brand = world.brand("Acme")
+    boss = world.account("brand_admin", brand_id=brand)
+    assert world.job(boss, world.artwork(brand), quantity=2).status_code == 200
+    for typed in ("AC0001", " ac0001 "):
+        answer = world.client.post("/api/brand/labels", headers=boss, json={
+            "serial_number": typed, "product": {"name": "Honey", "brand": "Acme", "batch_no": "B1", "mfg_date": "2026-01-01",
+                                                "expiry_date": "2027-01-01", "origin": "India", "description": "Pure honey"}})
+        assert answer.status_code == 409 and "already exists" in answer.json()["detail"], answer.text
+    labels = world.client.get("/api/brand/labels", headers=boss).json()
+    assert [(r["serial"], r["label_status"]) for r in labels] and {r["label_status"] for r in labels} == {"not_active"}

@@ -2,32 +2,40 @@ import { useId, useState, type FormEvent } from 'react';
 import { Button } from '../components/ui/Button';
 import { Chip } from '../components/ui/Chip';
 import { INPUT_CLASS, LABEL_CLASS } from '../components/ui/classes';
+import { namesLabel } from '../lib/code';
 import { cx } from '../lib/cx';
 import type { ReportInput } from '../lib/types';
+import { ReportPhotos } from './ReportPhotos';
 
 const ISSUE_TYPES = ['Code failed', 'Looks copied', 'Bad quality', 'Other'];
 
 interface ReportFormProps {
   code?: string;
+  /** Opened from a page that said the label may be a copy. */
+  looksCopied?: boolean;
   submitting: boolean;
   error?: string;
   onSubmit: (input: ReportInput) => void;
 }
 
-export function ReportForm({ code, submitting, error, onSubmit }: ReportFormProps) {
-  const [issueType, setIssueType] = useState('Code failed');
+export function ReportForm({ code, looksCopied, submitting, error, onSubmit }: ReportFormProps) {
+  const [issueType, setIssueType] = useState(looksCopied ? 'Looks copied' : 'Code failed');
+  const [product, setProduct] = useState('');
   const [store, setStore] = useState('');
   const [notes, setNotes] = useState('');
   const [photos, setPhotos] = useState<File[]>([]);
+  const known = namesLabel(code);
+  const productId = useId();
+  const productHintId = useId();
   const storeId = useId();
   const notesId = useId();
-  const photosLabelId = useId();
   const errorId = useId();
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     onSubmit({
       code,
+      product: known ? undefined : product.trim() || undefined,
       issueType,
       store: store.trim() || undefined,
       notes: notes.trim() || undefined,
@@ -39,7 +47,7 @@ export function ReportForm({ code, submitting, error, onSubmit }: ReportFormProp
     <form onSubmit={handleSubmit} className="flex flex-col gap-3.5" aria-describedby={error ? errorId : undefined}>
       {code && (
         <p className="text-[0.76rem] text-muted">
-          Code <span className="font-semibold text-ink">{code}</span>
+          Code <span className="font-semibold text-ink">{known ? code : 'not known'}</span>
         </p>
       )}
 
@@ -53,6 +61,26 @@ export function ReportForm({ code, submitting, error, onSubmit }: ReportFormProp
           ))}
         </div>
       </fieldset>
+
+      {!known && (
+        <div>
+          <label htmlFor={productId} className={LABEL_CLASS}>
+            Which product and brand is it?
+          </label>
+          <input
+            id={productId}
+            value={product}
+            onChange={(event) => setProduct(event.target.value)}
+            maxLength={200}
+            autoComplete="off"
+            aria-describedby={productHintId}
+            className={INPUT_CLASS}
+          />
+          <p id={productHintId} className="mt-1 text-[0.72rem] text-muted">
+            As written on the pack. It tells us which brand to contact.
+          </p>
+        </div>
+      )}
 
       <div>
         <label htmlFor={storeId} className={LABEL_CLASS}>
@@ -68,24 +96,7 @@ export function ReportForm({ code, submitting, error, onSubmit }: ReportFormProp
         />
       </div>
 
-      <div>
-        <p id={photosLabelId} className={LABEL_CLASS}>
-          Photos of product &amp; code
-        </p>
-        <label className="grid h-[90px] cursor-pointer place-items-center rounded-[10px] border border-dashed border-line-strong bg-fill text-[0.78rem] text-muted focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink">
-          <span aria-live="polite">
-            {photos.length > 0 ? `${photos.length} photo${photos.length === 1 ? '' : 's'} added` : '＋ Add photos'}
-          </span>
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            aria-labelledby={photosLabelId}
-            onChange={(event) => setPhotos(Array.from(event.target.files ?? []))}
-            className="sr-only"
-          />
-        </label>
-      </div>
+      <ReportPhotos photos={photos} onChange={setPhotos} />
 
       <div>
         <label htmlFor={notesId} className={LABEL_CLASS}>
@@ -96,7 +107,7 @@ export function ReportForm({ code, submitting, error, onSubmit }: ReportFormProp
           value={notes}
           onChange={(event) => setNotes(event.target.value)}
           rows={3}
-          placeholder="Anything else the brand should know…"
+          placeholder="Anything else we should know…"
           className={cx(INPUT_CLASS, 'h-[88px] resize-none')}
         />
       </div>

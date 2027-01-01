@@ -44,7 +44,7 @@ PERMISSIONS = ("labels", "scans", "warranties", "offers")
 BRAND_ROLES = ("brand_admin", "brand_member")
 VENDOR_ROLES = ("vendor_admin", "vendor_operator")
 MFA_CHALLENGE_MINUTES = 5
-_PRIVATE_FIELDS = ("_id", "password_hash", "totp_secret_enc", "totp_pending_enc", "totp_last_step")
+_PRIVATE_FIELDS = ("_id", "password_hash", "totp_secret_enc", "totp_pending_enc", "totp_pending_session", "totp_last_step")
 
 GODMODE_ID = "godmode"
 
@@ -367,7 +367,10 @@ def login(body: LoginBody, request: Request):
     ratelimit.clear(f"login-user:{key}", _WINDOW_S)
     if is_suspended(account):
         audit.record(request, "auth.login.suspended", key, actor=account)
-        raise ApiError(403, "This account has been suspended. Ask your platform administrator.", "account_suspended")
+        # One person is switched off by their own admin; a whole brand or vendor only by the platform.
+        raise ApiError(403, "Your account is suspended. Ask your brand or vendor admin to let you sign in again."
+                       if account.get("status") == "suspended" else
+                       "Your organisation's account is suspended. Ask your TrueScan contact.", "account_suspended")
     if mfa.required_for(account) and mfa.is_enrolled(account):
         # Right password; no session yet. The code comes next, with this ticket.
         return {"mfa_required": True, "mfa_token": create_mfa_challenge(account)}
@@ -423,7 +426,7 @@ def mfa_enrol(request: Request):
     account = current_account(request)
     if account is None:
         raise HTTPException(401, "Sign in required")
-    return mfa.begin_enrolment(account)
+    return mfa.begin_enrolment(account, session=_token_hash(request_token(request) or ""))
 
 
 class MfaCodeBody(BaseModel):
@@ -496,7 +499,9 @@ def change_password(body: PasswordBody, request: Request):
     if not stored or not verify_password(body.current_password, stored.get("password_hash", "")):
         # Not 401: the dashboard reads a 401 as "the session has ended" and signed the person out
         # for a mistyped password, with no message.
-        raise ApiError(403, "Your current password is wrong", "wrong_password")
+        first = bool((stored or {}).get("must_change_password"))
+        raise ApiError(403, "That is not the password you were given." if first else "Your current password is wrong",
+                       "wrong_password")
     if body.new_password == body.current_password:
         raise HTTPException(422, "Choose a password different from your current one")
     get_db().accounts.update_one({"id": account["id"]}, {"$set": {

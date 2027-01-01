@@ -1,8 +1,9 @@
 import type { LucideIcon } from 'lucide-react';
-import { Ellipsis, History, House, ScanLine } from 'lucide-react';
+import { History, House, PackageSearch, ScanLine } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { cx } from '../../lib/cx';
+import { endScan } from '../../lib/retakes';
 import { activeTabFor, lastMorePath, rememberMorePath, type TabId } from '../../lib/tabs';
 
 interface Tab {
@@ -13,22 +14,23 @@ interface Tab {
 }
 
 export function BottomTabBar() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const here = pathname + search;
   const active = activeTabFor(pathname);
 
   useEffect(() => {
-    if (active === 'more') rememberMorePath(pathname);
-  }, [active, pathname]);
+    if (active === 'more') rememberMorePath(here);
+  }, [active, here]);
 
-  // "More" has no screen of its own (spec §3): it returns to the result or
+  // "Last check" has no screen of its own (spec §3): it returns to the result or
   // product the user last looked at, or History before any scan.
-  const moreTo = active === 'more' ? pathname : (lastMorePath() ?? '/history');
+  const moreTo = active === 'more' ? here : (lastMorePath() ?? '/history');
 
   const tabs: Tab[] = [
     { id: 'home', label: 'Home', to: '/', icon: House },
     { id: 'scan', label: 'Scan', to: '/scan', icon: ScanLine },
     { id: 'history', label: 'History', to: '/history', icon: History },
-    { id: 'more', label: 'More', to: moreTo, icon: Ellipsis },
+    { id: 'more', label: 'Last check', to: moreTo, icon: PackageSearch },
   ];
 
   return (
@@ -42,6 +44,8 @@ export function BottomTabBar() {
           <Link
             key={id}
             to={to}
+            // Another product from here: the advice and tries of an unfinished scan must not follow it.
+            onClick={id === 'scan' && !selected ? endScan : undefined}
             aria-current={selected ? 'page' : undefined}
             className={cx(
               'flex flex-1 flex-col items-center gap-1 pb-3 pt-2 text-[0.68rem]',

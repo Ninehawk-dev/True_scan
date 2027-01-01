@@ -106,7 +106,11 @@ describe('Vendor job steps', () => {
   it('points at the next thing to do', () => {
     expect(states(job({ status: 'offered' }))).toEqual({ accept: 'next', download: 'later', declare: 'later', close: 'later' });
     expect(states(job({ status: 'accepted' }))).toEqual({ accept: 'done', download: 'next', declare: 'later', close: 'later' });
-    expect(states(job({ status: 'in_progress' }))).toEqual({ accept: 'done', download: 'done', declare: 'next', close: 'later' });
+    const files = [{ index: 0, from_serial: 'AC0001', to_serial: 'AC0050', units: 50 }, { index: 1, from_serial: 'AC0051', to_serial: 'AC0100', units: 50 }];
+    const took = (...n: number[]) => n.map((file) => ({ file, at: '2026-09-06T10:00:00', by: 'boss' }));
+    // One of two files is not yet all of them.
+    expect(states(job({ status: 'in_progress', files, downloads: took(0) }))).toEqual({ accept: 'done', download: 'next', declare: 'later', close: 'later' });
+    expect(states(job({ status: 'in_progress', files, downloads: took(0, 1) }))).toEqual({ accept: 'done', download: 'done', declare: 'next', close: 'later' });
     expect(states(job({ status: 'in_progress', counts: counts({ printed_ok: 100, pending: 0 }) }))).toEqual({ accept: 'done', download: 'done', declare: 'done', close: 'next' });
   });
 
@@ -126,9 +130,19 @@ describe('Vendor job steps', () => {
     renderAt('/vendor/jobs/1');
     expect(await screen.findByRole('region', { name: 'Where this job is' })).toBeInTheDocument();
     expect(screen.getByText(/Waiting on you: download the print files/)).toBeInTheDocument();
-    const steps = screen.getByRole('heading', { name: 'Your steps' }).closest('section') as HTMLElement;
-    expect(within(steps).getByText('Do this next')).toBeInTheDocument();
-    expect(within(steps).getByText('Download the print files').closest('li')).toHaveClass('next');
+    const where = screen.getByRole('region', { name: 'Where this job is' });
+    expect(within(where).getByText('Download and print').closest('li')).toHaveAttribute('aria-current', 'step');
+    expect(within(where).getByText('Accept').closest('li')).toHaveClass('done');
+  });
+});
+
+describe('A job the brand took back', () => {
+  it('says so instead of only "not found"', async () => {
+    const user = userEvent.setup();
+    mockEngine({ ...signedIn(), 'GET /api/vendor/jobs/1': job({}), 'GET /api/vendor/presses': [press({})] });
+    renderAt('/vendor/jobs/1');
+    await user.click(await screen.findByRole('button', { name: 'Accept job' }));
+    expect(await screen.findByText('This job is no longer offered to you. Ask Aurelia.')).toBeInTheDocument();
   });
 });
 
@@ -145,7 +159,7 @@ describe('Vendor presses', () => {
     expect(await screen.findByText('Resolution too low')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Fix and send again' }));
     expect(screen.getByRole('heading', { name: 'Send Old press again' })).toBeInTheDocument();
-    const dpi = screen.getByLabelText('Resolution (dpi)');
+    const dpi = screen.getByLabelText('Resolution in dpi (optional)');
     expect(dpi).toHaveValue(600);
     await user.clear(dpi);
     await user.type(dpi, '2400');
@@ -207,20 +221,20 @@ describe('Vendor team', () => {
 
 describe('Vendor activity', () => {
   it('describes events in plain words and pages back', async () => {
-    const ev = (seq: number, action: string, actor: string) => ({ seq, at: '2026-09-06T10:00:00', actor, role: 'vendor_admin', action, target: `press:${seq}` });
+    const ev = (seq: number, action: string, actor: string, names: Record<string, string>) => ({ seq, at: '2026-09-06T10:00:00', actor, role: 'vendor_admin', action, target: `press:${seq}`, names });
     mockEngine({
       ...signedIn(),
       'GET /api/vendor/activity': (url: URL) =>
         url.searchParams.get('before_seq')
-          ? { events: [ev(1, 'press.register', 'boss@printworks')], next_before: null }
-          : { events: [ev(3, 'press.approved', 'Platform admin'), ev(2, 'engagement.create', 'Aurelia')], next_before: 2 },
+          ? { events: [ev(1, 'press.register', 'boss@printworks', { 'press:1': 'Heidelberg' })], next_before: null }
+          : { events: [ev(3, 'press.approved', 'Platform admin', { 'press:3': 'Heidelberg' }), ev(2, 'engagement.create', 'Aurelia', { 'brand:2': 'Aurelia' })], next_before: 2 },
     });
     renderAt('/vendor/activity');
     const user = userEvent.setup();
-    expect(await screen.findByText('Platform admin approved a press')).toBeInTheDocument();
-    expect(screen.getByText('A brand started working with you')).toBeInTheDocument();
+    expect(await screen.findByText('Platform admin approved Heidelberg')).toBeInTheDocument();
+    expect(screen.getByText('Aurelia started working with you')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show older' }));
-    expect(await screen.findByText('Registered a press')).toBeInTheDocument();
+    expect(await screen.findByText('Added the press Heidelberg')).toBeInTheDocument();
   });
 
   it('is not open to operators', async () => {

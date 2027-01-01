@@ -62,7 +62,13 @@ const FIELD_NAMES: Record<string, string> = {
   serial_prefix: 'Serial prefix',
   serial_start: 'First serial number',
   serial_digits: 'Serial digits',
-  per_file: 'Units per file',
+  per_file: 'Labels per file',
+  contact_url: 'Contact link',
+  notice_url: 'Notice link',
+  store_url: 'Store link',
+  video_url: 'Video link',
+  recalled_on: 'Recall date',
+  due_on: 'Due date',
   admin_username: 'Admin username',
   admin_password: 'Temporary password',
   new_password: 'New password',
@@ -76,6 +82,28 @@ function fieldLabel(loc: unknown[]): string {
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+const last = (loc: unknown[] | undefined) => (Array.isArray(loc) ? String(loc[loc.length - 1] ?? '') : '');
+
+/** The engine's own rule text, said the way a person would. */
+function plainProblem(label: string, field: string, msg: string): string {
+  const name = label || 'This';
+  if (/field required/i.test(msg)) return `${name} is missing.`;
+  if (/valid date/i.test(msg)) return `${name}: choose a date.`;
+  if (/should match pattern/i.test(msg)) {
+    if (field === 'contact_url') return 'How to reach you must be a phone number, a mail address or a web address.';
+    if (/url|link/i.test(field)) return `${name} must start with https://`;
+    if (/username/i.test(field)) return `${name} can't contain spaces.`;
+    return `${name} has characters that can't be used here.`;
+  }
+  if (/valid (integer|number)/i.test(msg)) return `${name} must be a number.`;
+  const short = /at least (\d+) characters?/i.exec(msg);
+  if (short) return short[1] === '1' ? `${name} is missing.` : `${name} needs at least ${short[1]} characters.`;
+  const long = /at most (\d+) characters?/i.exec(msg);
+  if (long) return `${name} can have at most ${long[1]} characters.`;
+  const text = msg.replace(/^Value error, /, '');
+  return label ? `${label}: ${text}` : text;
+}
+
 /** Turn a FastAPI error body into one readable sentence. */
 export function detailMessage(detail: unknown, fallback: string): string {
   if (typeof detail === 'string' && detail.trim()) return detail;
@@ -85,8 +113,7 @@ export function detailMessage(detail: unknown, fallback: string): string {
         if (!item || typeof item !== 'object') return String(item);
         const { loc, msg } = item as { loc?: unknown[]; msg?: string };
         const label = Array.isArray(loc) ? fieldLabel(loc) : '';
-        const text = (msg ?? 'is not valid').replace(/^Value error, /, '');
-        return label ? `${label}: ${text}` : text;
+        return plainProblem(label, last(loc), msg ?? 'is not valid');
       })
       .join(' · ');
   }
@@ -153,6 +180,12 @@ export async function fetchBytes(path: string, query?: Query): Promise<ArrayBuff
   return response.arrayBuffer();
 }
 
+/** A file the engine builds from what is sent, such as a proof of a placement that isn't saved. */
+export async function postForBytes(path: string, body: unknown, query?: Query): Promise<ArrayBuffer> {
+  const response = await send('POST', path, { body, query });
+  return response.arrayBuffer();
+}
+
 export function filenameFrom(disposition: string | null, fallback: string): string {
   if (!disposition) return fallback;
   const star = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(disposition);
@@ -180,16 +213,26 @@ export async function download(path: string, query: Query | undefined, fallbackN
   return name;
 }
 
+/** Print files in one zip. A zip is sent only once all of it is built, so a few at a time keeps each wait short. */
+const FILES_PER_ZIP = 10;
+
 /**
- * Download every print file of a job as zip files. The server sends a big job in parts and says
+ * Download every print file of a job as zip files. The server sends a job in parts and says
  * where the next one starts (X-Next-Start); this keeps asking until it is empty.
- * Returns how many zip files were saved.
+ * `onPart` hears which zip is being built, of how many. Returns how many zip files were saved.
  */
-export async function downloadZips(path: string, query: Query | undefined, fallbackName: string): Promise<number> {
+export async function downloadZips(
+  path: string,
+  query: Query | undefined,
+  fallbackName: string,
+  files = 0,
+  onPart?: (part: number, parts: number) => void,
+): Promise<number> {
   let start = 0;
   let saved = 0;
   for (let guard = 0; guard < 100; guard += 1) {
-    const response = await send('GET', path, { query: { ...(query ?? {}), start } });
+    onPart?.(saved + 1, Math.max(Math.ceil(files / FILES_PER_ZIP), saved + 1));
+    const response = await send('GET', path, { query: { ...(query ?? {}), start, count: FILES_PER_ZIP } });
     saveBlob(await response.blob(), filenameFrom(response.headers.get('Content-Disposition'), fallbackName));
     saved += 1;
     const next = Number(response.headers.get('X-Next-Start'));

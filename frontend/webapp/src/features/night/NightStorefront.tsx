@@ -62,7 +62,7 @@ export function NightStorefront({ storefront }: { storefront: Storefront }) {
   );
 }
 
-/** A brand's offer under a genuine result, marked as an ad. Counted the same way as on the live screen. */
+/** A brand's offer under a registered result, marked as an ad. Counted the same way as on the live screen. */
 export function NightOffer({ offer }: { offer: Offer }) {
   const service = useVerificationService();
   const viewed = useRef(false);
@@ -97,6 +97,17 @@ export function NightOffer({ offer }: { offer: Offer }) {
             {copied ? 'Copied' : 'Copy code'}
           </button>
         </div>
+      )}
+      {offer.ctaUrl && (
+        <a
+          className="night-btn night-btn-gold night-offer-link"
+          href={offer.ctaUrl}
+          target="_blank"
+          rel="noopener noreferrer sponsored"
+          onClick={() => void service.trackOffer(offer.id, 'click')}
+        >
+          Shop now
+        </a>
       )}
       <span aria-live="polite" className="sr-only">
         {copied ? 'Code copied' : ''}

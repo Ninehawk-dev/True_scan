@@ -37,6 +37,12 @@ describe('qr service', () => {
     expect(result.state).toBe('not_registered');
   });
 
+  it('keeps a label that is not active yet apart from one it does not know', async () => {
+    const { checkQr } = await load('https://engine.test');
+    const answer = () => Promise.resolve(json({ state: 'not_active', serial: 'AC0001' }));
+    expect(await checkQr('X', undefined, answer as unknown as typeof fetch)).toMatchObject({ state: 'not_active', serial: 'AC0001' });
+  });
+
   it('turns a rate limit and a server error into plain messages', async () => {
     const { checkQr } = await load('https://engine.test');
     await expect(checkQr('X', undefined, (() => Promise.resolve(json({}, 429))) as unknown as typeof fetch)).rejects.toThrow(/Too many checks/);

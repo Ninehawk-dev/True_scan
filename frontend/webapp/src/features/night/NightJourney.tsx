@@ -38,7 +38,7 @@ export function NightJourney() {
     <div className="night">
       <NightTopBar title="Trace journey" />
       <div className="night-body">
-        <p className="night-sub">Each unit is meant to be logged at every hand-off. Here's this item's trail.</p>
+        <p className="night-sub">What is known about this pack.</p>
 
         {state.status === 'loading' && <p className="night-empty">Loading journey…</p>}
         {state.status === 'error' && (
@@ -73,12 +73,6 @@ export function NightJourney() {
           ) : (
             <p className="night-empty">No journey has been recorded for this product yet.</p>
           ))}
-
-        <div className="night-card night-pad">
-          <p className="night-note">
-            Every step is recorded against this one pack, not the batch. A second scan somewhere else would show up here.
-          </p>
-        </div>
       </div>
     </div>
   );

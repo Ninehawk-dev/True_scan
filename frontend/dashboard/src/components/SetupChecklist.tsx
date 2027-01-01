@@ -1,6 +1,7 @@
 ﻿import { Check } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useBrandApi, useLoad } from '../lib/hooks';
+import { isFinished, printsItself } from '../lib/jobs';
 import { useSession } from '../lib/session';
 import type { Engagement, PrintJob, TeamMember } from '../lib/types';
 
@@ -22,15 +23,31 @@ export default function SetupChecklist() {
   const products = useLoad((s) => api.get<unknown[]>('/api/brand/products', undefined, s), [api]);
   const vendors = useLoad((s) => api.get<Engagement[]>('/api/brand/vendors', undefined, s), [api]);
   const jobs = useLoad((s) => api.get<PrintJob[]>('/api/brand/print-jobs', undefined, s), [api]);
+  const artwork = useLoad((s) => api.get<unknown[]>('/api/brand/artwork', undefined, s), [api]);
   const team = useLoad((s) => api.get<TeamMember[]>('/api/brand/team', undefined, s), [api]);
 
   if (!products.data || !vendors.data || !jobs.data || !team.data) return null;
 
   const realJobs = jobs.data.filter((j) => !j.legacy);
+  // The job to go on with: the newest that isn't finished.
+  const going = realJobs.find((j) => !isFinished(j));
   const steps: Step[] = [
-    { key: 'vendor', title: 'Choose a printing vendor', done: vendors.data.some((v) => v.status === 'active'), to: '/brand/vendors', action: 'Choose a vendor' },
+    { key: 'art', title: 'Have your label ready as a print-ready PDF, and upload it', done: realJobs.length > 0 || (artwork.data ?? []).length > 0, to: '/brand/bulk?upload=1', action: 'Upload the PDF' },
+    {
+      key: 'vendor',
+      title: 'Choose a printing vendor, or print the labels yourself',
+      done: vendors.data.some((v) => v.status === 'active') || realJobs.some(printsItself),
+      to: '/brand/vendors',
+      action: 'Choose a vendor',
+    },
     { key: 'job', title: 'Create your first print job', done: realJobs.length > 0 || products.data.length > 0, to: '/brand/bulk/new', action: 'Create a print job' },
-    { key: 'closed', title: 'See a job through to closed', done: realJobs.some((j) => j.status === 'closed'), to: '/brand/bulk', action: 'Open print jobs' },
+    {
+      key: 'closed',
+      title: 'Get every label of a job declared, so shoppers can scan them',
+      done: realJobs.some(isFinished),
+      to: going ? `/brand/bulk/jobs/${going.id}` : '/brand/bulk',
+      action: going ? 'Open the job' : 'Open print jobs',
+    },
   ];
   // Only worth asking when the server expects admins to use an authenticator.
   if (account?.mfa_required) {

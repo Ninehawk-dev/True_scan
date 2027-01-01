@@ -10,6 +10,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useLocationConsent } from '../hooks/useLocationConsent';
 import { useRecall } from '../hooks/useRecall';
 import { useStartScan } from '../hooks/useStartScan';
+import { expiredFor, expiryState } from '../lib/expiry';
 import { formatDate, formatMonthYear } from '../lib/format';
 import { locationForScan } from '../lib/location';
 import { linkScanToQr } from '../lib/qrLink';
@@ -19,6 +20,7 @@ type View = { status: 'waiting' } | { status: 'loading' } | { status: 'done'; re
 
 const HEADINGS: Record<QrResult['state'], string> = {
   registered: 'This label is registered',
+  not_active: 'This label is not active yet',
   withdrawn: "Don't trust this label",
   flagged: 'This label needs a closer look',
   not_registered: "We don't recognise this label",
@@ -26,6 +28,7 @@ const HEADINGS: Record<QrResult['state'], string> = {
 
 const EXPLAIN: Record<QrResult['state'], string> = {
   registered: 'TrueScan issued this label. A QR code on its own can be copied, so this does not prove the pack is original.',
+  not_active: "The brand hasn't confirmed this label as printed and sent out. Ask the seller where the pack came from.",
   withdrawn: 'This label was withdrawn or never released for sale. A pack carrying it should not have reached a shop.',
   flagged: 'This label has been flagged for unusual activity. Check the pack with your camera and contact the brand if it does not pass.',
   not_registered: 'This QR code is not one TrueScan issued. It may be a copy or a mistake.',
@@ -103,8 +106,10 @@ export function QrPage() {
     );
   }
 
-  const bad = result.state === 'withdrawn' || result.state === 'flagged' || result.state === 'not_registered';
   const product = result.product;
+  const expiry = expiryState(product?.expiryDate);
+  const expired = expiry.state === 'expired';
+  const bad = expired || result.state !== 'registered';
   const startCameraCheck = () => {
     // The scan that follows carries this QR's token, so the server can tell a QR from one label
     // and a SecureCode from another. A QR we don't recognise names no label: nothing to link.
@@ -115,6 +120,15 @@ export function QrPage() {
     <>
       <TopBar title="Label check" />
       {recall.state.status === 'found' ? <RecallNotice recall={recall.state.recall} /> : null}
+      {recall.state.status !== 'found' && product && expiry.state === 'expired' ? (
+        <section className="bg-bad-bg px-[18px] pb-4 pt-[22px]" aria-label="Expiry warning">
+          <p className="text-[0.68rem] font-semibold uppercase tracking-[0.12em] text-bad-ink">Expired</p>
+          <h2 className="mt-1.5 text-xl font-semibold text-bad-ink">Don't use this product</h2>
+          <p className="mt-2 text-[0.85rem] text-ink">
+            This pack expired in {formatMonthYear(product.expiryDate)}, {expiredFor(expiry.months)}. Tell the shop you bought it from.
+          </p>
+        </section>
+      ) : null}
       {recall.state.status === 'failed' ? <RecallCheckFailed onRetry={recall.retry} /> : null}
       <div className="flex flex-1 flex-col gap-4 px-[18px] pb-4 pt-[18px]">
         <section aria-labelledby="qr-heading" className="flex flex-col gap-2">
@@ -133,8 +147,7 @@ export function QrPage() {
             Now check the SecureCode beside the QR
           </h3>
           <p className="text-[0.82rem]">
-            Scan the coloured SecureCode printed next to this QR code with your camera. It reads a pattern that is hard to copy, which a QR
-            code cannot do, and checks that both belong to the same label.
+            Scan the SecureCode printed beside this QR code. It tells you more than the QR code alone.
           </p>
           <Button onClick={startCameraCheck}>Check the SecureCode with your camera</Button>
         </section>
@@ -160,7 +173,7 @@ export function QrPage() {
         ) : null}
 
         {bad ? (
-          <Button variant="ghost" onClick={() => navigate('/report')}>
+          <Button variant="ghost" onClick={() => navigate(result.serial ? `/report?code=${encodeURIComponent(result.serial)}` : '/report')}>
             Report this product
           </Button>
         ) : null}

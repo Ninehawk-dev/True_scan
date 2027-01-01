@@ -46,6 +46,17 @@ export function formatScanTime(iso: string, now: Date = new Date()): string {
   return `${day} · ${localTime(at)}`;
 }
 
+/** When a check was made, in full: "1 Jan 2027, 15:37". An old answer must not pass for a new one. */
+export function formatCheckedAt(iso: string): string {
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? iso : `${at.getDate()} ${month(at.getMonth())} ${at.getFullYear()}, ${localTime(at)}`;
+}
+
+/** "320" → "₹320": a price typed as a bare number gets its sign. Anything else is shown as the brand wrote it. */
+export function formatPrice(value: string): string {
+  return /^\d[\d,]*(\.\d{1,2})?$/.test(value.trim()) ? `₹${value.trim()}` : value;
+}
+
 /** Journey step time: "2024-09-21" → "21 Sep 2024"; "2024-09-17T08:12" → "17 Sep 2024 · 08:12". */
 export function formatJourneyDate(iso: string): string {
   if (DATE_ONLY.test(iso)) return formatDate(iso);

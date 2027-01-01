@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, ScanLine } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { verdictLabel } from '../lib/format';
+import { resultLabel } from '../lib/format';
 
 export type Tone = 'ok' | 'bad' | 'warn' | 'neutral';
 
@@ -9,11 +9,19 @@ export function Chip({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`chip ${tone}`}>{children}</span>;
 }
 
-export function VerdictChip({ verdict }: { verdict: string | null | undefined }) {
-  return <Chip tone={verdict === 'AUTHENTIC' ? 'ok' : 'bad'}>{verdictLabel(verdict)}</Chip>;
+export function VerdictChip({ verdict, reason }: { verdict: string | null | undefined; reason?: string | null }) {
+  return <Chip tone={verdict === 'AUTHENTIC' ? 'ok' : 'bad'}>{resultLabel({ verdict, reason })}</Chip>;
+}
+
+/** The browser tab says which page this is, so several open tabs can be told apart. */
+function useTabTitle(title: string): void {
+  useEffect(() => {
+    document.title = `${title} · TrueScan`;
+  }, [title]);
 }
 
 export function PageHead({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
+  useTabTitle(title);
   return (
     <div className="page-head">
       <div>
@@ -41,6 +49,7 @@ export function DetailHeader({
   meta?: ReactNode;
   actions?: ReactNode;
 }) {
+  useTabTitle(title);
   return (
     <div className="detail-head">
       <Link className="text-link back" to={backTo}>
@@ -99,12 +108,13 @@ export function BrandMark() {
   );
 }
 
-export function NoAccess({ what }: { what: string }) {
+/** A page this account may not open. `adminOnly`: no permission opens it, so asking for one would not help. */
+export function NoAccess({ what, adminOnly = false }: { what: string; adminOnly?: boolean }) {
   return (
     <div className="panel">
-      <h3>No access to {what}</h3>
+      <h3>{adminOnly ? `Only a brand admin can open ${what}` : `You don't have access to ${what}`}</h3>
       <p className="small muted" style={{ marginTop: 6 }}>
-        Your brand admin hasn't given your account access to this. Ask them to update your access in Team &amp; access.
+        {adminOnly ? 'Ask your brand admin if something here needs changing.' : 'Your brand admin can turn this on for you under Team & access.'}
       </p>
     </div>
   );

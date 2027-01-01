@@ -1,6 +1,7 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { lastRetake, noteRetake } from '../lib/retakes';
 import { createEngineVerificationService } from '../services/engineVerificationService';
 import { memoryHistory } from '../test/memoryHistory';
 import { renderApp } from '../test/renderApp';
@@ -51,12 +52,10 @@ describe('photo mode (engine-backed)', () => {
     const { router } = renderApp('/scan/manual', engineService({ ...REGISTERED, retake_requested: true, retake_reasons: ['is_overexposed'] }));
     await user.upload(screen.getByLabelText('Choose a photo'), new File(['jpeg'], 'label.jpg', { type: 'image/jpeg' }));
 
-    expect(await screen.findByRole('heading', { name: 'One more photo, please' })).toBeInTheDocument();
-    expect(screen.getByText(/glare on the label/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Take another photo' }));
-    expect(router.state.location.pathname).toBe('/scan');
-    // What to change is still there where the next photo is taken.
-    expect(await screen.findByText(/glare on the label/)).toBeInTheDocument();
+    // Someone who uploads is asked for another upload, with what to change on top; never sent to the camera.
+    expect(await screen.findByRole('alert')).toHaveTextContent(/glare on the label/);
+    expect(router.state.location.pathname).toBe('/scan/manual');
+    expect(screen.getByLabelText('Choose another photo')).toBeInTheDocument();
   });
 
   it('shows the answer for a photo that named no label, instead of trying to verify a code', async () => {
@@ -68,6 +67,27 @@ describe('photo mode (engine-backed)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Copy suspected' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/result/unread-7');
     expect(screen.queryByText("Couldn't verify right now")).toBeNull();
+  });
+
+  it('does not carry the advice of an unfinished scan to the next product', async () => {
+    const user = userEvent.setup();
+    const again = { ...REGISTERED, retake_requested: true, retake_reasons: [], reason: 'photo_glare', try: 1, max_tries: 3 };
+    const { router } = renderApp('/scan/manual', engineService(again));
+    await user.upload(screen.getByLabelText('Choose a photo'), new File(['jpeg'], 'label.jpg', { type: 'image/jpeg' }));
+    expect(await screen.findByText('Photo 2 of 3')).toBeInTheDocument();
+
+    await act(() => router.navigate('/'));
+    await user.click(screen.getByRole('link', { name: /Upload a photo/ }));
+    expect(await screen.findByLabelText('Choose a photo')).toBeInTheDocument();
+    expect(screen.queryByText('Photo 2 of 3')).toBeNull();
+  });
+
+  it('starts a new scan from the Scan tab too', async () => {
+    const user = userEvent.setup();
+    renderApp('/history', engineService(REGISTERED));
+    noteRetake({ advice: 'There is glare on the label.', tryNo: 1, maxTries: 3 });
+    await user.click(screen.getByRole('link', { name: 'Scan' }));
+    expect(lastRetake()).toBeNull();
   });
 
   it('sends a result this phone does not hold back to the camera', async () => {

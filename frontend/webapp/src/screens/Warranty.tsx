@@ -3,14 +3,16 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { ErrorState } from '../components/ui/ErrorState';
+import { KeyValueRow } from '../components/ui/KeyValueRow';
 import { LoadingState } from '../components/ui/LoadingState';
-import { Placeholder } from '../components/ui/Placeholder';
 import { TopBar } from '../components/ui/TopBar';
 import { VerdictBadge } from '../components/ui/VerdictBadge';
 import { WarrantyForm } from '../features/WarrantyForm';
 import { useAsync } from '../hooks/useAsync';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useVerificationService } from '../hooks/useVerificationService';
+import { formatDate } from '../lib/format';
+import { resultForProduct } from '../lib/resultCache';
 import type { WarrantyInput } from '../lib/types';
 
 export function Warranty() {
@@ -21,16 +23,17 @@ export function Warranty() {
   const product = useAsync(() => service.getProduct(id), [service, id]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
-  const [activated, setActivated] = useState(false);
+  const [registered, setRegistered] = useState<WarrantyInput>();
+  const code = resultForProduct(id)?.code;
 
   const submit = async (input: WarrantyInput) => {
     setSubmitting(true);
     setError(undefined);
     try {
       await service.registerWarranty(input);
-      setActivated(true);
+      setRegistered(input);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't activate the warranty. Try again.");
+      setError(err instanceof Error ? err.message : "Couldn't register the warranty. Try again.");
     } finally {
       setSubmitting(false);
     }
@@ -50,27 +53,28 @@ export function Warranty() {
           />
         )}
         {product.status === 'success' &&
-          (activated ? (
+          (registered ? (
             <div role="status" className="flex flex-col items-center gap-4 py-10 text-center">
-              <VerdictBadge tone="ok" size="md" label="Activated" />
+              <VerdictBadge tone="ok" size="md" label="Done" />
               <div>
-                <h2 className="text-[1.1rem] font-semibold">Warranty activated</h2>
-                <p className="mt-1 text-[0.8rem] text-muted">
-                  {product.data.name}. The warranty runs from your purchase date.
-                </p>
+                <h2 className="text-[1.1rem] font-semibold">Warranty registered</h2>
+                <p className="mt-1 text-[0.8rem] text-muted">Keep this page or take a picture of it.</p>
               </div>
-              <Button onClick={() => navigate(`/product/${product.data.id}`)}>Back to product</Button>
+              <dl className="m-0 w-full rounded-xl border border-line px-3.5 py-1 text-left">
+                <KeyValueRow label="Product" value={product.data.name} />
+                {code && <KeyValueRow label="Code on the pack" value={<span className="font-mono">{code}</span>} />}
+                <KeyValueRow label="Name" value={registered.name} />
+                <KeyValueRow label="Email" value={registered.email} />
+                <KeyValueRow label="Bought on" value={formatDate(registered.purchaseDate)} />
+              </dl>
+              {/* replace: Back must not open the empty form, as if nothing had been saved. */}
+              <Button onClick={() => navigate(`/product/${product.data.id}`, { replace: true })}>Back to product</Button>
             </div>
           ) : (
             <>
               <Card className="mb-4">
-                <div className="flex items-center gap-3">
-                  <Placeholder decorative className="h-12 w-12 flex-none" />
-                  <div>
-                    <p className="text-[0.9rem] font-semibold">{product.data.name}</p>
-                    <p className="text-[0.72rem] text-muted">Auto-filled from your scan</p>
-                  </div>
-                </div>
+                <p className="text-[0.9rem] font-semibold">{product.data.name}</p>
+                <p className="text-[0.72rem] text-muted">{code ? `Code ${code}` : 'From your scan'}</p>
               </Card>
               <WarrantyForm
                 product={product.data}

@@ -126,6 +126,44 @@ def test_an_admin_without_an_authenticator_can_only_set_one_up(client, db):
     assert stored["totp_enrolled"] is True and started["secret"] not in str(stored)
 
 
+def test_the_setup_picture_carries_the_same_link_as_the_key(client, db):
+    """An admin scans the picture instead of typing 32 letters, so it has to be the right link."""
+    import cv2
+    import numpy as np
+
+    doc, _ = _account(db, enrolled=False)
+    headers = {"Authorization": f"Bearer {_login(client, doc['username']).json()['token']}"}
+    started = client.post("/api/auth/mfa/enrol", headers=headers).json()
+    rows = started["qr"]
+    assert len(rows) == len(rows[0]) and set("".join(rows)) == {"0", "1"}
+    squares = np.array([[0 if ch == "1" else 255 for ch in row] for row in rows], dtype=np.uint8)
+    picture = cv2.resize(np.pad(squares, 4, constant_values=255), None, fx=8, fy=8, interpolation=cv2.INTER_NEAREST)
+    assert cv2.QRCodeDetector().detectAndDecode(picture)[0] == started["otpauth_uri"]
+
+
+def test_opening_the_setup_page_again_keeps_the_key_but_only_for_the_same_sign_in(client, db):
+    """A phone loads the page again when the person comes back from the authenticator app. A new key each
+    time made the one they had just added useless, and the right code was called wrong."""
+    doc, _ = _account(db, enrolled=False)
+
+    def sign_in():
+        return {"Authorization": f"Bearer {_login(client, doc['username']).json()['token']}"}
+
+    enrol = lambda headers: client.post("/api/auth/mfa/enrol", headers=headers).json()["secret"]
+    first = sign_in()
+    key = enrol(first)
+    assert enrol(first) == key
+    # Whoever began a setup in another session must not end up sharing the key that gets confirmed.
+    second = sign_in()
+    other = enrol(second)
+    assert other != key and enrol(second) == other
+    assert client.post("/api/auth/mfa/confirm", headers=second, json={"code": _code(key)}).status_code == 401
+    assert client.post("/api/auth/mfa/confirm", headers=second, json={"code": _code(other)}).status_code == 200
+    stored = db.accounts.find_one({"id": doc["id"]})
+    assert "totp_pending_enc" not in stored and "totp_pending_session" not in stored
+    assert "totp_pending_session" not in client.get("/api/auth/me", headers=second).json()
+
+
 def test_brand_members_are_not_asked_for_a_code(client, db):
     doc, _ = _account(db, role="brand_member")
     body = _login(client, doc["username"]).json()

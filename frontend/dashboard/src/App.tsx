@@ -1,8 +1,11 @@
-import type { ReactNode } from 'react';
-import { Link, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect, type ReactNode } from 'react';
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Shell, { BRAND_LINKS } from './components/Shell';
 import StepUpPrompt from './components/StepUpPrompt';
-import { Loading, NoAccess, RegMark } from './components/ui';
+import { Loading, NoAccess, RegMark, useToast } from './components/ui';
+import UnsavedGuard from './components/UnsavedGuard';
+import { errorText, request } from './lib/api';
+import { brandOfThisPage, noteBrandOfThisPage } from './lib/pageBrand';
 import { useSession } from './lib/session';
 import type { Permission, Role } from './lib/types';
 import Alerts from './screens/brand/Alerts';
@@ -10,6 +13,7 @@ import BrandActivity from './screens/brand/BrandActivity';
 import BrandArtwork from './screens/brand/BrandArtwork';
 import BrandJob from './screens/brand/BrandJob';
 import Bulk from './screens/brand/Bulk';
+import JobArtwork from './screens/brand/JobArtwork';
 import NewRun from './screens/brand/NewRun';
 import Offers from './screens/brand/Offers';
 import Overview from './screens/brand/Overview';
@@ -92,17 +96,52 @@ function RequireRole({ roles }: { roles: Role[] }) {
 }
 
 function RequireBrand() {
-  const { account, viewBrand } = useSession();
+  const { account } = useSession();
   if (!account) return null;
   if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/home" replace />;
-  if (account.role === 'godmode' && !viewBrand) return <Navigate to="/godmode" replace />;
-  return <Outlet />;
+  return account.role === 'godmode' ? <OpenBrand /> : <Outlet />;
+}
+
+/**
+ * Godmode inside a brand. The address doesn't say which brand, so each page in the browser's history
+ * remembers it: going back to a page of another brand opens that brand again, never the wrong one.
+ */
+function OpenBrand() {
+  const { viewBrand, setViewBrand } = useSession();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const noted = brandOfThisPage();
+  const other = noted && noted.id !== viewBrand?.id ? noted : null;
+  useEffect(() => {
+    if (!other) {
+      if (viewBrand) noteBrandOfThisPage(viewBrand);
+      return;
+    }
+    let left = false;
+    request('POST', '/api/godmode/view-as', { body: { brand_id: other.id } })
+      .then(() => {
+        if (!left) setViewBrand(other);
+      })
+      .catch((err: unknown) => {
+        if (left) return;
+        toast(errorText(err));
+        navigate('/godmode/brands', { replace: true });
+      });
+    return () => {
+      left = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key, other?.id, viewBrand?.id]);
+  if (other) return <Loading label={`Opening ${other.name}…`} />;
+  if (!viewBrand) return <Navigate to="/godmode/brands" replace state={{ note: 'Open a brand first. That page belongs to one brand.' }} />;
+  return <Outlet key={viewBrand.id} />;
 }
 
 function Need({ permission, adminOnly, what, children }: { permission?: Permission; adminOnly?: boolean; what: string; children: ReactNode }) {
   const { can, isBrandAdmin } = useSession();
   const allowed = adminOnly ? isBrandAdmin : permission ? can(permission) : true;
-  return allowed ? <>{children}</> : <NoAccess what={what} />;
+  return allowed ? <>{children}</> : <NoAccess what={what} adminOnly={adminOnly} />;
 }
 
 function Home() {
@@ -111,7 +150,7 @@ function Home() {
   if (account.role === 'godmode') return <Navigate to={viewBrand ? '/brand/overview' : '/godmode'} replace />;
   if (account.role === 'vendor_admin' || account.role === 'vendor_operator') return <Navigate to="/vendor/home" replace />;
   const first = BRAND_LINKS.find((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
-  return first ? <Navigate to={first.to} replace /> : <NoAccess what="any dashboard sections yet" />;
+  return first ? <Navigate to={first.to} replace /> : <NoAccess what="any part of the dashboard yet" />;
 }
 
 function NotFound() {
@@ -132,6 +171,7 @@ export default function App() {
   return (
     <>
     <StepUpPrompt />
+    <UnsavedGuard />
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
       <Route element={<RequireAccount />}>
@@ -160,15 +200,16 @@ export default function App() {
             <Route path="alerts" element={<Need permission="scans" what="alerts and reports"><Alerts /></Need>} />
             <Route path="products" element={<Need permission="labels" what="labels"><Products /></Need>} />
             <Route path="recalls" element={<Need permission="labels" what="recalls"><Recalls /></Need>} />
-            <Route path="bulk" element={<Need permission="labels" what="bulk labels"><Bulk /></Need>} />
-            <Route path="bulk/new" element={<Need permission="labels" what="bulk labels"><NewRun /></Need>} />
+            <Route path="bulk" element={<Need permission="labels" what="print jobs"><Bulk /></Need>} />
+            <Route path="bulk/new" element={<Need permission="labels" what="print jobs"><NewRun /></Need>} />
             <Route path="bulk/artwork/:id" element={<Need permission="labels" what="artwork"><BrandArtwork /></Need>} />
             <Route path="bulk/jobs/:id" element={<Need permission="labels" what="print jobs"><BrandJob /></Need>} />
+            <Route path="bulk/jobs/:id/artwork" element={<Need permission="labels" what="artwork"><JobArtwork /></Need>} />
             <Route path="warranties" element={<Need permission="warranties" what="warranties"><Warranties /></Need>} />
             <Route path="offers" element={<Need permission="offers" what="offers and ads"><Offers /></Need>} />
             <Route path="shopper-screen" element={<Need permission="offers" what="the shopper screen"><ShopperScreen /></Need>} />
-            <Route path="team" element={<Need adminOnly what="team access"><Team /></Need>} />
-            <Route path="vendors" element={<Need adminOnly what="printing vendors"><Vendors /></Need>} />
+            <Route path="team" element={<Need adminOnly what="the team page"><Team /></Need>} />
+            <Route path="vendors" element={<Need adminOnly what="the printing vendors page"><Vendors /></Need>} />
             <Route path="activity" element={<Need adminOnly what="the activity log"><BrandActivity /></Need>} />
           </Route>
           <Route path="vendor" element={<RequireRole roles={['vendor_admin', 'vendor_operator']} />}>

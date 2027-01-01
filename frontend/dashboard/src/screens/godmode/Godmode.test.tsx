@@ -163,18 +163,20 @@ describe('Godmode console', () => {
   it('filters the activity log through the engine, and pages back', async () => {
     const fetchMock = mockEngine({
       ...signedInAsGodmode(),
+      'GET /api/godmode/brands': [],
+      'GET /api/godmode/vendors': [],
       'GET /api/godmode/audit': (url: URL) =>
         url.searchParams.get('before_seq')
-          ? { events: [{ seq: 1, at: '2026-09-01T10:00:00', action: 'brand.create', target: 'brand:1', actor: { username: 'godmode' }, ip: null, hash: 'x' }], chain: { ok: true, checked: 2 }, next_before: null }
-          : { events: [{ seq: 2, at: '2026-09-02T10:00:00', action: 'team.add', target: 'account:3', actor: { username: 'boss' }, ip: null, hash: 'y' }], chain: { ok: true, checked: 2 }, next_before: 2 },
+          ? { events: [{ seq: 1, at: '2026-09-01T10:00:00', action: 'brand.create', target: 'brand:1', names: { 'brand:1': 'Aurelia' }, actor: { username: 'godmode' }, ip: null, hash: 'x' }], chain: { ok: true, checked: 2 }, next_before: null }
+          : { events: [{ seq: 2, at: '2026-09-02T10:00:00', action: 'team.add', target: 'account:3', names: { 'account:3': 'Kim' }, actor: { username: 'boss' }, ip: null, hash: 'y' }], chain: { ok: true, checked: 2 }, next_before: 2 },
     });
     renderAt('/godmode/activity');
     const user = userEvent.setup();
-    expect(await screen.findByText('team.add')).toBeInTheDocument();
+    expect(await screen.findByText('Added Kim to the team')).toBeInTheDocument();
     expect(screen.getByText(/Log intact/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Show older' }));
-    expect(await screen.findByText('brand.create')).toBeInTheDocument();
+    expect(await screen.findByText('Created the brand Aurelia')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
 
     await user.selectOptions(screen.getByLabelText('Kind of activity'), 'Sign-ins');

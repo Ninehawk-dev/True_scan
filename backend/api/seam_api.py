@@ -152,10 +152,12 @@ def label_band(serial: str, request: Request):
     pattern = db.patterns.find_one({"serial_number": serial}, {"_id": 0, "id": 1})
     if not pattern:
         return {"band": None, "reason": "No label with that serial."}
-    job = db.print_jobs.find_one({"pattern_ids": pattern["id"]}, {"_id": 0, "config_id": 1})
+    job = db.print_jobs.find_one({"pattern_ids": pattern["id"]}, {"_id": 0, "config_id": 1, "art": 1})
     if not job:
         return {"band": None, "reason": "That label was not printed from an artwork configuration."}
     artwork = db.artwork_configs.find_one({"id": job["config_id"]}, {"_id": 0})
+    if artwork:
+        artwork = {**artwork, **(job.get("art") or {})}   # a job's own copy wins, as in print_api._job_config
     placement = (artwork or {}).get("placement") or {}
     band = placement.get("seam")
     if not artwork or not band:

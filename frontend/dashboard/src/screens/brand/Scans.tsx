@@ -1,14 +1,23 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import CellMap from '../../components/CellMap';
+import LabelActions, { labelForShoppers } from '../../components/LabelActions';
 import ScanMap from '../../components/ScanMap';
 import { Chip, Empty, ErrorNote, Loading, PageHead, VerdictChip, useToast } from '../../components/ui';
 import { errorText, saveBlob } from '../../lib/api';
-import { formatConfidence, formatCoords, formatDateTime, formatNumber, formatShortDateTime, reasonLabel, toCsv, todayIso, verdictLabel } from '../../lib/format';
+import { formatConfidence, formatCoords, formatDateTime, formatNumber, formatShortDateTime, plural, reasonLabel, resultLabel, toCsv, todayIso } from '../../lib/format';
 import { useBrandApi, useLoad } from '../../lib/hooks';
-import type { QrCheckRow, ScanDetail, ScanRow } from '../../lib/types';
+import { useSession } from '../../lib/session';
+import type { LabelStatus, QrCheckRow, ScanDetail, ScanRow } from '../../lib/types';
 
 const PAGE = 50;
+
+const RESULTS = ['all', 'genuine', 'not_verified', 'copy_suspected', 'not_confirmed', 'not_registered'];
+const LOCATIONS = ['any', 'shared', 'not_shared'];
+
+/** A filter from the address, or the first choice when the address holds something else. */
+const oneOf = (choices: string[], value: string | null) => (value && choices.includes(value) ? value : choices[0]);
+const isoDay = (value: string | null) => (value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '');
 
 type ScanPage = { total: number; scans: ScanRow[] };
 
@@ -27,16 +36,70 @@ function locationText(row: Pick<ScanRow, 'location' | 'location_status'>): strin
   return 'Not shared';
 }
 
-function Detail({ id, onClose }: { id: number; onClose(): void }) {
-  const api = useBrandApi();
-  const scan = useLoad((signal) => api.get<ScanDetail>(`/api/brand/scans/${id}`, undefined, signal), [api, id]);
-  const s = scan.data;
+/** What shoppers are told about the scanned label now, and what can be done about it, right where the scan is read. */
+function LabelNow({ scan, onChanged, onShowScans }: { scan: ScanDetail; onChanged(status: LabelStatus): void; onShowScans(serial: string): void }) {
+  const { isBrandAdmin } = useSession();
+  const serial = scan.serial;
+  if (scan.pattern_id === null || !scan.label_status) return null;
+  const now = labelForShoppers(scan.label_status, scan.recalled);
   return (
-    <section className="panel" aria-labelledby="scan-detail-title">
+    <div>
+      <h3 style={{ marginBottom: 6 }}>This label now</h3>
+      <p className="small">
+        <Chip tone={now.tone}>{now.label}</Chip> <span className="muted">{now.note}</span>
+      </p>
+      <div className="actions" style={{ marginTop: 10 }}>
+        <LabelActions id={scan.pattern_id} serial={serial} product={scan.product} status={scan.label_status} onChanged={onChanged} />
+        {serial ? (
+          <button type="button" className="btn small" onClick={() => onShowScans(serial)}>
+            All its scans
+          </button>
+        ) : null}
+        {scan.recalled ? (
+          <Link className="btn small" to="/brand/recalls">
+            See the recall
+          </Link>
+        ) : isBrandAdmin && serial ? (
+          <Link className="btn small" to={`/brand/recalls?serial=${encodeURIComponent(serial)}&kind=batch`}>
+            Recall its batch
+          </Link>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Detail({ id, onClose, onShowScans }: { id: number; onClose(): void; onShowScans(serial: string): void }) {
+  const api = useBrandApi();
+  const card = useRef<HTMLElement>(null);
+  const scan = useLoad((signal) => api.get<ScanDetail>(`/api/brand/scans/${id}`, undefined, signal), [api, id]);
+  // While the next scan loads, the last one must not stand under its number.
+  const s = scan.data?.id === id ? scan.data : undefined;
+
+  // The keyboard goes on from the card, not from the next of fifty rows.
+  useEffect(() => {
+    card.current?.focus({ preventScroll: true });
+  }, [id]);
+  // On a narrow screen the card sits under the list, so bring it into view.
+  // The braces matter: newer browsers return a promise from scrollIntoView, and an effect must not return one.
+  useEffect(() => {
+    card.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [id, s]);
+
+  return (
+    <section
+      className="panel scan-card"
+      ref={card}
+      tabIndex={-1}
+      aria-labelledby="scan-detail-title"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onClose();
+      }}
+    >
       <header>
         <h3 id="scan-detail-title">Scan #{id}</h3>
         <span className="actions">
-          {s ? <VerdictChip verdict={s.verdict} /> : null}
+          {s ? <VerdictChip verdict={s.verdict} reason={s.reason} /> : null}
           <button type="button" className="btn small" onClick={onClose}>
             Close
           </button>
@@ -52,10 +115,16 @@ function Detail({ id, onClose }: { id: number; onClose(): void }) {
             <dd className="mono">{s.serial ?? '—'}</dd>
             <dt>Product</dt>
             <dd>{s.product ?? '—'}</dd>
+            {s.batch_no ? (
+              <>
+                <dt>Batch</dt>
+                <dd className="mono">{s.batch_no}</dd>
+              </>
+            ) : null}
             <dt>Time</dt>
             <dd>{formatDateTime(s.created_at)}</dd>
             <dt>Result</dt>
-            <dd>{verdictLabel(s.verdict)}</dd>
+            <dd>{resultLabel(s)}</dd>
             {reasonLabel(s.reason) ? (
               <>
                 <dt>Reason</dt>
@@ -68,25 +137,10 @@ function Detail({ id, onClose }: { id: number; onClose(): void }) {
                 <dd>{`Photo ${s.session_try} of the scan`}</dd>
               </>
             ) : null}
-            <dt>Confidence</dt>
-            <dd>{formatConfidence(s.confidence)}</dd>
             <dt>Location</dt>
             <dd className={s.location ? 'mono' : undefined}>{locationText(s)}</dd>
           </dl>
-          <div>
-            <h3 style={{ marginBottom: 6 }}>Test scores</h3>
-            <dl className="kv">
-              <dt>Moiré</dt>
-              <dd>{formatConfidence(s.scores.moire)}</dd>
-              <dt>Colour</dt>
-              <dd>{formatConfidence(s.scores.color)}</dd>
-              <dt>Correlation</dt>
-              <dd>{formatConfidence(s.scores.correlation)}</dd>
-              <dt>Gradient</dt>
-              <dd>{formatConfidence(s.scores.gradient)}</dd>
-            </dl>
-          </div>
-          {s.cells ? <CellMap cells={s.cells} /> : null}
+          <LabelNow scan={s} onChanged={(label_status) => scan.setData((now) => ({ ...(now ?? s), label_status }))} onShowScans={onShowScans} />
           {s.location ? (
             <ScanMap
               short
@@ -94,6 +148,24 @@ function Detail({ id, onClose }: { id: number; onClose(): void }) {
               points={[{ ...s.location, genuine: s.verdict === 'AUTHENTIC', serial: s.serial, created_at: s.created_at }]}
             />
           ) : null}
+          <details className="advanced">
+            <summary>Details for TrueScan support</summary>
+            <div className="grid">
+              <dl className="kv">
+                <dt>Confidence</dt>
+                <dd>{formatConfidence(s.confidence)}</dd>
+                <dt>Moiré</dt>
+                <dd>{formatConfidence(s.scores.moire)}</dd>
+                <dt>Colour</dt>
+                <dd>{formatConfidence(s.scores.color)}</dd>
+                <dt>Correlation</dt>
+                <dd>{formatConfidence(s.scores.correlation)}</dd>
+                <dt>Gradient</dt>
+                <dd>{formatConfidence(s.scores.gradient)}</dd>
+              </dl>
+              {s.cells ? <CellMap cells={s.cells} /> : null}
+            </div>
+          </details>
         </div>
       ) : null}
     </section>
@@ -108,7 +180,7 @@ function QrChecks() {
   if (checks.error) return <ErrorNote message={checks.error} onRetry={checks.reload} />;
   if (!data) return checks.loading ? <Loading /> : null;
   return (
-    <section className="panel scroll" aria-labelledby="qr-checks-title">
+    <section className="panel scroll" style={{ marginTop: 16 }} aria-labelledby="qr-checks-title">
       <header>
         <h3 id="qr-checks-title">{`Label page checks (${formatNumber(data.total)})`}</h3>
         <span className="muted">People who opened the printed QR address. This is not the camera check, so it is not counted in the results above.</span>
@@ -148,42 +220,100 @@ function QrChecks() {
 export default function Scans() {
   const api = useBrandApi();
   const toast = useToast();
+  // What is searched for stays in the address: Back, Refresh and a copied link all show the same list.
   const [params, setParams] = useSearchParams();
-  const [search, setSearch] = useState(params.get('q') ?? '');
-  const [q, setQ] = useState(search);
-  const [result, setResult] = useState('all');
-  const [location, setLocation] = useState('any');
+  const q = params.get('q') ?? '';
+  const result = oneOf(RESULTS, params.get('result'));
+  const location = oneOf(LOCATIONS, params.get('location'));
+  const since = isoDay(params.get('since'));
+  const until = isoDay(params.get('until'));
+  const [search, setSearch] = useState(q);
+  const typed = useRef(q);
   const [extra, setExtra] = useState<ScanRow[]>([]);
   const [more, setMore] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
   const selected = Number(params.get('scan')) || null;
+  const filtered = Boolean(q || since || until) || result !== 'all' || location !== 'any';
+  const wrongWay = Boolean(since && until && since > until);
+
+  const change = useCallback(
+    (values: Record<string, string>) =>
+      setParams(
+        (now) => {
+          const next = new URLSearchParams(now);
+          for (const [key, value] of Object.entries(values)) {
+            if (value) next.set(key, value);
+            else next.delete(key);
+          }
+          return next;
+        },
+        { replace: true },
+      ),
+    [setParams],
+  );
 
   useEffect(() => {
-    const timer = setTimeout(() => setQ(search.trim()), 300);
+    const text = search.trim();
+    if (text === typed.current) return undefined;
+    const timer = setTimeout(() => {
+      typed.current = text;
+      change({ q: text });
+    }, 300);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, change]);
+
+  // A link to this page (from the menu or an alert) while it is open: the box follows the address.
+  useEffect(() => {
+    if (q === typed.current) return;
+    typed.current = q;
+    setSearch(q);
+  }, [q]);
+
+  const ask = (limit: number, offset: number) => ({
+    result,
+    location,
+    q,
+    since: since || undefined,
+    until: until || undefined,
+    tz_offset_minutes: -new Date().getTimezoneOffset(),
+    limit,
+    offset,
+  });
 
   const page = useLoad(
     (signal) => {
       setExtra([]);
-      return api.get<ScanPage>('/api/brand/scans', { result, location, q, limit: PAGE, offset: 0 }, signal);
+      return api.get<ScanPage>('/api/brand/scans', ask(PAGE, 0), signal);
     },
-    [api, result, location, q],
+    [api, result, location, q, since, until],
   );
   const rows = [...(page.data?.scans ?? []), ...extra];
   const total = page.data?.total ?? 0;
 
-  function select(id: number | null) {
-    const next = new URLSearchParams(params);
-    if (id === null) next.delete('scan');
-    else next.set('scan', String(id));
-    setParams(next, { replace: true });
+  const select = (id: number | null) => change({ scan: id === null ? '' : String(id) });
+
+  /** Back to the row the card was opened from, also for the keyboard. */
+  function closeCard() {
+    const row = list.current?.querySelector<HTMLElement>('tr[aria-selected="true"]');
+    select(null);
+    setTimeout(() => row?.focus(), 0);
+  }
+
+  function clearFilters() {
+    showScansOf('');
+  }
+
+  function showScansOf(serial: string) {
+    typed.current = serial;
+    setSearch(serial);
+    change({ q: serial, result: '', location: '', since: '', until: '' });
   }
 
   async function loadMore() {
     setMore(true);
     try {
-      const next = await api.get<ScanPage>('/api/brand/scans', { result, location, q, limit: PAGE, offset: rows.length });
+      const next = await api.get<ScanPage>('/api/brand/scans', ask(PAGE, rows.length));
       setExtra((current) => [...current, ...next.scans]);
     } catch (err) {
       toast(errorText(err));
@@ -197,7 +327,7 @@ export default function Scans() {
     try {
       const all: ScanRow[] = [];
       while (true) {
-        const next = await api.get<ScanPage>('/api/brand/scans', { result, location, q, limit: 500, offset: all.length });
+        const next = await api.get<ScanPage>('/api/brand/scans', ask(500, all.length));
         all.push(...next.scans);
         if (next.scans.length === 0 || all.length >= next.total) break;
       }
@@ -207,30 +337,32 @@ export default function Scans() {
           time: formatDateTime(r.created_at),
           serial: r.serial,
           product: r.product,
-          result: verdictLabel(r.verdict),
+          batch: r.batch_no,
+          result: resultLabel(r),
           reason: reasonLabel(r.reason) ?? '',
-          confidence: r.confidence,
           lat: r.location?.lat,
           lng: r.location?.lng,
           accuracy_m: r.location?.accuracy_m,
           location: r.location ? 'Shared' : locationText(r),
+          confidence: r.confidence,
         })),
         [
           { key: 'id', label: 'Scan' },
           { key: 'time', label: 'Time' },
           { key: 'serial', label: 'Label' },
           { key: 'product', label: 'Product' },
+          { key: 'batch', label: 'Batch' },
           { key: 'result', label: 'Result' },
           { key: 'reason', label: 'Reason' },
-          { key: 'confidence', label: 'Confidence' },
           { key: 'lat', label: 'Latitude' },
           { key: 'lng', label: 'Longitude' },
           { key: 'accuracy_m', label: 'Accuracy (m)' },
           { key: 'location', label: 'Location' },
+          { key: 'confidence', label: 'Confidence' },
         ],
       );
       saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `scans-${todayIso()}.csv`);
-      toast(`Exported ${formatNumber(all.length)} scans`);
+      toast(`Exported ${plural(all.length, 'scan')}`);
     } catch (err) {
       toast(errorText(err));
     } finally {
@@ -242,7 +374,7 @@ export default function Scans() {
     <>
       <PageHead
         title="Scans"
-        description="Every check of your labels, newest first. Exact GPS appears when the shopper chose to share it."
+        description="Every check of your labels, newest first. Pick one to see the photo, the place and what you can do."
         actions={
           <button type="button" className="btn" disabled={exporting || total === 0} onClick={() => void exportCsv()}>
             {exporting ? 'Exporting…' : 'Export CSV'}
@@ -250,34 +382,61 @@ export default function Scans() {
         }
       />
       <div className="filters">
-        <input id="scans-search" aria-label="Search serial or product" placeholder="Search serial or product" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select id="scans-result" aria-label="Result" value={result} onChange={(e) => setResult(e.target.value)}>
+        <input id="scans-search" aria-label="Search serial, product or batch" placeholder="Serial, product, batch" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select id="scans-result" aria-label="Result" value={result} onChange={(e) => change({ result: e.target.value === 'all' ? '' : e.target.value })}>
           <option value="all">All results</option>
           <option value="genuine">Matched</option>
-          <option value="not_verified">Could not verify</option>
+          <option value="not_verified">Not matched (all)</option>
+          <option value="copy_suspected">Copy suspected</option>
+          <option value="not_confirmed">Not confirmed</option>
+          <option value="not_registered">Not registered</option>
         </select>
-        <select id="scans-location" aria-label="Location" value={location} onChange={(e) => setLocation(e.target.value)}>
+        <select id="scans-location" aria-label="Location" value={location} onChange={(e) => change({ location: e.target.value === 'any' ? '' : e.target.value })}>
           <option value="any">Any location</option>
           <option value="shared">Location shared</option>
           <option value="not_shared">Not shared</option>
         </select>
+        <label className="day" htmlFor="scans-since">
+          From
+          <input id="scans-since" type="date" max={until || todayIso()} value={since} onChange={(e) => change({ since: e.target.value })} />
+        </label>
+        <label className="day" htmlFor="scans-until">
+          To
+          <input id="scans-until" type="date" min={since || undefined} max={todayIso()} value={until} onChange={(e) => change({ until: e.target.value })} />
+        </label>
+        {filtered ? (
+          <button type="button" className="btn small" onClick={clearFilters}>
+            Clear filters
+          </button>
+        ) : null}
       </div>
+      {wrongWay ? <p className="notice warn">The first day comes after the last day, so nothing can match.</p> : null}
       <div className={selected ? 'grid split' : 'stack'}>
-        <div className="panel scroll">
+        <div className="panel scroll" ref={list}>
           <header>
-            <h3>{page.data ? `${formatNumber(total)} scan${total === 1 ? '' : 's'}` : 'Scans'}</h3>
+            <h3>{page.data ? plural(total, 'scan') : 'Scans'}</h3>
           </header>
           {page.error ? <ErrorNote message={page.error} onRetry={page.reload} /> : null}
           {page.loading && !page.data ? <Loading /> : null}
-          {page.data && rows.length === 0 ? <Empty>No scans match these filters.</Empty> : null}
+          {page.data && rows.length === 0 ? (
+            filtered ? (
+              <div className="empty">
+                No scans match these filters.{' '}
+                <button type="button" className="link-btn" onClick={clearFilters}>
+                  Show all scans
+                </button>
+              </div>
+            ) : (
+              <Empty>No scans yet. They show up here as soon as a shopper checks one of your labels.</Empty>
+            )
+          ) : null}
           {rows.length > 0 ? (
-            <table>
+            <table aria-busy={page.loading}>
               <thead>
                 <tr>
                   <th>Time</th>
                   <th>Label</th>
                   <th>Result</th>
-                  <th>Confidence</th>
                   <th>Location</th>
                 </tr>
               </thead>
@@ -297,13 +456,27 @@ export default function Scans() {
                     }}
                   >
                     <td>{formatShortDateTime(r.created_at)}</td>
-                    <td className="mono">{r.serial ?? '—'}</td>
-                    <td>
-                      <VerdictChip verdict={r.verdict} />
-                      {reasonLabel(r.reason) ? <div className="muted">{reasonLabel(r.reason)}</div> : null}
+                    <td style={{ whiteSpace: 'normal', minWidth: 178 }}>
+                      <span className="mono">{r.serial ?? '—'}</span>
+                      {r.product ? (
+                        <div className="small muted">
+                          {r.product}
+                          {r.batch_no ? (
+                            <>
+                              {' · '}
+                              <span title="Batch" style={{ whiteSpace: 'nowrap' }}>
+                                {r.batch_no}
+                              </span>
+                            </>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </td>
-                    <td className="num">{formatConfidence(r.confidence)}</td>
-                    <td className={r.location ? 'mono' : 'muted'}>
+                    <td style={{ whiteSpace: 'normal' }}>
+                      <VerdictChip verdict={r.verdict} reason={r.reason} />
+                      {reasonLabel(r.reason) ? <div className="small muted">{reasonLabel(r.reason)}</div> : null}
+                    </td>
+                    <td className={r.location ? 'mono' : 'muted'} style={{ whiteSpace: 'normal' }}>
                       {r.location ? locationText(r) : <Chip tone={['declined', 'denied', 'timeout'].includes(r.location_status) ? 'warn' : 'neutral'}>{locationText(r)}</Chip>}
                     </td>
                   </tr>
@@ -319,7 +492,7 @@ export default function Scans() {
             </div>
           ) : null}
         </div>
-        {selected ? <Detail id={selected} onClose={() => select(null)} /> : null}
+        {selected ? <Detail id={selected} onClose={closeCard} onShowScans={showScansOf} /> : null}
       </div>
       <QrChecks />
     </>

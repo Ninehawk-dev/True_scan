@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import Tabs, { TabPanel } from '../../components/Tabs';
 import { Chip, DetailHeader, Empty, ErrorNote, Loading } from '../../components/ui';
 import { request } from '../../lib/api';
@@ -17,7 +17,8 @@ export default function VendorDetail() {
   const { id } = useParams();
   const vendorId = Number(id);
   const record = useLoad((signal) => request<VendorRecord>('GET', `/api/godmode/vendors/${vendorId}`, { signal }), [vendorId]);
-  const [tab, setTab] = useState<Tab>('summary');
+  const wanted = useSearchParams()[0].get('tab');
+  const [tab, setTab] = useState<Tab>(['team', 'presses', 'brands', 'jobs', 'activity'].includes(wanted ?? '') ? (wanted as Tab) : 'summary');
   const data = record.data;
   const actions = useOrgActions({
     kind: 'vendor',
@@ -31,7 +32,7 @@ export default function VendorDetail() {
     return (
       <>
         <DetailHeader back="Printing vendors" backTo="/godmode/vendors" title="Printing vendor" />
-        <ErrorNote message={record.error} onRetry={record.reload} />
+        {Number.isInteger(vendorId) ? <ErrorNote message={record.error} onRetry={record.reload} /> : <ErrorNote message="Vendor not found" />}
       </>
     );
   }
@@ -110,7 +111,7 @@ export default function VendorDetail() {
       ) : null}
       {tab === 'team' ? (
         <TabPanel id="team">
-          <TeamPanel kind="vendor" orgId={vendor.id} orgName={vendor.name} team={team} reload={record.reload} />
+          <TeamPanel kind="vendor" orgId={vendor.id} orgName={vendor.name} orgStatus={vendor.status} team={team} reload={record.reload} />
         </TabPanel>
       ) : null}
       {tab === 'presses' ? (
@@ -122,13 +123,15 @@ export default function VendorDetail() {
         <TabPanel id="brands">
           <section className="panel scroll" aria-label="Brands">
             {brands.length === 0 ? (
-              <Empty>No brand has engaged this vendor yet.</Empty>
+              <Empty>
+                No brand works with this vendor yet. <Link to="/godmode/brands">Open a brand</Link> to connect it, under its Printing vendors.
+              </Empty>
             ) : (
               <table>
                 <thead>
                   <tr>
                     <th>Brand</th>
-                    <th>Engagement</th>
+                    <th>Working together</th>
                     <th>Since</th>
                   </tr>
                 </thead>

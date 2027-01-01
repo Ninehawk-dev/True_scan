@@ -4,7 +4,8 @@ import { Chip, Empty, ErrorNote, Loading, useToast } from '../../components/ui';
 import { download, errorText, request } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { useLoad } from '../../lib/hooks';
-import type { AuditEvent, AuditLog } from '../../lib/types';
+import { platformTarget, platformText } from '../../lib/activityWords';
+import type { AuditEvent, AuditLog, BrandSummary, Vendor } from '../../lib/types';
 
 export const ACTION_GROUPS: [string, string][] = [
   ['', 'All activity'],
@@ -13,9 +14,13 @@ export const ACTION_GROUPS: [string, string][] = [
   ['team.', 'Team changes'],
   ['brand.', 'Brands'],
   ['vendor.', 'Vendors'],
-  ['engagement.', 'Vendor engagements'],
+  ['engagement.', 'Brands and vendors working together'],
   ['press.', 'Presses'],
-  ['printjob.', 'Print jobs'],
+  ['printjob.,artwork.', 'Print jobs'],
+  ['label.', 'Labels blocked or flagged'],
+  ['alert.,report.', 'Alerts and reports'],
+  ['recall.', 'Recalls'],
+  ['offer.,shopper_screen.', 'Offers and shopper screen'],
   ['godmode.', 'Godmode visits'],
   ['audit.', 'Log exports'],
 ];
@@ -25,19 +30,22 @@ interface Filters {
   actor: string;
   since: string;
   until: string;
+  /** "brand:3" or "vendor:2". */
+  org: string;
 }
 
-const NONE: Filters = { prefix: '', actor: '', since: '', until: '' };
+const NONE: Filters = { prefix: '', actor: '', since: '', until: '', org: '' };
 
 /** A date typed as YYYY-MM-DD becomes the start or end of that day, in the log's own (UTC) clock. */
 function bound(day: string, end: boolean): string | undefined {
   return day ? `${day}T${end ? '23:59:59.999999' : '00:00:00'}` : undefined;
 }
 
-function detail(e: AuditEvent): string | null {
+/** The entry as it was recorded, codes and all. */
+function detail(e: AuditEvent): string {
   const parts = [e.before !== undefined && e.before !== null ? `before: ${JSON.stringify(e.before)}` : null, e.after !== undefined && e.after !== null ? `after: ${JSON.stringify(e.after)}` : null];
   const text = parts.filter(Boolean).join('\n');
-  return text || null;
+  return [`${e.action}${e.target ? ` · ${e.target}` : ''}`, text].filter(Boolean).join('\n');
 }
 
 /**
@@ -58,10 +66,14 @@ export default function ActivityLog({ brandId, vendorId, pageSize = 50 }: { bran
     actor: applied.actor.trim(),
     since: bound(applied.since, false),
     until: bound(applied.until, true),
-    brand_id: brandId,
-    vendor_id: vendorId,
+    brand_id: brandId ?? (applied.org.startsWith('brand:') ? applied.org.slice(6) : undefined),
+    vendor_id: vendorId ?? (applied.org.startsWith('vendor:') ? applied.org.slice(7) : undefined),
   });
   const query = (before?: number) => ({ ...filterQuery(), limit: pageSize, before_seq: before });
+
+  const oneOrg = brandId !== undefined || vendorId !== undefined;
+  const brands = useLoad((s) => (oneOrg ? Promise.resolve([]) : request<BrandSummary[]>('GET', '/api/godmode/brands', { signal: s })), [oneOrg]);
+  const vendors = useLoad((s) => (oneOrg ? Promise.resolve([]) : request<Vendor[]>('GET', '/api/godmode/vendors', { signal: s })), [oneOrg]);
 
   const log = useLoad(
     async (signal) => {
@@ -106,7 +118,7 @@ export default function ActivityLog({ brandId, vendorId, pageSize = 50 }: { bran
 
   const events = [...(log.data?.events ?? []), ...older];
   const chain = log.data?.chain;
-  const filtered = applied.prefix || applied.actor || applied.since || applied.until;
+  const filtered = applied.prefix || applied.actor || applied.since || applied.until || applied.org;
 
   return (
     <section className="panel scroll" aria-labelledby="audit-title">
@@ -129,6 +141,25 @@ export default function ActivityLog({ brandId, vendorId, pageSize = 50 }: { bran
             </option>
           ))}
         </select>
+        {oneOrg ? null : (
+          <select aria-label="Brand or printing vendor" value={draft.org} onChange={(e) => setDraft({ ...draft, org: e.target.value })}>
+            <option value="">Any organisation</option>
+            <optgroup label="Brands">
+              {(brands.data ?? []).map((b) => (
+                <option key={b.id} value={`brand:${b.id}`}>
+                  {b.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Printing vendors">
+              {(vendors.data ?? []).map((v) => (
+                <option key={v.id} value={`vendor:${v.id}`}>
+                  {v.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        )}
         <input className="grow" type="search" aria-label="Who did it" placeholder="Who (username)" value={draft.actor} onChange={(e) => setDraft({ ...draft, actor: e.target.value })} />
         <input type="date" aria-label="From date" value={draft.since} onChange={(e) => setDraft({ ...draft, since: e.target.value })} />
         <input type="date" aria-label="To date" value={draft.until} onChange={(e) => setDraft({ ...draft, until: e.target.value })} />
@@ -159,22 +190,35 @@ export default function ActivityLog({ brandId, vendorId, pageSize = 50 }: { bran
               <th>When</th>
               <th>Who</th>
               <th>What</th>
-              <th>Target</th>
+              <th>About</th>
             </tr>
           </thead>
           <tbody>
             {events.map((e) => {
-              const extra = detail(e);
+              const shown = open === e.seq;
               return (
-                <tr key={e.seq} className={extra ? 'link' : undefined} onClick={extra ? () => setOpen(open === e.seq ? null : e.seq) : undefined}>
-                  <td className="num">{e.seq}</td>
+                <tr key={e.seq} className="link" onClick={() => setOpen(shown ? null : e.seq)}>
+                  <td className="num">
+                    <button
+                      type="button"
+                      className="link-btn"
+                      aria-expanded={shown}
+                      aria-label={`Entry ${e.seq}, ${shown ? 'hide' : 'show'} what was recorded`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setOpen(shown ? null : e.seq);
+                      }}
+                    >
+                      {e.seq}
+                    </button>
+                  </td>
                   <td>{formatDateTime(e.at)}</td>
                   <td className="mono">{e.actor?.username ?? '—'}</td>
-                  <td className="mono">
-                    {e.action}
-                    {open === e.seq && extra ? <pre className="event-detail">{extra}</pre> : null}
+                  <td className="wrap">
+                    {platformText(e)}
+                    {shown ? <pre className="event-detail">{detail(e)}</pre> : null}
                   </td>
-                  <td className="mono">{e.target ?? '—'}</td>
+                  <td className="wrap narrow">{platformTarget(e)}</td>
                 </tr>
               );
             })}
@@ -183,7 +227,7 @@ export default function ActivityLog({ brandId, vendorId, pageSize = 50 }: { bran
       ) : null}
       <div className="pager">
         <span>
-          {events.length > 0 ? `Showing ${formatNumber(events.length)} event${events.length === 1 ? '' : 's'}, newest first. Select a row to see what changed.` : ''}
+          {events.length > 0 ? `Showing ${formatNumber(events.length)} event${events.length === 1 ? '' : 's'}, newest first. Press a number to see what was recorded.` : ''}
         </span>
         {more.next !== null ? (
           <button type="button" className="btn small" onClick={() => void loadOlder()} disabled={more.busy}>

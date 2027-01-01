@@ -12,6 +12,7 @@ vi.mock('../services/recallService', () => ({ lookupRecall: async () => null }))
 
 afterEach(() => {
   fetchStorefront.mockReset();
+  fetchStorefront.mockResolvedValue(null); // an effect still waiting when the test ends may ask once more
   vi.useRealTimers();
 });
 

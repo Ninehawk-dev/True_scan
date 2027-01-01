@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import RowMenu from '../../components/RowMenu';
 import { Chip, Empty, ErrorNote, Loading, PageHead } from '../../components/ui';
 import { request } from '../../lib/api';
@@ -13,15 +13,18 @@ import { OrgStatusChip } from './parts';
 // Columns: Godmode, Brand admin, Brand member, Vendor admin, Vendor operator.
 const MATRIX: [string, string, string, string, string, string][] = [
   ['Generator & lab tools', '✓', '–', '–', '–', '–'],
-  ['Create labels and bulk print jobs', '✓', '✓', 'If granted', '–', '–'],
-  ['Engage printing vendors', '✓', '✓', '–', '–', '–'],
+  ['Create labels and print jobs', '✓', '✓', 'If granted', '–', '–'],
+  ['Choose printing vendors', '✓', '✓', '–', '–', '–'],
   ['Scans, GPS locations and alerts', '✓', '✓', 'If granted', '–', '–'],
   ['Warranties (personal data)', '✓', '✓', 'If granted', '–', '–'],
   ['Offers & ads', '✓', '✓', 'If granted', '–', '–'],
   ['Add people and change access', '✓', '✓', '–', 'Own team', '–'],
-  ['Accept jobs, adjust placement, download print files', '–', '–', '–', 'Offered jobs', '–'],
-  ['Declare printed OK, close a job', '–', '–', '–', 'Offered jobs', '–'],
-  ['Report rejected or voided labels', '–', '–', '–', 'Offered jobs', 'Offered jobs'],
+  ['Download print files', '✓', '✓', 'If granted', 'Offered jobs', '–'],
+  ['Accept jobs on a press', '–', '–', '–', 'Offered jobs', '–'],
+  ['Move the code, change the sheet of a job', '✓', '✓', 'If granted', 'Offered jobs', '–'],
+  ['Declare labels printed OK', '✓', '✓', '–', 'Offered jobs', '–'],
+  ['Close a job', '–', '–', '–', 'Offered jobs', '–'],
+  ['Report rejected or voided labels', '✓', '✓', '–', 'Offered jobs', 'Offered jobs'],
   ['Register presses', '–', '–', '–', '✓', '–'],
   ['Approve vendors and presses', '✓', '–', '–', '–', '–'],
 ];
@@ -33,6 +36,8 @@ function access(a: PlatformAccount): string {
   return a.permissions.length ? a.permissions.map((p) => PERMISSION_SHORT[p]).join(' · ') : 'Nothing yet';
 }
 
+/** Nobody gets in while their own account, or their brand or vendor, is suspended. */
+const shutOut = (a: PlatformAccount) => a.status === 'suspended' || a.org_status === 'suspended';
 const needsMfa = (a: PlatformAccount) => a.role === 'brand_admin' || a.role === 'vendor_admin';
 
 export default function People() {
@@ -41,13 +46,14 @@ export default function People() {
   const tools = useAccountTools(accounts.reload);
   const [search, setSearch] = useState('');
   const [role, setRole] = useState('');
-  const [state, setState] = useState('');
+  const [params] = useSearchParams();
+  const [state, setState] = useState(params.get('state') ?? '');
 
   const term = search.trim().toLowerCase();
   const rows = (accounts.data ?? []).filter((a) => {
     if (role && a.role !== role) return false;
-    if (state === 'suspended' && a.status !== 'suspended') return false;
-    if (state === 'active' && a.status === 'suspended') return false;
+    if (state === 'suspended' && !shutOut(a)) return false;
+    if (state === 'active' && shutOut(a)) return false;
     if (state === 'no-mfa' && !(needsMfa(a) && !a.mfa_enrolled)) return false;
     if (state === 'temp' && !a.must_change_password) return false;
     return !term || [a.username, a.name, a.brand, a.vendor].some((v) => v?.toLowerCase().includes(term));
@@ -137,11 +143,11 @@ export default function People() {
                       {needsMfa(a) ? a.mfa_enrolled ? <Chip tone="ok">On</Chip> : <Chip tone="warn">Not set up</Chip> : <span className="muted">Not needed</span>}
                     </td>
                     <td>
-                      <OrgStatusChip status={a.status} />
+                      {a.status !== 'suspended' && a.org_status === 'suspended' ? <Chip tone="bad">{a.brand_id ? 'Brand suspended' : 'Vendor suspended'}</Chip> : <OrgStatusChip status={a.status} />}
                       {a.must_change_password ? <div className="small muted">temporary password</div> : null}
                     </td>
                     <td>
-                      <RowMenu label={`Actions for ${a.username}`} items={tools.itemsFor(a)} />
+                      <RowMenu label={`Actions for ${a.username}`} items={tools.itemsFor({ ...a, org_name: a.brand ?? a.vendor })} />
                     </td>
                   </tr>
                 ))}

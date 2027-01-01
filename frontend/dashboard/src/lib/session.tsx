@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ApiError, request, setToken, setUnauthorizedHandler, type Query } from './api';
+import { clearAllDrafts } from './draft';
 import { isChallenge, type Account, type LoginResponse, type Permission, type SignedIn } from './types';
 
 const TOKEN_KEY = 'userdashboard.token';
@@ -23,6 +24,8 @@ export interface SessionValue {
   verifyMfa(mfaToken: string, code: string, keep: boolean): Promise<Account>;
   signOut(): Promise<void>;
   refresh(): Promise<void>;
+  /** True once the engine ended the session by itself, so the sign-in page can say why it is showing. */
+  ended: boolean;
   /** The brand Godmode is looking at, or null. */
   viewBrand: ViewBrand | null;
   setViewBrand(brand: ViewBrand | null): void;
@@ -69,6 +72,7 @@ function readViewBrand(): ViewBrand | null {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>(() => (readToken() ? 'loading' : 'signed-out'));
   const [account, setAccount] = useState<Account | null>(null);
+  const [ended, setEnded] = useState(false);
   const [viewBrand, setViewBrandState] = useState<ViewBrand | null>(readViewBrand);
 
   const setViewBrand = useCallback((brand: ViewBrand | null) => {
@@ -81,23 +85,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const clear = useCallback(() => {
+  const signedOut = useCallback(() => {
     storeToken(null, false);
     setToken(null);
     setAccount(null);
-    setViewBrand(null);
     setStatus('signed-out');
-  }, [setViewBrand]);
+  }, []);
+
+  /** The engine ended the session. The open brand and half-filled forms are kept, so signing in again carries on from here. */
+  const expire = useCallback(() => {
+    setEnded(true);
+    signedOut();
+  }, [signedOut]);
 
   useEffect(() => {
-    setUnauthorizedHandler(clear);
+    setUnauthorizedHandler(expire);
     return () => setUnauthorizedHandler(null);
-  }, [clear]);
+  }, [expire]);
 
   const refresh = useCallback(async () => {
     const stored = readToken();
     if (!stored) {
-      clear();
+      signedOut();
       return;
     }
     setToken(stored);
@@ -106,10 +115,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setAccount(me);
       setStatus('signed-in');
     } catch (error) {
-      if (error instanceof ApiError && error.status === 0) setStatus('unreachable');
-      else clear();
+      // Only a refused session signs the person out. A server hiccup or a lost connection doesn't.
+      if (error instanceof ApiError && error.status !== 401 && error.status !== 403) setStatus('unreachable');
+      else signedOut();
     }
-  }, [clear]);
+  }, [signedOut]);
 
   useEffect(() => {
     if (readToken()) void refresh();
@@ -119,10 +129,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setToken(result.token);
     storeToken(result.token, keep);
     setAccount(result.account);
-    setViewBrand(null);
+    setEnded(false);
     setStatus('signed-in');
     return result.account;
-  }, [setViewBrand]);
+  }, []);
 
   const signIn = useCallback(async (username: string, password: string, keep: boolean): Promise<SignInResult> => {
     const result = await request<LoginResponse>('POST', '/api/auth/login', { body: { username, password } });
@@ -141,8 +151,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } catch {
       // Signing out locally still ends this device's access.
     }
-    clear();
-  }, [clear]);
+    // Leaving on purpose: nothing of this person stays behind for the next one.
+    signedOut();
+    setEnded(false);
+    setViewBrand(null);
+    clearAllDrafts();
+  }, [signedOut, setViewBrand]);
 
   const value = useMemo<SessionValue>(() => {
     const role = account?.role;
@@ -154,6 +168,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       verifyMfa,
       signOut,
       refresh,
+      ended,
       viewBrand: role === 'godmode' ? viewBrand : null,
       setViewBrand,
       brandQuery: godView && viewBrand ? { brand_id: viewBrand.id } : {},
@@ -164,7 +179,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       isVendorAdmin: role === 'vendor_admin',
       grants: (key: string) => (account?.permissions_granted ?? []).includes(key),
     };
-  }, [status, account, signIn, verifyMfa, signOut, refresh, viewBrand, setViewBrand]);
+  }, [status, account, signIn, verifyMfa, signOut, refresh, ended, viewBrand, setViewBrand]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

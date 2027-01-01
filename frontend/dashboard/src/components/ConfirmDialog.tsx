@@ -1,15 +1,21 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import Dialog from './Dialog';
 
 export interface ConfirmDialogProps {
   title: string;
   children?: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
+  /** What the button says while it works, such as "Blocking…". */
+  busyLabel?: string;
   /** Red button, for things that can't be undone. */
   danger?: boolean;
+  /** Can't be undone, but nothing bad either: the button stays blue and the cursor still starts on Cancel. */
+  careful?: boolean;
   /** The person must type this exactly before the button works (used to delete things). */
   typeToConfirm?: string;
   /** Ask for a short reason; passed to onConfirm. `required` blocks an empty one. */
-  reason?: { label: string; required?: boolean; hint?: string };
+  reason?: { label: string; required?: boolean; hint?: string; maxLength?: number };
   busy?: boolean;
   error?: string | null;
   onConfirm(reason: string): void;
@@ -17,18 +23,30 @@ export interface ConfirmDialogProps {
 }
 
 /** Replaces window.confirm / window.prompt: says what will happen, and for risky actions asks for more than a click. */
-export default function ConfirmDialog({ title, children, confirmLabel, danger, typeToConfirm, reason, busy, error, onConfirm, onCancel }: ConfirmDialogProps) {
+export default function ConfirmDialog({
+  title,
+  children,
+  confirmLabel,
+  cancelLabel = 'Cancel',
+  busyLabel = 'Working…',
+  danger,
+  careful,
+  typeToConfirm,
+  reason,
+  busy,
+  error,
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
   const [typed, setTyped] = useState('');
   const [why, setWhy] = useState('');
-  const first = useRef<HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement | null>(null);
   const id = useId();
-
-  useEffect(() => {
-    first.current?.focus();
-  }, []);
 
   const typedOk = !typeToConfirm || typed.trim() === typeToConfirm;
   const reasonOk = !reason?.required || why.trim().length > 0;
+  // With nothing to type, the cursor waits on the safe button when the other one can't be undone.
+  const nothingToType = !typeToConfirm && !reason;
+  const startOnCancel = nothingToType && Boolean(danger || careful);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -37,65 +55,63 @@ export default function ConfirmDialog({ title, children, confirmLabel, danger, t
   }
 
   return (
-    <div className="scrim" role="presentation" onKeyDown={(e) => e.key === 'Escape' && !busy && onCancel()}>
-      <form className="panel dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} onSubmit={submit} noValidate>
-        <h3 id={`${id}-title`}>{title}</h3>
-        {children ? <div className="small" style={{ display: 'grid', gap: 8 }}>{children}</div> : null}
-        {reason ? (
-          <div className="field">
-            <label htmlFor={`${id}-reason`}>{reason.label}</label>
-            <textarea
-              id={`${id}-reason`}
-              ref={(el) => {
-                if (!typeToConfirm) first.current = el;
-              }}
-              rows={3}
-              maxLength={500}
-              value={why}
-              onChange={(e) => setWhy(e.target.value)}
-            />
-            {reason.hint ? <span className="hint">{reason.hint}</span> : null}
-          </div>
-        ) : null}
-        {typeToConfirm ? (
-          <div className="field">
-            <label htmlFor={`${id}-type`}>
-              Type <b className="mono">{typeToConfirm}</b> to confirm
-            </label>
-            <input
-              id={`${id}-type`}
-              ref={(el) => {
-                first.current = el;
-              }}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={typed}
-              onChange={(e) => setTyped(e.target.value)}
-            />
-          </div>
-        ) : null}
-        {error ? (
-          <div className="notice error" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <div className="inline" style={{ justifyContent: 'flex-end' }}>
-          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
-            Cancel
+    <Dialog
+      title={title}
+      busy={busy}
+      onClose={onCancel}
+      onSubmit={submit}
+      actions={
+        <>
+          <button type="button" className="btn" onClick={onCancel} disabled={busy} data-autofocus={startOnCancel || undefined}>
+            {cancelLabel}
           </button>
           <button
             type="submit"
             className={`btn ${danger ? 'danger' : 'primary'}`}
-            ref={(el) => {
-              if (!typeToConfirm && !reason) first.current = el;
-            }}
             disabled={busy || !typedOk || !reasonOk}
+            data-autofocus={(nothingToType && !startOnCancel) || undefined}
           >
-            {busy ? 'Working…' : confirmLabel}
+            {busy ? busyLabel : confirmLabel}
           </button>
+        </>
+      }
+    >
+      {children ? <div className="small" style={{ display: 'grid', gap: 8 }}>{children}</div> : null}
+      {reason ? (
+        <div className="field">
+          <label htmlFor={`${id}-reason`}>{reason.label}</label>
+          <textarea
+            id={`${id}-reason`}
+            rows={3}
+            maxLength={reason.maxLength ?? 500}
+            value={why}
+            onChange={(e) => setWhy(e.target.value)}
+            data-autofocus={!typeToConfirm || undefined}
+          />
+          {reason.hint ? <span className="hint">{reason.hint}</span> : null}
         </div>
-      </form>
-    </div>
+      ) : null}
+      {typeToConfirm ? (
+        <div className="field">
+          <label htmlFor={`${id}-type`}>
+            Type <b className="mono">{typeToConfirm}</b> to confirm
+          </label>
+          <input
+            id={`${id}-type`}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            data-autofocus
+          />
+        </div>
+      ) : null}
+      {error ? (
+        <div className="notice error" role="alert">
+          {error}
+        </div>
+      ) : null}
+    </Dialog>
   );
 }

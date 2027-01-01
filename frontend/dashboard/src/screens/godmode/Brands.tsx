@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import SecretCard from '../../components/SecretCard';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { request } from '../../lib/api';
@@ -14,6 +14,7 @@ export default function Brands() {
   const toast = useToast();
   const brands = useLoad((signal) => request<BrandSummary[]>('GET', '/api/godmode/brands', { signal }), []);
   const [params] = useSearchParams();
+  const note = (useLocation().state as { note?: string } | null)?.note;
   const [creating, setCreating] = useState(params.get('new') === '1');
   const [search, setSearch] = useState('');
   const [form, setForm] = useState(() => ({ name: '', admin_username: '', admin_name: '', admin_password: params.get('new') === '1' ? temporaryPassword() : '' }));
@@ -46,7 +47,7 @@ export default function Brands() {
         actions={
           <button
             type="button"
-            className="btn primary"
+            className={creating ? 'btn' : 'btn primary'}
             onClick={() => {
               setCreating((c) => !c);
               setForm((f) => ({ ...f, admin_password: f.admin_password || temporaryPassword() }));
@@ -57,6 +58,11 @@ export default function Brands() {
         }
       />
       <div className="stack">
+        {note ? (
+          <p className="notice" role="status">
+            {note}
+          </p>
+        ) : null}
         {created ? (
           <SecretCard
             title={`Sign-in details for ${created.brand}'s brand admin`}
@@ -71,7 +77,7 @@ export default function Brands() {
             <div className="inline">
               <div className="field">
                 <label htmlFor="brand-name">Brand name</label>
-                <input id="brand-name" value={form.name} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                <input id="brand-name" autoFocus value={form.name} maxLength={80} onChange={(e) => setForm({ ...form, name: e.target.value })} />
               </div>
               <div className="field">
                 <label htmlFor="brand-admin-name">Brand admin's name</label>
@@ -151,7 +157,7 @@ export default function Brands() {
               <tbody>
                 {shown.map((b) => (
                   <tr key={b.id} className="link" onClick={() => navigate(`/godmode/brands/${b.id}`)}>
-                    <td>
+                    <td className="wrap">
                       <Link to={`/godmode/brands/${b.id}`} onClick={(e) => e.stopPropagation()}>
                         <b>{b.name}</b>
                       </Link>{' '}

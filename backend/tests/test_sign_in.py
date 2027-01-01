@@ -61,6 +61,30 @@ def test_an_address_is_limited_across_usernames(client, db):
     assert _login(client, "someone-new", "nope-nope-nope").status_code == 429
 
 
+def test_a_suspended_person_is_told_whom_to_ask(world, db):
+    """Both were told to ask a "platform administrator", whom a team member has never heard of."""
+    brand = world.brand()
+    world.account("brand_member", brand_id=brand, username="kim")
+    db.accounts.update_one({"username": "kim"}, {"$set": {"status": "suspended"}})
+    assert "Ask your brand or vendor admin" in _login(world.client, "kim", "a-long-password-1").json()["detail"]
+    db.accounts.update_one({"username": "kim"}, {"$set": {"status": "active"}})
+    db.brands.update_one({"id": brand}, {"$set": {"status": "suspended"}})
+    whole = _login(world.client, "kim", "a-long-password-1").json()
+    assert whole["code"] == "account_suspended" and "Your organisation's account is suspended" in whole["detail"]
+
+
+def test_a_mistyped_starting_password_is_called_what_it_is(world, db):
+    """At the first sign-in there is no "current password" yet, only the one somebody gave them."""
+    kim = world.account("brand_member", brand_id=world.brand(), username="kim")
+    change = lambda: world.client.post("/api/auth/password", headers=kim, json={
+        "current_password": "not-this-one", "new_password": "a-new-password-2"})
+    later = change().json()
+    assert (later["detail"], later["code"]) == ("Your current password is wrong", "wrong_password")
+    db.accounts.update_one({"username": "kim"}, {"$set": {"must_change_password": True}})
+    first = change()
+    assert first.status_code == 403 and first.json()["detail"] == "That is not the password you were given."
+
+
 def test_public_scan_endpoint_is_rate_limited(client, db):
     codes = [client.post("/api/reports", json={}).status_code for _ in range(12)]
     assert 429 in codes and codes.index(429) == 10   # the first ten reach the handler, then 429

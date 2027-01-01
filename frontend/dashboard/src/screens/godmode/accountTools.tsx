@@ -93,6 +93,11 @@ export function useAccountTools(onChanged: () => void): { itemsFor(a: ToolAccoun
         ) : dialog.kind === 'reset-password' ? (
           <ConfirmDialog {...common} title={`Reset ${target.username}'s password?`} confirmLabel="Reset password">
             <p>A new temporary password is made and shown to you once. They are signed out everywhere and choose their own at the next sign-in.</p>
+            {target.status === 'suspended' ? (
+              <p className="notice warn">They still can't sign in: this account is suspended.</p>
+            ) : target.org_status === 'suspended' ? (
+              <p className="notice warn">They still can't sign in: {target.org_name ?? 'their organisation'} is suspended.</p>
+            ) : null}
             <p className="muted">Only do this once you're sure it's really them asking.</p>
           </ConfirmDialog>
         ) : dialog.kind === 'reset-mfa' ? (

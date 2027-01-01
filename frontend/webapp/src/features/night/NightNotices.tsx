@@ -85,7 +85,7 @@ export function NightExpiringSoon({ expiry, days }: { expiry: string; days: numb
 export function NightRecallFailed({ onRetry }: { onRetry: () => void }) {
   return (
     <p className="night-soon night-recall-failed">
-      Couldn't check for safety notices on this batch.{' '}
+      Couldn't check for safety notices on this pack.{' '}
       <button type="button" className="night-link-plain" onClick={onRetry}>
         Try again
       </button>

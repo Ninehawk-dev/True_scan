@@ -162,6 +162,12 @@
   font-weight: 600;
   cursor: pointer;
 }
+a.night-btn {
+  text-decoration: none;
+}
+.night-offer-link {
+  margin-top: 10px;
+}
 .night-btn-gold {
   background: var(--n-brass);
   color: #152353;
@@ -644,7 +650,10 @@
   font-size: 0.78rem;
   color: var(--n-muted);
 }
+/* Above the wait's mark (z-index 40), which covers the whole screen: the way out was there but could not be seen. */
 .night-verify-actions {
+  position: relative;
+  z-index: 41;
   width: 100%;
   margin-top: 12px;
   animation: night-line-in 0.4s cubic-bezier(0.2, 0.8, 0.3, 1);

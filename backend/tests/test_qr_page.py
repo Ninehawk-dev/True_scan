@@ -1,6 +1,8 @@
 """The page behind a printed QR: facts about the label, never a verdict, and every look is recorded."""
-import codes
+import pytest
+
 import auth
+import codes
 
 
 def _label(world, db):
@@ -9,6 +11,7 @@ def _label(world, db):
     cfg = world.artwork(brand)
     admin = world.account("brand_admin", brand_id=brand)
     assert world.job(admin, cfg, quantity=3).status_code == 200
+    db.patterns.update_many({}, {"$set": {"status": codes.PRINTED_OK}})      # declared printed, as a label in a shop is
     pattern = db.patterns.find_one({"serial_number": "AC0001"})
     return admin, pattern, codes.token_of(pattern)
 
@@ -45,6 +48,13 @@ def test_a_withdrawn_label_is_reported_as_withdrawn(world, db):
     _, pattern, token = _label(world, db)
     db.patterns.update_one({"id": pattern["id"]}, {"$set": {"status": codes.VOIDED}})
     assert _check(world, token).json()["state"] == "withdrawn"
+
+
+@pytest.mark.parametrize("status", codes.PENDING)
+def test_a_label_not_yet_declared_printed_is_not_active_like_in_the_camera_check(world, db, status):
+    _, pattern, token = _label(world, db)
+    db.patterns.update_one({"id": pattern["id"]}, {"$set": {"status": status}})
+    assert _check(world, token).json()["state"] == "not_active"
 
 
 def test_each_look_is_recorded_with_where_it_happened_or_why_not(world, db):

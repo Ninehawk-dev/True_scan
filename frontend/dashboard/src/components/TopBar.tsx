@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Building2, CalendarClock, ChevronDown, KeyRound, Layers, LogOut } from 'lucide-react';
 import { request } from '../lib/api';
 import { useLoad } from '../lib/hooks';
 import { ROLE_LABELS } from '../lib/format';
 import { useSession } from '../lib/session';
 import type { BrandSummary } from '../lib/types';
+import { leaveSafely } from '../lib/unsaved';
 import { useOpenBrand } from '../screens/godmode/parts';
 import ThemeSwitch from './ThemeSwitch';
 
@@ -26,7 +27,9 @@ function usePopover() {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      setOpen(false);
+      ref.current?.querySelector<HTMLElement>('button')?.focus();
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -71,7 +74,7 @@ function BrandPicker({ onDone }: { onDone(): void }) {
             type="button"
             onClick={() => {
               onDone();
-              void openBrand(b);
+              leaveSafely(() => void openBrand(b));
             }}
           >
             <Building2 size={15} aria-hidden="true" /> {b.name}
@@ -84,7 +87,9 @@ function BrandPicker({ onDone }: { onDone(): void }) {
 
 /** The workspace pill: which platform, brand or vendor you are working in. Godmode can switch brand from it. */
 export function WorkspacePill() {
-  const { account, viewBrand, setViewBrand } = useSession();
+  const { account, viewBrand: openBrandNow, setViewBrand } = useSession();
+  // On the platform's own pages no brand is being looked at, even when one is still open.
+  const viewBrand = useLocation().pathname.startsWith('/brand') ? openBrandNow : null;
   const navigate = useNavigate();
   const { open, setOpen, ref } = usePopover();
   if (!account) return null;
@@ -114,16 +119,27 @@ export function WorkspacePill() {
               type="button"
               onClick={() => {
                 setOpen(false);
-                setViewBrand(null);
-                navigate('/godmode');
+                leaveSafely(() => {
+                  setViewBrand(null);
+                  navigate('/godmode');
+                });
               }}
             >
               <Layers size={15} aria-hidden="true" /> Back to the platform
             </button>
           ) : null}
-          <Link to="/godmode/brands" onClick={() => setOpen(false)}>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              leaveSafely(() => {
+                setViewBrand(null);
+                navigate('/godmode/brands');
+              });
+            }}
+          >
             <Building2 size={15} aria-hidden="true" /> See all brands
-          </Link>
+          </button>
           <BrandPicker onDone={() => setOpen(false)} />
         </div>
       ) : null}

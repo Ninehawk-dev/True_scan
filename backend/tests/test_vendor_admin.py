@@ -119,6 +119,23 @@ def test_resubmit_without_changes_and_operators_cannot(world):
     assert done.status_code == 200 and done.json()["status"] == "pending" and done.json()["name"] == "Press 1"
 
 
+def test_a_waiting_press_can_be_corrected_but_an_approved_one_cannot(world):
+    """A typing mistake could only be put right after the platform had refused the press."""
+    vendor = world.vendor()
+    admin = world.account("vendor_admin", vendor_id=vendor)
+    gm, c = world.account("godmode"), world.client
+    press = world.press(vendor, status="pending")
+    url = f"/api/vendor/presses/{press}/resubmit"
+    fixed = c.post(url, headers=admin, json={"name": "Press A", "technology": "digital_toner", "dpi": 1200})
+    assert fixed.status_code == 200 and (fixed.json()["name"], fixed.json()["status"]) == ("Press A", "pending")
+    event = next(e for e in audit.recent(5) if e["action"] == "press.correct")
+    assert event["before"]["name"] == "Press 1" and event["after"]["name"] == "Press A"
+
+    c.post(f"/api/godmode/presses/{press}/decision", headers=gm, json={"decision": "approved"})
+    assert c.post(url, headers=admin, json={"name": "Press Z", "technology": "digital_toner"}).status_code == 409
+    assert c.get("/api/vendor/presses", headers=admin).json()[0]["name"] == "Press A"
+
+
 def test_vendor_activity_shows_its_own_events_and_hides_other_organisations_people(world):
     vendor, other = world.vendor("PrintCo"), world.vendor("Other")
     brand = world.brand("Acme")
@@ -141,7 +158,8 @@ def test_vendor_activity_shows_its_own_events_and_hides_other_organisations_peop
     by_action = {e["action"]: e["actor"] for e in feed["events"]}
     assert by_action["engagement.create"] == "Acme" and by_action["press.approved"] == "Platform admin"
     assert by_action["vendor.team.add"] == "vboss"
-    assert all(set(e) <= {"seq", "at", "actor", "role", "action", "target", "before", "after"} for e in feed["events"])
+    assert all(set(e) <= {"seq", "at", "actor", "actor_name", "role", "action", "target", "names", "before", "after"}
+               for e in feed["events"])
 
 
 def test_vendor_activity_filters_and_pages(world):

@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { formatDate, formatJourneyDate, formatMonthYear, formatScanTime, formatTimes, todayIso } from './format';
+import { formatCheckedAt, formatDate, formatJourneyDate, formatMonthYear, formatPrice, formatScanTime, formatTimes, todayIso } from './format';
+
+describe('a price and the time of a check', () => {
+  it('adds the sign to a bare number only', () => {
+    expect(formatPrice('320')).toBe('₹320');
+    expect(formatPrice('1,299.50')).toBe('₹1,299.50');
+    expect(formatPrice('₹499')).toBe('₹499');
+    expect(formatPrice('Rs 40 per strip')).toBe('Rs 40 per strip');
+  });
+  it('gives the full day and time', () => {
+    expect(formatCheckedAt('2027-01-01T15:37:00')).toBe('1 Jan 2027, 15:37');
+    expect(formatCheckedAt('soon')).toBe('soon');
+  });
+});
 
 describe('format helpers', () => {
   it('formats ISO dates as on packs', () => {

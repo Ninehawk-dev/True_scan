@@ -1,4 +1,4 @@
-﻿import { useState, type FormEvent } from 'react';
+﻿import { useRef, useState, type FormEvent } from 'react';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast, type Tone } from '../../components/ui';
 import { request } from '../../lib/api';
 import { formatDate } from '../../lib/format';
@@ -30,8 +30,14 @@ export default function Presses() {
   const [again, setAgain] = useState<Press | null>(null);
   const add = useAction();
 
+  const form = useRef<HTMLFormElement>(null);
+
   function fixAndSendAgain(p: Press) {
     add.setError(null);
+    setTimeout(() => {
+      form.current?.scrollIntoView?.({ block: 'nearest' });
+      form.current?.querySelector('input')?.focus();
+    }, 0);
     setAgain(p);
     setDraft({ name: p.name, technology: p.technology, dpi: p.dpi ? String(p.dpi) : '', substrate: p.substrate ?? '', notes: p.notes ?? '' });
   }
@@ -49,7 +55,7 @@ export default function Presses() {
       again ? request<Press>('POST', `/api/vendor/presses/${again.id}/resubmit`, { body }) : request<Press>('POST', '/api/vendor/presses', { body }),
     );
     if (!created) return;
-    toast(`${created.name} sent for approval`);
+    toast(again?.status === 'pending' ? `${created.name} corrected` : `${created.name} sent for approval`);
     setAgain(null);
     setDraft({ name: '', technology: 'offset', dpi: '', substrate: '', notes: '' });
     presses.reload();
@@ -61,7 +67,7 @@ export default function Presses() {
     <>
       <PageHead
         title="Presses"
-        description="A job can only be accepted for a press TrueScan has approved. The copy-detection pattern needs a press that can hold fine detail, so each one is checked before it prints labels."
+        description={canManage ? 'You accept jobs on a press that TrueScan has approved. Each press is checked once before it prints labels.' : 'The presses your company prints labels on. Your vendor admin adds them.'}
       />
       <div className={canManage ? 'grid split' : undefined}>
         <section className="panel scroll" aria-labelledby="presses-title">
@@ -72,7 +78,7 @@ export default function Presses() {
           {presses.loading && !presses.data ? <Loading /> : null}
           {presses.data && rows.length === 0 ? <Empty>No presses registered yet.</Empty> : null}
           {rows.length > 0 ? (
-            <table>
+            <table className="cards">
               <thead>
                 <tr>
                   <th>Press</th>
@@ -88,11 +94,11 @@ export default function Presses() {
                       <b>{p.name}</b>
                       {p.substrate ? <div className="small muted">{p.substrate}</div> : null}
                     </td>
-                    <td>
+                    <td data-label="Technology">
                       {TECHNOLOGY_LABELS[p.technology] ?? p.technology}
                       <div className="small muted">{p.dpi ? `${p.dpi} dpi` : 'Resolution not given'}</div>
                     </td>
-                    <td className="wrap">
+                    <td className="wrap narrow">
                       <Chip tone={PRESS_STATUS[p.status]?.tone ?? 'neutral'}>{PRESS_STATUS[p.status]?.label ?? p.status}</Chip>
                       {p.status === 'rejected' ? (
                         <div className="small" style={{ marginTop: 3 }}>
@@ -102,13 +108,18 @@ export default function Presses() {
                         <div className="small muted">{p.decision_note}</div>
                       ) : null}
                       {p.status === 'pending' && p.previous_decision_note ? <div className="small muted">Earlier answer: {p.previous_decision_note}</div> : null}
+                      {p.status === 'pending' && canManage ? (
+                        <button type="button" className="btn small" style={{ marginTop: 6 }} onClick={() => fixAndSendAgain(p)}>
+                          Correct
+                        </button>
+                      ) : null}
                       {p.status === 'rejected' && canManage ? (
                         <button type="button" className="btn small" style={{ marginTop: 6 }} onClick={() => fixAndSendAgain(p)}>
                           Fix and send again
                         </button>
                       ) : null}
                     </td>
-                    <td>{formatDate(p.created_at)}</td>
+                    <td data-label="Added">{formatDate(p.created_at)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -117,9 +128,16 @@ export default function Presses() {
         </section>
 
         {canManage ? (
-          <form className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="press-add-title">
-            <h3 id="press-add-title">{again ? `Send ${again.name} again` : 'Register a press'}</h3>
-            {again ? (
+          <form ref={form} className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="press-add-title">
+            <h3 id="press-add-title">{again ? (again.status === 'pending' ? `Correct ${again.name}` : `Send ${again.name} again`) : 'Register a press'}</h3>
+            {again?.status === 'pending' ? (
+              <p className="notice">
+                It is still waiting for approval. What you change here is what gets checked.{' '}
+                <button type="button" className="link-btn" onClick={cancelAgain}>
+                  Cancel
+                </button>
+              </p>
+            ) : again ? (
               <p className="notice warn">
                 It was not approved{again.decision_note ? `: ${again.decision_note.replace(/[.\s]+$/, '')}.` : '.'} Correct the details below, then send it for approval again.{' '}
                 <button type="button" className="link-btn" onClick={cancelAgain}>
@@ -143,16 +161,16 @@ export default function Presses() {
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="press-dpi">Resolution (dpi)</label>
+                <label htmlFor="press-dpi">Resolution in dpi (optional)</label>
                 <input id="press-dpi" type="number" min={72} max={4800} value={draft.dpi} onChange={(e) => setDraft({ ...draft, dpi: e.target.value })} />
               </div>
             </div>
             <div className="field">
-              <label htmlFor="press-substrate">Material it prints on</label>
+              <label htmlFor="press-substrate">Material it prints on (optional)</label>
               <input id="press-substrate" maxLength={120} value={draft.substrate} onChange={(e) => setDraft({ ...draft, substrate: e.target.value })} placeholder="e.g. coated paper, BOPP film" />
             </div>
             <div className="field">
-              <label htmlFor="press-notes">Notes</label>
+              <label htmlFor="press-notes">Notes (optional)</label>
               <textarea id="press-notes" maxLength={500} value={draft.notes} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
             </div>
             {add.error ? (
@@ -161,7 +179,7 @@ export default function Presses() {
               </p>
             ) : null}
             <button type="submit" className="btn primary" disabled={add.busy || !draft.name.trim() || dpiBad}>
-              {add.busy ? 'Sending…' : again ? 'Send for approval again' : 'Send for approval'}
+              {add.busy ? 'Sending…' : again?.status === 'pending' ? 'Save' : again ? 'Send for approval again' : 'Send for approval'}
             </button>
             {dpiBad ? <span className="small muted">Resolution should be between 72 and 4800 dpi.</span> : null}
           </form>

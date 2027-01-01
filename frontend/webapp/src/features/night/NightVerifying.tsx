@@ -3,10 +3,12 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useStartScan } from '../../hooks/useStartScan';
 import { useVerification } from '../../hooks/useVerification';
-import { PHOTO_CODE, takePendingCapture } from '../../lib/captureStore';
+import { captureMode } from '../../lib/capturePath';
+import { captureSource, PHOTO_CODE, takePendingCapture } from '../../lib/captureStore';
 import { locationForScan } from '../../lib/location';
-import { saveResult } from '../../lib/resultCache';
-import type { LocationReading } from '../../lib/types';
+import { resultPath, saveResult } from '../../lib/resultCache';
+import { lastRetake } from '../../lib/retakes';
+import type { LocationReading, RetakeReason } from '../../lib/types';
 import { useNightShell } from './useNightShell';
 import { hide, reducedMotion, say, scan } from './verdictMark';
 
@@ -17,6 +19,22 @@ const LINES = [
   { at: 7000, text: 'Almost there' },
 ];
 const SLOW_AT = 10_000;
+const SLOW_LINE = 'Your connection is slow. You can keep waiting.';
+
+/**
+ * Advice a shopper can follow with the phone already up: the live scanner opens at once and repeats it.
+ * It takes the next photo by itself a moment later, so advice about the light (find daylight, turn off
+ * the torch) keeps its own page and a button: otherwise the same bad light is photographed again.
+ */
+const FOLLOWED_AT_ONCE: ReadonlySet<RetakeReason> = new Set(['photo_far', 'photo_soft', 'photo_video', 'label_not_found', 'grids_unclear']);
+
+/** Where the next photo is taken when no tap is needed first, or null to show the advice on its own page. */
+function nextPhotoPage(): string | null {
+  if (captureSource() === 'upload') return '/scan/manual';
+  if (captureMode() === 'camera') return '/scan';
+  const reason = lastRetake()?.reason;
+  return reason && FOLLOWED_AT_ONCE.has(reason) ? '/scan' : null;
+}
 
 /** The wait, in the night materials: the shopper's own photo with the check running over it. */
 export function NightVerifying() {
@@ -81,7 +99,7 @@ export function NightVerifying() {
       ),
       window.setTimeout(() => {
         setSlow(true);
-        say('Taking longer than usual', 'Your connection may be slow');
+        say('Taking longer than usual', SLOW_LINE);
       }, SLOW_AT),
     ];
     return () => timers.forEach(window.clearTimeout);
@@ -93,13 +111,28 @@ export function NightVerifying() {
     saveResult(state.result);
     // replace: Back from the result must not land on this screen.
     // `fresh` tells the result screen the verdict has just arrived, so its entry plays.
-    navigate(`/result/${encodeURIComponent(state.result.code)}`, { replace: true, state: { fresh: true } });
+    navigate(resultPath(state.result), { replace: true, state: { fresh: true } });
   }, [state, navigate]);
 
   // Reloaded /verify/photo: the photo lived in memory only.
   if (missingPhoto) return <Navigate to="/scan" replace />;
 
+  const uploaded = captureSource() === 'upload';
+  const another = (
+    <button
+      key="another"
+      type="button"
+      className="night-btn night-btn-wire"
+      onClick={() => (uploaded ? navigate('/scan/manual', { replace: true }) : startScan({ replace: true, sameScan: true }))}
+    >
+      {uploaded ? 'Choose another photo' : 'Take another photo'}
+    </button>
+  );
+
   if (state.status === 'error') {
+    // The server asked for another photo: straight to where it is taken, which shows what to change.
+    const next = isPhoto && state.retake ? nextPhotoPage() : null;
+    if (next) return <Navigate to={next} replace />;
     return (
       <div className="night night-verify">
         <div className="night-verify-body" role="alert">
@@ -107,18 +140,16 @@ export function NightVerifying() {
             {!isPhoto ? "Couldn't verify right now" : state.retake ? 'One more photo, please' : "We couldn't check that photo"}
           </h1>
           <p className="night-verify-note">{state.message}</p>
+          {isPhoto && !state.retake && photo.current && <p className="night-verify-note">Your photo is still here.</p>}
           <div className="night-actions night-verify-actions">
             {isPhoto ? (
               <>
-                <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true, sameScan: true })}>
-                  Take another photo
-                </button>
                 {/* Only when the photo never got an answer (no connection, a server fault). When the
                     server asked for another photo, the same one must not be sent again. */}
                 {photo.current && !state.retake && (
                   <button
                     type="button"
-                    className="night-btn night-btn-wire"
+                    className="night-btn night-btn-gold"
                     onClick={() => {
                       if (photo.current) void verifyPhoto(photo.current, location.current);
                     }}
@@ -126,6 +157,7 @@ export function NightVerifying() {
                     Try this photo again
                   </button>
                 )}
+                {another}
               </>
             ) : (
               <>
@@ -154,13 +186,9 @@ export function NightVerifying() {
         {/* The mark says this visually but is aria-hidden, so the heading lives here. With Reduce
             Motion on there is no mark at all, and this screen was blank: the heading is then shown. */}
         <h1 className={still ? 'night-verify-line' : 'sr-only'}>{slow ? 'Taking longer than usual' : LINES[line]?.text}</h1>
-        {still && <p className="night-verify-note">{slow ? 'Your connection may be slow' : 'This only takes a moment'}</p>}
+        {still && <p className="night-verify-note">{slow ? SLOW_LINE : 'This only takes a moment'}</p>}
         {slow && (
-          <div className="night-actions night-verify-actions">
-            <button type="button" className="night-btn night-btn-wire" onClick={() => startScan({ replace: true, sameScan: true })}>
-              Take another photo
-            </button>
-          </div>
+          <div className="night-actions night-verify-actions">{another}</div>
         )}
       </div>
     </div>

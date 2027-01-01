@@ -1,10 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import ConfirmDialog from '../../components/ConfirmDialog';
+import Field, { FormError, showFirstProblem } from '../../components/Field';
+import KeptNote from '../../components/KeptNote';
+import RowMenu from '../../components/RowMenu';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast, type Tone } from '../../components/ui';
 import { errorText } from '../../lib/api';
-import { formatDate, formatNumber, formatPercent, todayIso } from '../../lib/format';
+import { clearDraft, readDraft } from '../../lib/draft';
+import { formatDate, formatNumber, formatPercent, plural, todayIso } from '../../lib/format';
 import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
+import { useDraftKey, useKeepDraft } from '../../lib/keepDraft';
 import { useSession } from '../../lib/session';
-import type { Offer, ProductGroup } from '../../lib/types';
+import type { Offer, ProductName } from '../../lib/types';
+import { asWebLink } from '../../lib/links';
+import { leaveSafely, useUnsaved } from '../../lib/unsaved';
 
 interface Draft {
   headline: string;
@@ -46,83 +54,208 @@ export function offerState(o: { active: boolean; starts_on: string; ends_on: str
   return { label: 'Live', tone: 'ok' };
 }
 
+/** True when newer live offers cover every product of this live one, so no shopper ever sees it. */
+export function isCovered(offer: Offer, all: Offer[]): boolean {
+  const newer = all.filter((o) => o.id !== offer.id && offerState(o).label === 'Live' && (o.created_at > offer.created_at || (o.created_at === offer.created_at && o.id > offer.id)));
+  if (newer.some((o) => o.product_names.length === 0)) return true;
+  return offer.product_names.length > 0 && offer.product_names.every((name) => newer.some((o) => o.product_names.includes(name)));
+}
+
+/** What shoppers get from an offer with these dates and this switch. */
+function seenBy(o: { active: boolean; starts_on: string; ends_on: string }): string {
+  const { label } = offerState(o);
+  if (label === 'Live') return 'Shoppers see it now.';
+  if (label === 'Scheduled') return `Shoppers see it from ${formatDate(o.starts_on)}.`;
+  return label === 'Ended' ? "Its last day has passed, so shoppers don't see it." : "It is paused, so shoppers don't see it.";
+}
+
 const orNull = (text: string) => (text.trim() ? text.trim() : null);
 
-export default function Offers() {
+/** Making an offer or changing one. The phone beside it shows every change as it is typed. */
+function OfferForm({ offer, products, draft, setDraft, onSaved, onCancel }: { offer: Offer | null; products: string[]; draft: Draft; setDraft(draft: Draft): void; onSaved(saved: Offer): void; onCancel(): void }) {
   const api = useBrandApi();
-  const toast = useToast();
-  const { can, account, viewBrand } = useSession();
-  const brandName = viewBrand?.name ?? account?.brand_name ?? 'Your brand';
-  const canSeeProducts = can('labels');
-  const offers = useLoad((signal) => api.get<Offer[]>('/api/brand/offers', undefined, signal), [api]);
-  const products = useLoad(
-    (signal) => (canSeeProducts ? api.get<ProductGroup[]>('/api/brand/products', undefined, signal).catch(() => []) : Promise.resolve([])),
-    [api, canSeeProducts],
-  );
-  const [editing, setEditing] = useState<number | 'new' | null>(null);
-  const [draft, setDraft] = useState<Draft>(blankDraft);
+  const start = useMemo(() => JSON.stringify(offer ? fromOffer(offer) : blankDraft()), [offer]);
+  const [tried, setTried] = useState(false);
   const save = useAction();
-  const list = offers.data ?? [];
-  const current = typeof editing === 'number' ? list.find((o) => o.id === editing) : undefined;
-  const preview = editing !== null ? draft : list.find((o) => offerState(o).label === 'Live') ?? null;
+  const form = useRef<HTMLFormElement>(null);
+  const set = (changes: Partial<Draft>) => setDraft({ ...draft, ...changes });
+  const changed = JSON.stringify(draft) !== start;
+  useUnsaved(changed);
+  const key = useDraftKey('offer');
+  useKeepDraft(key, { id: offer?.id ?? null, draft }, changed);
+  // It opens above the list, which can be far up from the row that was pressed.
+  // The braces matter: newer browsers return a promise from scrollIntoView, and an effect must not return one.
+  useEffect(() => {
+    form.current?.scrollIntoView?.({ block: 'nearest' });
+  }, []);
 
-  const problem = !draft.headline.trim()
-    ? 'Add a headline.'
-    : draft.ends_on < draft.starts_on
-      ? 'The end date must not be before the start date.'
-      : draft.cta_url.trim() && !/^https:\/\/\S+$/.test(draft.cta_url.trim())
-        ? 'Button links must start with https://'
-        : null;
-
-  function open(target: Offer | 'new') {
-    save.setError(null);
-    if (target === 'new') {
-      setDraft(blankDraft());
-      setEditing('new');
-    } else {
-      setDraft(fromOffer(target));
-      setEditing(target.id);
-    }
-  }
+  const problems = {
+    headline: draft.headline.trim() ? null : 'Write a headline.',
+    starts: draft.starts_on ? null : 'Choose the first day.',
+    ends: !draft.ends_on ? 'Choose the last day.' : draft.ends_on < draft.starts_on ? 'The last day must not be before the first day.' : null,
+    link: draft.cta_url.trim() && !/^https:\/\/\S+$/.test(asWebLink(draft.cta_url)) ? 'Start it with https://' : null,
+  };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    setTried(true);
+    if (Object.values(problems).some(Boolean)) return showFirstProblem(form.current);
     const body = {
       headline: draft.headline.trim(),
       message: orNull(draft.message),
       coupon_code: orNull(draft.coupon_code),
-      cta_url: orNull(draft.cta_url),
+      cta_url: orNull(asWebLink(draft.cta_url)),
       starts_on: draft.starts_on,
       ends_on: draft.ends_on,
       product_names: draft.product_names,
       active: draft.active,
     };
-    const saved = await save.run(() => (editing === 'new' ? api.post<Offer>('/api/brand/offers', body) : api.patch<Offer>(`/api/brand/offers/${editing}`, body)));
+    const saved = await save.run(() => (offer ? api.patch<Offer>(`/api/brand/offers/${offer.id}`, body) : api.post<Offer>('/api/brand/offers', body)));
     if (!saved) return;
-    offers.setData((items) => [saved, ...(items ?? []).filter((o) => o.id !== saved.id)]);
-    setEditing(saved.id);
-    toast(editing === 'new' ? 'Offer created' : 'Offer saved');
+    clearDraft(key);
+    onSaved(saved);
   }
 
-  async function remove(offer: Offer) {
-    if (!window.confirm(`Delete "${offer.headline}"? Shoppers stop seeing it straight away.`)) return;
+  // An offer may name a product that has no labels any more; it stays in the list so it can be unticked.
+  const names = [...new Set([...products, ...draft.product_names])];
+
+  return (
+    <form ref={form} className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="offer-form-title" noValidate>
+      <header style={{ margin: 0 }}>
+        <h3 id="offer-form-title">{offer ? 'Edit offer' : 'New offer'}</h3>
+        {offer ? <Chip tone={offerState(offer).tone}>{offerState(offer).label}</Chip> : null}
+      </header>
+      <Field id="of-head" label="Headline" error={tried && problems.headline} hint={`${draft.headline.length}/80`}>
+        <input autoFocus maxLength={80} value={draft.headline} onChange={(e) => set({ headline: e.target.value })} placeholder="e.g. 10% off your next order" />
+      </Field>
+      <Field id="of-body" label="Message" optional hint={`${draft.message.length}/240`}>
+        <textarea maxLength={240} value={draft.message} onChange={(e) => set({ message: e.target.value })} />
+      </Field>
+      <div className="inline">
+        <Field id="of-code" label="Coupon code" optional>
+          <input className="mono" maxLength={40} value={draft.coupon_code} onChange={(e) => set({ coupon_code: e.target.value })} />
+        </Field>
+        <Field id="of-link" label="Button link" optional error={tried && problems.link}>
+          <input className="mono" type="url" maxLength={300} value={draft.cta_url} onChange={(e) => set({ cta_url: e.target.value })} onBlur={() => draft.cta_url.trim() && set({ cta_url: asWebLink(draft.cta_url) })} placeholder="https://" />
+        </Field>
+      </div>
+      <div className="inline">
+        <Field id="of-start" label="First day" error={tried && problems.starts}>
+          <input type="date" value={draft.starts_on} onChange={(e) => set({ starts_on: e.target.value })} />
+        </Field>
+        <Field id="of-end" label="Last day" error={tried && problems.ends}>
+          <input type="date" value={draft.ends_on} min={draft.starts_on} onChange={(e) => set({ ends_on: e.target.value })} />
+        </Field>
+      </div>
+      <fieldset className="grid" style={{ border: 0, padding: 0, margin: 0, gap: 6 }}>
+        <legend className="small" style={{ fontWeight: 600, color: 'var(--ink-2)', marginBottom: 4 }}>
+          Show after scans of
+        </legend>
+        <label className="check" htmlFor="of-all">
+          <input id="of-all" type="checkbox" checked={draft.product_names.length === 0} onChange={() => set({ product_names: [] })} />
+          All products
+        </label>
+        {names.map((name, i) => (
+          <label key={name} className="check" htmlFor={`of-product-${i}`}>
+            <input
+              id={`of-product-${i}`}
+              type="checkbox"
+              checked={draft.product_names.includes(name)}
+              onChange={(e) => set({ product_names: e.target.checked ? [...draft.product_names, name] : draft.product_names.filter((n) => n !== name) })}
+            />
+            {name}
+          </label>
+        ))}
+      </fieldset>
+      <label className="check" htmlFor="of-active">
+        <input id="of-active" type="checkbox" checked={draft.active} onChange={(e) => set({ active: e.target.checked })} />
+        <span>
+          Switched on
+          <br />
+          <span className="small muted">{draft.active ? 'Untick it to pause the offer without deleting it.' : "Paused: shoppers don't see it until you tick this."}</span>
+        </span>
+      </label>
+      <FormError message={save.error} />
+      <div className="actions">
+        <button type="submit" className="btn primary" disabled={save.busy}>
+          {save.busy ? 'Saving…' : offer ? 'Save offer' : 'Create offer'}
+        </button>
+        <button type="button" className="btn" disabled={save.busy} onClick={() =>
+            leaveSafely(() => {
+              clearDraft(key);
+              onCancel();
+            })
+          }
+        >
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export default function Offers() {
+  const api = useBrandApi();
+  const toast = useToast();
+  const { account, viewBrand } = useSession();
+  const brandName = viewBrand?.name ?? account?.brand_name ?? 'Your brand';
+  const offers = useLoad((signal) => api.get<Offer[]>('/api/brand/offers', undefined, signal), [api]);
+  // Without the names an offer can still be made, for all products.
+  const products = useLoad((signal) => api.get<ProductName[]>('/api/brand/product-names', undefined, signal).catch(() => []), [api]);
+  const [editing, setEditing] = useState<Offer | 'new' | null>(null);
+  const [draft, setDraft] = useState<Draft>(blankDraft);
+  const [deleting, setDeleting] = useState<Offer | null>(null);
+  const key = useDraftKey('offer');
+  const [kept, setKept] = useState(() => readDraft<{ id: number | null; draft: Draft }>(key));
+  const remove = useAction();
+  const list = offers.data ?? [];
+  const preview = editing !== null ? draft : list.find((o) => offerState(o).label === 'Live' && !isCovered(o, list)) ?? null;
+
+  // Opening another offer while one is half written asks first.
+  function open(target: Offer | 'new') {
+    leaveSafely(() => {
+      setKept(null);
+      setDraft(target === 'new' ? blankDraft() : fromOffer(target));
+      setEditing(target);
+    });
+  }
+
+  function goOn() {
+    if (!kept) return;
+    const offer = list.find((o) => o.id === kept.id);
+    setDraft(kept.draft);
+    setEditing(offer ?? 'new');
+    setKept(null);
+  }
+
+  async function switchTo(offer: Offer, active: boolean) {
     try {
-      await api.del(`/api/brand/offers/${offer.id}`);
-      offers.setData((items) => (items ?? []).filter((o) => o.id !== offer.id));
-      setEditing(null);
-      toast('Offer deleted');
+      const saved = await api.patch<Offer>(`/api/brand/offers/${offer.id}`, { active });
+      offers.setData((items) => (items ?? []).map((o) => (o.id === saved.id ? saved : o)));
+      toast(active ? `Offer switched on. ${seenBy(saved)}` : 'Offer paused. Shoppers no longer see it.');
     } catch (err) {
       toast(errorText(err));
     }
   }
 
-  const productNames = (products.data ?? []).map((p) => p.name);
+  async function confirmDelete() {
+    if (!deleting) return;
+    const done = await remove.run(async () => {
+      await api.del(`/api/brand/offers/${deleting.id}`);
+      return true;
+    });
+    if (!done) return;
+    offers.setData((items) => (items ?? []).filter((o) => o.id !== deleting.id));
+    if (editing !== 'new' && editing?.id === deleting.id) setEditing(null);
+    setDeleting(null);
+    toast('Offer deleted');
+  }
 
   return (
     <>
       <PageHead
         title="Offers & ads"
-        description={'Shown to shoppers on the "Genuine product" screen after a successful scan. Never after "Could not verify".'}
+        description="Shown to shoppers under the answer, after a scan that matches your records. Never after one that doesn't match, and never on a recalled or expired pack."
         actions={
           <button type="button" className="btn primary" onClick={() => open('new')}>
             New offer
@@ -131,14 +264,41 @@ export default function Offers() {
       />
       <div className="grid split">
         <div className="stack">
+          {kept && offers.data ? (
+            <KeptNote
+              onContinue={goOn}
+              onDrop={() => {
+                clearDraft(key);
+                setKept(null);
+              }}
+            >
+              {`An offer you were writing is still here${kept.draft.headline.trim() ? `: “${kept.draft.headline.trim()}”` : ''}.`}
+            </KeptNote>
+          ) : null}
+          {editing !== null ? (
+            <OfferForm
+              key={editing === 'new' ? 'new' : editing.id}
+              offer={editing === 'new' ? null : editing}
+              products={(products.data ?? []).map((p) => p.name)}
+              draft={draft}
+              setDraft={setDraft}
+              onCancel={() => setEditing(null)}
+              onSaved={(saved) => {
+                offers.setData((items) => (editing === 'new' ? [saved, ...(items ?? [])] : (items ?? []).map((o) => (o.id === saved.id ? saved : o))));
+                toast(`${editing === 'new' ? 'Offer created' : 'Offer saved'}. ${seenBy(saved)}`);
+                setEditing(null);
+              }}
+            />
+          ) : null}
+
           <section className="panel scroll" aria-labelledby="offers-title">
             <header>
               <h3 id="offers-title">Your offers</h3>
-              <span className="muted">The newest live offer that matches the product is shown</span>
+              {list.length > 1 ? <span className="muted">When two live offers fit a product, shoppers see the newer one</span> : null}
             </header>
             {offers.error ? <ErrorNote message={offers.error} onRetry={offers.reload} /> : null}
             {offers.loading && !offers.data ? <Loading /> : null}
-            {offers.data && list.length === 0 ? <Empty>No offers yet. Create one to reward shoppers who buy genuine.</Empty> : null}
+            {offers.data && list.length === 0 ? <Empty>No offers yet. An offer thanks shoppers for checking their pack.</Empty> : null}
             {list.length > 0 ? (
               <table>
                 <thead>
@@ -146,32 +306,65 @@ export default function Offers() {
                     <th>Offer</th>
                     <th>Status</th>
                     <th>Runs</th>
-                    <th>Shown</th>
-                    <th>Clicks</th>
-                    <th>Codes copied</th>
+                    <th>Results</th>
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {list.map((o) => {
                     const state = offerState(o);
                     return (
-                      <tr key={o.id} className="link" aria-selected={editing === o.id} onClick={() => open(o)}>
-                        <td>
-                          <b>{o.headline}</b>
+                      <tr key={o.id} className="link" aria-selected={editing !== 'new' && editing?.id === o.id} onClick={() => open(o)}>
+                        <td className="wrap narrow">
+                          <button
+                            type="button"
+                            className="row-link"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              open(o);
+                            }}
+                          >
+                            {o.headline}
+                          </button>
                           <div className="small muted">{o.product_names.length ? o.product_names.join(', ') : 'All products'}</div>
                         </td>
                         <td>
                           <Chip tone={state.tone}>{state.label}</Chip>
+                          {state.label === 'Live' && isCovered(o, list) ? (
+                            <div className="small muted" style={{ whiteSpace: 'normal', minWidth: 130 }}>
+                              Not shown: a newer offer covers the same products
+                            </div>
+                          ) : null}
                         </td>
                         <td>
-                          {formatDate(o.starts_on)} – {formatDate(o.ends_on)}
+                          {formatDate(o.starts_on)}
+                          <div className="small muted">to {formatDate(o.ends_on)}</div>
                         </td>
-                        <td className="num">{formatNumber(o.views)}</td>
-                        <td className="num">
-                          {formatNumber(o.clicks)} <span className="muted small">{formatPercent(o.clicks, o.views)}</span>
+                        <td>
+                          <div>shown {formatNumber(o.views)} {o.views === 1 ? 'time' : 'times'}</div>
+                          {plural(o.clicks, 'click')} <span className="muted small">{formatPercent(o.clicks, o.views)}</span>
+                          <div>
+                            {plural(o.copies, 'code')} copied <span className="muted small">{formatPercent(o.copies, o.views)}</span>
+                          </div>
                         </td>
-                        <td className="num">
-                          {formatNumber(o.copies)} <span className="muted small">{formatPercent(o.copies, o.views)}</span>
+                        <td>
+                          <RowMenu
+                            label={`Actions for ${o.headline}`}
+                            items={[
+                              { label: 'Edit', onSelect: () => open(o) },
+                              o.active ? { label: 'Pause', onSelect: () => void switchTo(o, false) } : { label: 'Switch on', onSelect: () => void switchTo(o, true) },
+                              {
+                                label: 'Delete',
+                                danger: true,
+                                onSelect: () => {
+                                  remove.setError(null);
+                                  setDeleting(o);
+                                },
+                              },
+                            ]}
+                          />
                         </td>
                       </tr>
                     );
@@ -180,105 +373,20 @@ export default function Offers() {
               </table>
             ) : null}
           </section>
-
-          {editing !== null ? (
-            <form className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="offer-form-title">
-              <header style={{ margin: 0 }}>
-                <h3 id="offer-form-title">{editing === 'new' ? 'New offer' : 'Edit offer'}</h3>
-                {current ? <Chip tone={offerState(current).tone}>{offerState(current).label}</Chip> : null}
-              </header>
-              <div className="field">
-                <label htmlFor="of-head">Headline</label>
-                <input id="of-head" maxLength={80} value={draft.headline} onChange={(e) => setDraft({ ...draft, headline: e.target.value })} placeholder="e.g. 10% off your next order" />
-              </div>
-              <div className="field">
-                <label htmlFor="of-body">Message</label>
-                <textarea id="of-body" maxLength={240} value={draft.message} onChange={(e) => setDraft({ ...draft, message: e.target.value })} />
-              </div>
-              <div className="inline">
-                <div className="field">
-                  <label htmlFor="of-code">Coupon code</label>
-                  <input id="of-code" className="mono" maxLength={40} value={draft.coupon_code} onChange={(e) => setDraft({ ...draft, coupon_code: e.target.value })} />
-                </div>
-                <div className="field">
-                  <label htmlFor="of-link">Button link</label>
-                  <input id="of-link" className="mono" type="url" maxLength={300} value={draft.cta_url} onChange={(e) => setDraft({ ...draft, cta_url: e.target.value })} placeholder="https://" />
-                </div>
-              </div>
-              <div className="inline">
-                <div className="field">
-                  <label htmlFor="of-start">Starts</label>
-                  <input id="of-start" type="date" value={draft.starts_on} onChange={(e) => setDraft({ ...draft, starts_on: e.target.value })} />
-                </div>
-                <div className="field">
-                  <label htmlFor="of-end">Ends</label>
-                  <input id="of-end" type="date" value={draft.ends_on} onChange={(e) => setDraft({ ...draft, ends_on: e.target.value })} />
-                </div>
-              </div>
-              <fieldset className="grid" style={{ border: 0, padding: 0, margin: 0, gap: 6 }}>
-                <legend className="small" style={{ fontWeight: 600, color: 'var(--ink-2)', marginBottom: 4 }}>
-                  Show after scans of
-                </legend>
-                <label className="check" htmlFor="of-all">
-                  <input id="of-all" type="checkbox" checked={draft.product_names.length === 0} onChange={() => setDraft({ ...draft, product_names: [] })} />
-                  All products
-                </label>
-                {productNames.map((name, i) => (
-                  <label key={name} className="check" htmlFor={`of-product-${i}`}>
-                    <input
-                      id={`of-product-${i}`}
-                      type="checkbox"
-                      checked={draft.product_names.includes(name)}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          product_names: e.target.checked ? [...draft.product_names, name] : draft.product_names.filter((n) => n !== name),
-                        })
-                      }
-                    />
-                    {name}
-                  </label>
-                ))}
-              </fieldset>
-              <label className="check" htmlFor="of-active">
-                <input id="of-active" type="checkbox" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} />
-                Active (untick to pause without deleting)
-              </label>
-              {save.error ? (
-                <p className="notice error" role="alert">
-                  {save.error}
-                </p>
-              ) : null}
-              <div className="actions">
-                <button type="submit" className="btn primary" disabled={save.busy || Boolean(problem)}>
-                  {save.busy ? 'Saving…' : editing === 'new' ? 'Create offer' : 'Save offer'}
-                </button>
-                <button type="button" className="btn" onClick={() => setEditing(null)}>
-                  Close
-                </button>
-                {current ? (
-                  <button type="button" className="btn danger" onClick={() => void remove(current)}>
-                    Delete
-                  </button>
-                ) : null}
-                {problem ? <span className="small muted">{problem}</span> : null}
-              </div>
-            </form>
-          ) : null}
         </div>
 
         <aside className="stack" aria-label="Shopper preview">
           <div className="phone">
             <div className="bar">
               <span>Shopper's phone</span>
-              <span>truescan-verify</span>
+              <span>Preview</span>
             </div>
             <div className="body">
               <div style={{ textAlign: 'center', display: 'grid', gap: 6 }}>
                 <div className="tick" aria-hidden="true">
                   ✓
                 </div>
-                <h3 style={{ color: 'var(--ok)', fontSize: 18 }}>Genuine product</h3>
+                <h3 style={{ color: 'var(--ok)', fontSize: 18 }}>Registered</h3>
               </div>
               {preview ? (
                 <div className="panel" style={{ display: 'grid', gap: 6, borderColor: 'var(--line-strong)' }}>
@@ -298,6 +406,22 @@ export default function Offers() {
           <p className="small muted">Shown, clicks and copies are counted anonymously. Shoppers are never identified.</p>
         </aside>
       </div>
+      {deleting ? (
+        <ConfirmDialog
+          title="Delete this offer?"
+          confirmLabel="Delete offer"
+          busyLabel="Deleting…"
+          danger
+          busy={remove.busy}
+          error={remove.error}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => void confirmDelete()}
+        >
+          <p>
+            Shoppers stop seeing <b>{deleting.headline}</b> straight away, and its numbers are gone for good. To stop it for a while, pause it instead.
+          </p>
+        </ConfirmDialog>
+      ) : null}
     </>
   );
 }

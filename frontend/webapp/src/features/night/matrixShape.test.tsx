@@ -33,14 +33,15 @@ const show = (result: VerificationResult) =>
   );
 
 describe('the 3D mark of a colour-matrix label', () => {
-  it('shows only when the result carries a shape', () => {
+  it('shows only when the result carries a shape', async () => {
     show(registered(SHAPE));
-    expect(screen.getByRole('heading', { name: '3D mark for this code' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /3 points where this label's two colour grids meet/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '3D mark for this code' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '3D picture made for this code, seen from side 1 of 4' })).toBeInTheDocument();
   });
 
-  it('is absent for classic labels', () => {
+  it('is absent for classic labels', async () => {
     show(registered());
+    await screen.findByRole('heading', { name: 'Registered' });
     expect(screen.queryByRole('heading', { name: '3D mark for this code' })).toBeNull();
   });
 
@@ -56,8 +57,10 @@ describe('the 3D mark of a colour-matrix label', () => {
     expect(picture).toHaveAccessibleName(/side 4 of 4/);
   });
 
-  it('never calls the pack genuine or the mark a proof', () => {
+  it('never calls the pack genuine or the mark a proof, nor says what it is made from', async () => {
     const { container } = show(registered(SHAPE));
+    await screen.findByRole('heading', { name: '3D mark for this code' });
+    expect(container.textContent ?? '').not.toMatch(/colour|grid/i);
     expect(container.textContent?.toLowerCase()).not.toContain('genuine');
     expect(screen.getByText(/not a check of the pack/)).toBeInTheDocument();
   });

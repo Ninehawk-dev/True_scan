@@ -5,8 +5,9 @@ import ScanChart from '../../components/ScanChart';
 import StatTile from '../../components/StatTile';
 import { ErrorNote, Loading, PageHead } from '../../components/ui';
 import { request } from '../../lib/api';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, formatShortDateTime } from '../../lib/format';
 import { useLoad } from '../../lib/hooks';
+import { platformText } from '../../lib/activityWords';
 import { useSession } from '../../lib/session';
 import type { BrandSummary, GodmodeOverview } from '../../lib/types';
 import { plural, useOpenBrand } from './parts';
@@ -16,6 +17,8 @@ const ICONS: Record<string, ReactNode> = {
   mfa: <Users size={18} />,
   orphans: <Building2 size={18} />,
   unaccounted: <ShieldAlert size={18} />,
+  late: <Printer size={18} />,
+  flagged: <ShieldAlert size={18} />,
   dead: <ServerCog size={18} />,
   audit: <ScrollText size={18} />,
 };
@@ -23,11 +26,16 @@ const ICONS: Record<string, ReactNode> = {
 const CTA: Record<string, string> = {
   presses: 'Review',
   mfa: 'See people',
-  orphans: 'See brands',
+  orphans: 'Add an admin',
+  late: 'See them',
+  flagged: 'Review',
   unaccounted: 'Look',
   dead: 'Look',
   audit: 'Look',
 };
+
+/** "orphans:vendors/2" is an item of the kind "orphans". */
+const kindOf = (key: string) => key.split(':')[0] ?? key;
 
 /** Where Godmode lands: what's on the platform, what needs a decision, and the next obvious step. */
 export default function GodmodeHome() {
@@ -68,7 +76,7 @@ export default function GodmodeHome() {
                 icon={<Layers size={22} />}
                 label="Brands"
                 value={formatNumber(data.totals.brands)}
-                detail={`${data.totals.brands_suspended ? `${data.totals.brands_suspended} suspended · ` : ''}${plural(data.totals.people, 'person', 'people')} across them`}
+                detail={`${data.totals.brands_suspended ? `${data.totals.brands_suspended} suspended · ` : ''}${plural(data.totals.people, 'person', 'people')} in them`}
               />
               <StatTile
                 icon={<Printer size={22} />}
@@ -95,19 +103,24 @@ export default function GodmodeHome() {
                     {data.attention.map((item) => (
                       <li key={item.key} className={item.tone}>
                         <span className="ico" aria-hidden="true">
-                          {ICONS[item.key] ?? <ShieldAlert size={18} />}
+                          {ICONS[kindOf(item.key)] ?? <ShieldAlert size={18} />}
                         </span>
                         <div>
                           <b>{item.title}</b>
                           <p className="small muted">{item.detail}</p>
                         </div>
                         <Link className="btn small" to={item.to}>
-                          {CTA[item.key] ?? 'Open'} <ArrowRight size={14} />
+                          {(item.key === 'orphans' ? 'See brands' : CTA[kindOf(item.key)]) ?? 'Open'} <ArrowRight size={14} />
                         </Link>
                       </li>
                     ))}
                   </ul>
                 )}
+                {(data.notes ?? []).map((note) => (
+                  <p key={note.key} className="small muted" style={{ marginTop: 10 }}>
+                    {note.title}. {note.detail} <Link to={note.to}>See people</Link>
+                  </p>
+                ))}
               </section>
 
               <div className="stack">
@@ -118,9 +131,23 @@ export default function GodmodeHome() {
                       <ChevronRight size={18} />
                     </Link>
                   </header>
-                  <p className="small muted">
-                    <b>{plural(data.totals.scans_30d, 'shopper scan')}</b> in the last 30 days.
-                  </p>
+                  {(data.latest ?? []).length === 0 ? (
+                    <p className="small muted">Nothing has changed yet.</p>
+                  ) : (
+                    <div className="list">
+                      {(data.latest ?? []).map((e) => (
+                        <div key={e.seq}>
+                          <span>
+                            {platformText(e)}
+                            <span className="small muted">
+                              {' '}
+                              · {e.actor?.username ?? 'TrueScan'} · {formatShortDateTime(e.at)}
+                            </span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
                 <section className="panel" aria-labelledby="verify-title">
                   <header>

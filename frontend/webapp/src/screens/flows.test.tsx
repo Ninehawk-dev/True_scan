@@ -14,6 +14,7 @@ describe('verify flows', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Registered' })).toBeInTheDocument();
     expect(screen.getByText('First check of this code')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/result/TS-4XK9-2210-QW');
+    expect(screen.getByText('Checked on')).toBeInTheDocument();
 
     await act(async () => {
       await router.navigate(-1);
@@ -33,7 +34,7 @@ describe('verify flows', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Could not verify' })).toBeInTheDocument();
     expect(screen.getByText('142 times')).toBeInTheDocument();
     expect(screen.getByText('Code already used')).toBeInTheDocument();
-    expect(screen.getByText('This code is registered to')).toBeInTheDocument();
+    expect(screen.getByText('This code belongs to')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Report this product' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Report a product' })).toBeInTheDocument();
@@ -44,6 +45,7 @@ describe('verify flows', () => {
     await user.click(screen.getByRole('button', { name: 'Submit report' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Report sent' })).toBeInTheDocument();
     expect(screen.getByText(/TS-RP-88213/)).toBeInTheDocument();
+    expect(screen.getByText('The brand will read it.')).toBeInTheDocument();
   });
 
   it('not_found shows the alert without a product card', async () => {
@@ -51,8 +53,8 @@ describe('verify flows', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Could not verify' })).toBeInTheDocument();
     // The landing mark repeats the reason while it plays, but it is aria-hidden, so look on the screen itself.
     const page = within(document.querySelector('.night') as HTMLElement);
-    expect(page.getByText("This code isn't in the brand's registry")).toBeInTheDocument();
-    expect(screen.queryByText('This code is registered to')).toBeNull();
+    expect(page.getByText("We don't know this code")).toBeInTheDocument();
+    expect(screen.queryByText('This code belongs to')).toBeNull();
   });
 
   it('a failed request offers retry instead of a verdict', async () => {
@@ -70,14 +72,26 @@ describe('verify flows', () => {
 
   it('registers a warranty', async () => {
     const user = userEvent.setup();
-    renderApp('/product/aurora-vitamin-c-serum/warranty');
+    const { router } = renderApp('/product/aurora-vitamin-c-serum/warranty');
 
     await user.type(await screen.findByLabelText('Full name'), 'Asha Rao');
-    await user.type(screen.getByLabelText('Email'), 'asha@example.com');
+    await user.type(screen.getByLabelText('Email'), 'asha@example');
     fireEvent.change(screen.getByLabelText('Purchase date'), { target: { value: '2025-01-15' } });
-    await user.click(screen.getByRole('button', { name: 'Activate warranty' }));
+    await user.click(screen.getByRole('button', { name: 'Register warranty' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Check your email address. It should look like name@example.com.');
+    expect(screen.getByLabelText('Email')).toHaveFocus();
 
-    expect(await screen.findByRole('heading', { name: 'Warranty activated' })).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Email'), '.com');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Register warranty' }));
+    expect(await screen.findByRole('heading', { name: 'Warranty registered' })).toBeInTheDocument();
+    expect(screen.getByText('asha@example.com')).toBeInTheDocument();
+    expect(screen.getByText('15 Jan 2025')).toBeInTheDocument();
+
+    // Back from the product must not open the empty form, as if nothing had been saved.
+    await user.click(screen.getByRole('button', { name: 'Back to product' }));
+    expect(router.state.location.pathname).toBe('/product/aurora-vitamin-c-serum');
+    expect(router.state.historyAction).toBe('REPLACE');
   });
 });
 

@@ -85,17 +85,17 @@ export default function ProductFields({ value, onChange, idPrefix, part = 'all',
   return (
     <fieldset className="grid" style={{ border: 0, padding: 0, margin: 0, gap: 10 }}>
       <legend className="small" style={{ fontWeight: 600, color: 'var(--ink-2)', marginBottom: 8 }}>
-        {legend ?? 'Product details shown to shoppers after a genuine scan'}
+        {legend ?? 'Product details, shown to shoppers after a scan that matches'}
       </legend>
       {showProduct ? (
         <div className="inline">
           <div className="field">
-            <label htmlFor={`${idPrefix}-name`}>Product name (required)</label>
+            <label htmlFor={`${idPrefix}-name`}>Product name</label>
             <input {...bind('name')} maxLength={200} />
             {err('name')}
           </div>
           <div className="field">
-            <label htmlFor={`${idPrefix}-brand`}>Brand (required)</label>
+            <label htmlFor={`${idPrefix}-brand`}>Brand</label>
             <input {...bind('brand')} maxLength={200} />
             {err('brand')}
           </div>
@@ -105,7 +105,7 @@ export default function ProductFields({ value, onChange, idPrefix, part = 'all',
         <div className="inline">
           {showBatch ? (
             <div className="field">
-              <label htmlFor={`${idPrefix}-batch_no`}>Batch number (required)</label>
+              <label htmlFor={`${idPrefix}-batch_no`}>Batch number</label>
               <input {...bind('batch_no')} className="mono" maxLength={100} />
               {err('batch_no')}
             </div>
@@ -113,11 +113,11 @@ export default function ProductFields({ value, onChange, idPrefix, part = 'all',
           {showProduct ? (
             <>
               <div className="field">
-                <label htmlFor={`${idPrefix}-volume`}>Volume or weight</label>
+                <label htmlFor={`${idPrefix}-volume`}>Volume or weight (optional)</label>
                 <input {...bind('volume')} maxLength={50} placeholder="e.g. 30 ml" />
               </div>
               <div className="field">
-                <label htmlFor={`${idPrefix}-mrp`}>MRP</label>
+                <label htmlFor={`${idPrefix}-mrp`}>MRP (optional)</label>
                 <input {...bind('mrp')} maxLength={50} placeholder="e.g. ₹499" />
               </div>
             </>
@@ -127,12 +127,12 @@ export default function ProductFields({ value, onChange, idPrefix, part = 'all',
       {showBatch ? (
         <div className="inline">
           <div className="field">
-            <label htmlFor={`${idPrefix}-mfg_date`}>Manufactured (required)</label>
+            <label htmlFor={`${idPrefix}-mfg_date`}>Manufactured</label>
             <input {...bind('mfg_date')} type="date" />
             {err('mfg_date')}
           </div>
           <div className="field">
-            <label htmlFor={`${idPrefix}-expiry_date`}>Expiry (required)</label>
+            <label htmlFor={`${idPrefix}-expiry_date`}>Expiry</label>
             <input {...bind('expiry_date')} type="date" />
             {err('expiry_date')}
           </div>
@@ -142,18 +142,18 @@ export default function ProductFields({ value, onChange, idPrefix, part = 'all',
         <>
           <div className="inline">
             <div className="field">
-              <label htmlFor={`${idPrefix}-origin`}>Country of origin (required)</label>
+              <label htmlFor={`${idPrefix}-origin`}>Country of origin</label>
               <input {...bind('origin')} maxLength={200} />
               {err('origin')}
             </div>
             <div className="field">
-              <label htmlFor={`${idPrefix}-fssai_license`}>FSSAI licence number</label>
+              <label htmlFor={`${idPrefix}-fssai_license`}>FSSAI licence number (optional)</label>
               <input {...bind('fssai_license')} className="mono" inputMode="numeric" maxLength={14} placeholder="14 digits, food products only" />
               {err('fssai_license')}
             </div>
           </div>
           <div className="field">
-            <label htmlFor={`${idPrefix}-description`}>Description (required)</label>
+            <label htmlFor={`${idPrefix}-description`}>Description</label>
             <textarea {...bind('description')} maxLength={2000} />
             {err('description')}
           </div>

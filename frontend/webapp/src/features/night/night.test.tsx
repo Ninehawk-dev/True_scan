@@ -1,11 +1,14 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VerificationResult } from '../../lib/types';
 import { setCalibratedDemo } from '../../services/demoMode';
 import { saveResult } from '../../lib/resultCache';
+import { VerificationServiceProvider } from '../../services/VerificationServiceProvider';
+import { createMockVerificationService } from '../../services/verificationService';
+import { memoryHistory } from '../../test/memoryHistory';
 import { renderApp } from '../../test/renderApp';
-import { NightRegistered } from './NightRegistered';
+import { NightRegistered, RECALL_WAIT_MS } from './NightRegistered';
 
 const lookupRecall = vi.fn();
 vi.mock('../../services/recallService', () => ({ lookupRecall: (code: string) => lookupRecall(code) }));
@@ -79,10 +82,11 @@ describe('the calibrated demo verdict screen', () => {
 
   it('warns, in place of the many-checks note, when other scans of the label looked like copies', async () => {
     show({ ...registered, firstScan: false, scanCount: 4, manyChecks: true, flagged: true });
-    expect(await screen.findByText(/Other scans of this label looked like copies/)).toBeInTheDocument();
+    expect(await screen.findByText(/Copies of this label may be on sale/)).toBeInTheDocument();
     expect(screen.queryByText(/checked many times/)).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Registered' })).toBeInTheDocument();
     expect(screen.queryByText(/fake|genuine/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Report this product' })).toBeInTheDocument();
   });
 
   it('darkens the app frame while it is on screen, and puts it back after', async () => {
@@ -103,6 +107,71 @@ describe('the calibrated demo verdict screen', () => {
     expect(await screen.findByRole('heading', { name: "Don't use this product" })).toBeInTheDocument();
     expect(screen.getByText(/This pack expired in Jan 2026/)).toBeInTheDocument();
     expect(screen.queryByText('10% off your next pack')).toBeNull();
+  });
+
+  it('does not say Registered, nor show an offer, while the safety notices are still being asked', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      lookupRecall.mockReturnValue(new Promise(() => {}));
+      render(
+        <MemoryRouter>
+          <NightRegistered result={{ ...registered, offer: { id: '3', brandName: 'NINEHAWK', headline: '10% off' } }} />
+        </MemoryRouter>,
+      );
+      expect(screen.getByRole('heading', { name: 'Checking for safety notices' })).toBeInTheDocument();
+      expect(screen.queryByText('Registered')).toBeNull();
+
+      // No answer in time: the result is shown, and so is the fact that the notices are not known.
+      await act(() => vi.advanceTimersByTimeAsync(RECALL_WAIT_MS + 50));
+      expect(screen.getByRole('heading', { name: 'Registered' })).toBeInTheDocument();
+      expect(screen.getByText(/Couldn't check for safety notices on this pack/)).toBeInTheDocument();
+      expect(screen.queryByText('10% off')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lands an expired pack on the warning at once, never on the tick', async () => {
+    lookupRecall.mockReturnValue(new Promise(() => {}));
+    const expired = { ...registered, product: { ...registered.product!, expiryDate: '2026-01-31' } };
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/result/X', key: 'expired-1', state: { fresh: true } }]}>
+        <NightRegistered result={expired} />
+      </MemoryRouter>,
+    );
+    const mark = () => document.querySelector('.night-mark') as HTMLElement;
+    await waitFor(() => expect(mark().dataset.phase).toBe('resolve'));
+    expect(mark().dataset.tone).toBe('bad');
+    expect(mark().querySelector('.night-mark-word')?.textContent).toBe("Don't use this product");
+  });
+
+  it('warns on the product page too, without the green pill or the warranty', async () => {
+    lookupRecall.mockResolvedValue(null);
+    const service = createMockVerificationService({ delayMs: 0, history: memoryHistory() });
+    const old = { ...registered.product!, expiryDate: '2026-01-31' };
+    saveResult({ ...registered, product: old });
+    renderApp('/product/7', { ...service, getProduct: () => Promise.resolve(old) });
+    expect(await screen.findByLabelText('Expiry warning')).toBeInTheDocument();
+    expect(screen.queryByText('Registered')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Register warranty' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Trace journey' })).toBeInTheDocument();
+  });
+
+  it('keeps the way to the brand’s shop on an offer, and counts the tap', async () => {
+    const trackOffer = vi.fn().mockResolvedValue(undefined);
+    lookupRecall.mockResolvedValue(null);
+    render(
+      <VerificationServiceProvider service={{ ...createMockVerificationService(), trackOffer }}>
+        <MemoryRouter>
+          <NightRegistered result={{ ...registered, offer: { id: '3', brandName: 'NINEHAWK', headline: '10% off', ctaUrl: 'https://shop.example/' } }} />
+        </MemoryRouter>
+      </VerificationServiceProvider>,
+    );
+    const link = await screen.findByRole('link', { name: 'Shop now' });
+    expect(link).toHaveAttribute('href', 'https://shop.example/');
+    link.addEventListener('click', (event) => event.preventDefault());
+    fireEvent.click(link);
+    expect(trackOffer).toHaveBeenCalledWith('3', 'click');
   });
 
   it('puts a recall above everything, in its own band', async () => {

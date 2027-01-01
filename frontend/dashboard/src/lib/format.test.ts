@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { niceScale } from '../components/ScanChart';
-import { formatDate, parseUtc, reasonLabel, serialRange, temporaryPassword, toCsv, verdictLabel } from './format';
+import { formatDate, parseUtc, reasonLabel, resultLabel, serialRange, temporaryPassword, toCsv, verdictLabel } from './format';
 
 describe('parseUtc', () => {
   it('treats the engine’s zone-less datetimes as UTC', () => {
@@ -49,9 +49,23 @@ describe('temporaryPassword', () => {
 
 describe('reasonLabel', () => {
   it('words a known reason, keeps an unknown one readable, and is null without one', () => {
-    expect(reasonLabel('colours_missing')).toBe('Colours missing (as on a black-and-white copy)');
+    expect(reasonLabel('photo_dark')).toBe('Photo too dark');
     expect(reasonLabel('something_new')).toBe('something new');
     expect(reasonLabel(null)).toBeNull();
+  });
+});
+
+describe('resultLabel', () => {
+  it('uses the words the shopper read', () => {
+    expect(resultLabel({ verdict: 'SUSPICIOUS', reason: 'print_pale' })).toBe('Copy suspected');
+    expect(resultLabel({ verdict: 'SUSPICIOUS', reason: 'photo_dark' })).toBe('Not confirmed');
+    expect(resultLabel({ verdict: 'AUTHENTIC', reason: null })).toBe('Matched');
+  });
+
+  it('says that a print looks like a copy, and never how that was seen', () => {
+    for (const reason of ['colours_missing', 'colours_unreadable', 'print_mismatch', 'print_pale']) {
+      expect(reasonLabel(reason)).toBe('The print looks like a copy');
+    }
   });
 });
 

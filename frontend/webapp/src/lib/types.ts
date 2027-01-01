@@ -87,6 +87,10 @@ export type RetakeReason =
 
 export interface VerificationResult {
   code: string;
+  /** The history row this answer belongs to, so an old row opens its own answer and not a newer one. */
+  scanId?: string;
+  /** ISO timestamp of the check. Absent on answers saved by an older version of the app. */
+  scannedAt?: string;
   verdict: Verdict;
   /** What the words on screen come from; `verdict` only picks the layout. */
   state: ResultState;
@@ -128,14 +132,28 @@ export interface ScanRecord {
   /** ISO timestamp. */
   scannedAt: string;
   verdict: Verdict;
+  /** ISO date. Whether the pack has expired is worked out when the list is shown, not when it was scanned. */
+  expiryDate?: string;
+  /** The brand's recall was on the answer page when it was last opened. */
+  recalled?: boolean;
 }
 
 export interface ReportInput {
   code?: string;
+  /** Product and brand in the shopper's own words, asked when the code names no product. */
+  product?: string;
   issueType: string;
   store?: string;
   notes?: string;
   photos?: File[];
+}
+
+export interface ReportReceipt {
+  ref: string;
+  /** How many of the added photos arrived. */
+  photosKept: number;
+  /** Whether the server found the brand it belongs to. Missing from an older server. */
+  toBrand?: boolean;
 }
 
 export interface WarrantyInput {

@@ -6,7 +6,8 @@ import type { LocationReading } from '../lib/types';
 const BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
 export const QR_TIMEOUT_MS = 15_000;
 
-export type QrState = 'registered' | 'withdrawn' | 'flagged' | 'not_registered';
+const QR_STATES = ['registered', 'not_active', 'withdrawn', 'flagged', 'not_registered'] as const;
+export type QrState = (typeof QR_STATES)[number];
 
 export interface QrProduct {
   name: string;
@@ -69,7 +70,7 @@ export async function checkQr(token: string, location: LocationReading | undefin
       signal: controller.signal,
     });
   } catch {
-    throw new Error("We couldn't reach TrueScan. Check your connection and try again.");
+    throw new Error('No internet connection, or it is very weak. Try again.');
   } finally {
     clearTimeout(timer);
   }
@@ -77,7 +78,7 @@ export async function checkQr(token: string, location: LocationReading | undefin
   if (!response.ok) throw new Error("We couldn't check this label right now. Try again in a moment.");
   const raw: unknown = await response.json();
   if (!isObject(raw)) throw new Error("We couldn't read the answer. Try again in a moment.");
-  const state = raw.state === 'registered' || raw.state === 'withdrawn' || raw.state === 'flagged' ? raw.state : 'not_registered';
+  const state = QR_STATES.find((known) => known === raw.state) ?? 'not_registered';
   return {
     state,
     serial: text(raw.serial) || undefined,

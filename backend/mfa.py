@@ -105,21 +105,41 @@ def _godmode_last_step(set_to: Optional[int] = None) -> int:
 
 # ── Enrolment ─────────────────────────────────────────────────────────────
 
-def begin_enrolment(account: dict) -> dict:
-    """A new secret for the account, kept pending until a code from it is confirmed."""
+def _qr_rows(text: str) -> list[str]:
+    """A QR carrying `text`, as rows of 1 (dark) and 0 (light). Worked out here and drawn by the
+    dashboard, so the secret is never sent to an outside QR service."""
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+
+    qr = QrCodeWidget(text, barLevel="M", barBorder=0).qr
+    qr.make()
+    count = qr.getModuleCount()
+    return ["".join("1" if qr.isDark(row, col) else "0" for col in range(count)) for row in range(count)]
+
+
+def begin_enrolment(account: dict, session: Optional[str] = None) -> dict:
+    """A secret for the account, kept pending until a code from it is confirmed.
+
+    Asked again in the same signed-in `session`, the waiting secret is handed back: phones reload the page
+    when the person returns from the authenticator app, and a new one each time made the key they had just
+    added useless. Another session gets a new one, so nobody finishes a setup that someone else began."""
     if account.get("role") == "godmode":
         raise HTTPException(400, "Godmode's code is set in the server's environment settings")
-    stored = get_db().accounts.find_one({"id": account["id"]}, {"_id": 0, "totp_enrolled": 1}) or {}
+    stored = get_db().accounts.find_one({"id": account["id"]}, {
+        "_id": 0, "totp_enrolled": 1, "totp_pending_enc": 1, "totp_pending_session": 1, "brand_id": 1}) or {}
     if stored.get("totp_enrolled"):
         # Setting up again asked for no current code: a stolen session could replace the owner's
         # authenticator, pass every step-up check and lock the owner out. A lost phone goes
         # through an admin's reset (mfa.reset), which also ends the account's sessions.
         raise HTTPException(409, "An authenticator is already set up. Ask an admin to reset it if the phone is lost.")
-    secret = pyotp.random_base32()
-    get_db().accounts.update_one({"id": account["id"]}, {"$set": {
-        "totp_pending_enc": crypto.encrypt(account.get("brand_id"), secret)}})
+    waiting = stored.get("totp_pending_enc") if session and stored.get("totp_pending_session") == session else None
+    if waiting:
+        secret = crypto.decrypt(stored.get("brand_id"), waiting)
+    else:
+        secret = pyotp.random_base32()
+        get_db().accounts.update_one({"id": account["id"]}, {"$set": {
+            "totp_pending_enc": crypto.encrypt(stored.get("brand_id"), secret), "totp_pending_session": session}})
     uri = pyotp.TOTP(secret, interval=_PERIOD).provisioning_uri(name=account["username"], issuer_name=config.MFA_ISSUER)
-    return {"secret": secret, "otpauth_uri": uri}
+    return {"secret": secret, "otpauth_uri": uri, "qr": _qr_rows(uri)}
 
 
 def confirm_enrolment(account: dict, code: str) -> bool:
@@ -132,14 +152,15 @@ def confirm_enrolment(account: dict, code: str) -> bool:
     get_db().accounts.update_one({"id": account["id"]}, {
         "$set": {"totp_secret_enc": crypto.encrypt(stored.get("brand_id"), secret), "totp_enrolled": True,
                  "totp_enrolled_at": datetime.utcnow()},
-        "$unset": {"totp_pending_enc": ""}})
+        "$unset": {"totp_pending_enc": "", "totp_pending_session": ""}})
     return True
 
 
 def reset(account_id: int) -> None:
     """Remove an account's authenticator (a lost phone). The person enrols again at next sign-in."""
     get_db().accounts.update_one({"id": account_id}, {
-        "$set": {"totp_enrolled": False}, "$unset": {"totp_secret_enc": "", "totp_pending_enc": "", "totp_last_step": ""}})
+        "$set": {"totp_enrolled": False},
+        "$unset": {"totp_secret_enc": "", "totp_pending_enc": "", "totp_pending_session": "", "totp_last_step": ""}})
     get_db().sessions.delete_many({"account_id": account_id})
 
 

@@ -1,4 +1,5 @@
-import { formatDateTime, formatNumber } from '../lib/format';
+import { formatDateTime, formatNumber, plural } from '../lib/format';
+import { isFinished, printsItself } from '../lib/jobs';
 import type { Declaration, JobCounts, JobStatus, Outcome, PrintJob } from '../lib/types';
 import { Chip, Empty, type Tone } from './ui';
 
@@ -18,9 +19,14 @@ const STATUS_TONES: Record<JobStatus, Tone> = {
   closed: 'ok',
 };
 
-export function StatusChip({ job }: { job: Pick<PrintJob, 'status' | 'legacy' | 'needs_attention'> }) {
+type ChipJob = Pick<PrintJob, 'status' | 'legacy' | 'needs_attention' | 'vendor_id' | 'counts'> & Partial<Pick<PrintJob, 'downloads' | 'declarations'>>;
+
+/** `reader` is who looks at it: "Waiting for vendor" tells a vendor nothing, so for them it says what to do. */
+export function StatusChip({ job, reader }: { job: ChipJob; reader?: 'vendor' }) {
   if (job.status === 'closed' && job.needs_attention) return <Chip tone="bad">Closed · needs attention</Chip>;
-  return <Chip tone={STATUS_TONES[job.status] ?? 'neutral'}>{STATUS_LABELS[job.status] ?? job.status}</Chip>;
+  if (printsItself(job)) return isFinished(job) ? <Chip tone="ok">All declared</Chip> : <Chip tone="warn">Printing yourself</Chip>;
+  const label = reader === 'vendor' && job.status === 'offered' ? 'Offered to you' : (STATUS_LABELS[job.status] ?? job.status);
+  return <Chip tone={STATUS_TONES[job.status] ?? 'neutral'}>{label}</Chip>;
 }
 
 export const OUTCOME_LABELS: Record<Outcome | 'unaccounted', string> = {
@@ -56,12 +62,12 @@ export function CountTiles({ counts, closed }: { counts: JobCounts; closed: bool
         <div className="kpi">
           <span className="k">Printed OK</span>
           <span className="v">{formatNumber(counts.printed_ok)}</span>
-          <span className="d">live once scanned</span>
+          <span className="d">work when scanned</span>
         </div>
         <div className="kpi">
           <span className="k">Pending</span>
           <span className="v">{formatNumber(counts.pending)}</span>
-          <span className="d">{closed ? 'none left' : 'not declared yet'}</span>
+          <span className="d">{closed || counts.pending === 0 ? 'none left' : 'not declared yet'}</span>
         </div>
         <div className="kpi">
           <span className="k">Rejected / voided</span>
@@ -97,30 +103,32 @@ export function DeclarationLog({ declarations }: { declarations: Declaration[] }
         <Empty>Nothing declared yet.</Empty>
       ) : (
         <div className="scroll">
-          <table>
+          <table className="cards">
             <thead>
               <tr>
                 <th>When</th>
-                <th>Who</th>
                 <th>Outcome</th>
                 <th>Serials</th>
-                <th>Units</th>
-                <th>Reason / reference</th>
+                <th>Reason</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((d) => (
                 <tr key={d.id}>
-                  <td>{formatDateTime(d.at)}</td>
-                  <td className="mono">{d.by}</td>
-                  <td>
+                  <td data-label="When">
+                    {formatDateTime(d.at)}
+                    <div className="small muted">by {d.by}</div>
+                  </td>
+                  <td data-label="Outcome">
                     <Chip tone={d.outcome === 'printed_ok' ? 'ok' : d.outcome === 'unused_returned' ? 'neutral' : 'bad'}>{OUTCOME_LABELS[d.outcome]}</Chip>
                   </td>
-                  <td className="mono">
-                    {d.from_serial} → {d.to_serial}
+                  <td data-label="Serials" style={{ whiteSpace: 'normal' }}>
+                    <span className="mono">
+                      <span style={{ whiteSpace: 'nowrap' }}>{d.from_serial} →</span> <span style={{ whiteSpace: 'nowrap' }}>{d.to_serial}</span>
+                    </span>
+                    <div className="small muted">{plural(d.units, 'label')}</div>
                   </td>
-                  <td className="num">{formatNumber(d.units)}</td>
-                  <td className="wrap">{[d.reason, d.reference].filter(Boolean).join(' · ') || '—'}</td>
+                  <td className="wrap narrow" data-label="Reason">{[d.reason, d.reference].filter(Boolean).join(' · ') || '—'}</td>
                 </tr>
               ))}
             </tbody>

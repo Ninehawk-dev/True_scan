@@ -9,6 +9,7 @@ import io
 import os
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from typing import Iterable, Optional
 
 from pypdf import PageObject, PdfReader, PdfWriter, Transformation
@@ -269,16 +270,25 @@ def short_link() -> str:
     return link
 
 
-def draw_corner_qr(c: rl_canvas.Canvas, left_pt: float, bottom_pt: float, size_mm: float) -> None:
-    """The small QR in the corner of a code drawn with its bottom-left corner at (left_pt, bottom_pt).
-    Drawn in the code's own frame, so it turns with it."""
+@lru_cache(maxsize=4)
+def _corner_rows(link: str) -> tuple:
+    """The corner QR's rows of dark (True) and light squares. Every label carries the same link, so they are
+    worked out once and not for each label."""
     from reportlab.graphics.barcode.qr import QrCodeWidget
 
-    qr = QrCodeWidget(short_link(), barLevel="M", barBorder=0).qr
+    qr = QrCodeWidget(link, barLevel="M", barBorder=0).qr
     qr.make()
     count = qr.getModuleCount()
     if count != CORNER_MODULES:
         raise ValueError("The short scanner link doesn't fit the corner QR")
+    return tuple(tuple(bool(qr.isDark(row, col)) for col in range(count)) for row in range(count))
+
+
+def draw_corner_qr(c: rl_canvas.Canvas, left_pt: float, bottom_pt: float, size_mm: float) -> None:
+    """The small QR in the corner of a code drawn with its bottom-left corner at (left_pt, bottom_pt).
+    Drawn in the code's own frame, so it turns with it."""
+    rows = _corner_rows(short_link())
+    count = len(rows)
     left, bottom, side = _corner_box(size_mm)
     module = side / (count + 2)
     x0 = left_pt + left * mm
@@ -291,7 +301,7 @@ def draw_corner_qr(c: rl_canvas.Canvas, left_pt: float, bottom_pt: float, size_m
         y = y0 + (count - row) * module * mm
         start = None
         for col in range(count + 1):
-            dark = col < count and qr.isDark(row, col)
+            dark = col < count and rows[row][col]
             if dark and start is None:
                 start = col
             elif not dark and start is not None:
@@ -375,22 +385,30 @@ def draw_qr(c: rl_canvas.Canvas, token: str, left_pt: float, bottom_pt: float, s
     draw_qr_text(c, qr_text(token, base), left_pt, bottom_pt, size_mm)
 
 
-def draw_qr_text(c: rl_canvas.Canvas, text: str, left_pt: float, bottom_pt: float, size_mm: float) -> None:
-    """A QR carrying `text` in a white square, `size_mm` across including its quiet zone."""
-    from reportlab.graphics import renderPDF
+@lru_cache(maxsize=4)
+def _qr_drawing(text: str, size_pt: float):
+    """The QR for `text`, ready to draw. The link to the scanner is the same on every label of a run, so its QR is
+    worked out once: that is the slow part, and a run of 100 labels with a QR took over a minute."""
     from reportlab.graphics.barcode.qr import QrCodeWidget
     from reportlab.graphics.shapes import Drawing
     from reportlab.lib.colors import CMYKColor
+
+    widget = QrCodeWidget(text, barLevel="M", barBorder=4, barFillColor=CMYKColor(0, 0, 0, 1))
+    x0, y0, x1, y1 = widget.getBounds()
+    drawing = Drawing(size_pt, size_pt, transform=[size_pt / (x1 - x0), 0, 0, size_pt / (y1 - y0), 0, 0])
+    drawing.add(widget.draw())
+    return drawing
+
+
+def draw_qr_text(c: rl_canvas.Canvas, text: str, left_pt: float, bottom_pt: float, size_mm: float) -> None:
+    """A QR carrying `text` in a white square, `size_mm` across including its quiet zone."""
+    from reportlab.graphics import renderPDF
 
     size_pt = size_mm * mm
     c.saveState()
     c.setFillColorCMYK(0, 0, 0, 0)   # paper white under the code, so it reads on any artwork
     c.rect(left_pt, bottom_pt, size_pt, size_pt, stroke=0, fill=1)
-    widget = QrCodeWidget(text, barLevel="M", barBorder=4, barFillColor=CMYKColor(0, 0, 0, 1))
-    x0, y0, x1, y1 = widget.getBounds()
-    drawing = Drawing(size_pt, size_pt, transform=[size_pt / (x1 - x0), 0, 0, size_pt / (y1 - y0), 0, 0])
-    drawing.add(widget)
-    renderPDF.draw(drawing, c, left_pt, bottom_pt)
+    renderPDF.draw(_qr_drawing(text, size_pt), c, left_pt, bottom_pt)
     c.restoreState()
 
 

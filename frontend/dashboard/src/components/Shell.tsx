@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BadgeCheck,
@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useSession } from '../lib/session';
 import type { Permission } from '../lib/types';
+import { leaveSafely } from '../lib/unsaved';
 import { Clock, UserMenu, WorkspacePill } from './TopBar';
 import { BrandMark } from './ui';
 
@@ -43,7 +44,7 @@ export const BRAND_LINKS: BrandLink[] = [
   { to: '/brand/scans', label: 'Scans', group: 'Monitor', permission: 'scans' },
   { to: '/brand/alerts', label: 'Alerts & reports', group: 'Monitor', permission: 'scans' },
   { to: '/brand/products', label: 'Products & labels', group: 'Labels', permission: 'labels' },
-  { to: '/brand/bulk', label: 'Bulk labels & artwork', group: 'Labels', permission: 'labels' },
+  { to: '/brand/bulk', label: 'Print jobs & artwork', group: 'Labels', permission: 'labels' },
   { to: '/brand/recalls', label: 'Recalls', group: 'Labels', permission: 'labels' },
   { to: '/brand/warranties', label: 'Warranties', group: 'Customers', permission: 'warranties' },
   { to: '/brand/offers', label: 'Offers & ads', group: 'Customers', permission: 'offers' },
@@ -127,6 +128,17 @@ export default function Shell() {
   const { account, viewBrand, setViewBrand, signOut, can, isBrandAdmin, isVendor, isVendorAdmin } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
+  const side = useRef<HTMLElement>(null);
+  // On a phone the menu is one row that scrolls sideways: bring the chosen page into it.
+  useEffect(() => {
+    const bar = side.current;
+    const chosen = bar?.querySelector<HTMLElement>('a[aria-current="page"]');
+    if (!bar || !chosen) return;
+    if (bar.scrollWidth > bar.clientWidth) bar.scrollLeft = chosen.offsetLeft - (bar.clientWidth - chosen.offsetWidth) / 2;
+    // And on a low screen the long platform menu scrolls down to it.
+    const below = chosen.offsetTop + chosen.offsetHeight - (bar.scrollTop + bar.clientHeight);
+    if (bar.scrollHeight > bar.clientHeight && (below > 0 || chosen.offsetTop < bar.scrollTop)) bar.scrollTop = chosen.offsetTop - bar.clientHeight / 2;
+  }, [location.pathname]);
   if (!account) return null;
   const role = account.role;
   const brandLinks = BRAND_LINKS.filter((link) => (link.adminOnly ? isBrandAdmin : link.permission ? can(link.permission) : true));
@@ -134,22 +146,24 @@ export default function Shell() {
 
   /** The page you are on, named the way the sidebar names it. */
   const here = (links: { to: string; label: string }[]) => links.find((l) => location.pathname.startsWith(l.to))?.label;
+  // The address decides, not whether a brand happens to be open: platform pages stay platform pages.
+  const inBrand = location.pathname.startsWith('/brand');
   const crumbs =
-    role === 'godmode' && !viewBrand
+    role === 'godmode' && !inBrand
       ? godmodeCrumbs(location.pathname)
       : [
           isVendor ? 'Printing vendor' : 'Brand workspace',
           location.pathname === '/change-password' ? 'Change password' : (here(isVendor ? vendorLinks : brandLinks) ?? 'Home'),
         ];
 
-  const leave = async () => {
-    await signOut();
-    navigate('/sign-in', { replace: true });
-  };
+  const leave = () =>
+    leaveSafely(() => {
+      void signOut().then(() => navigate('/sign-in', { replace: true }));
+    });
 
   return (
     <div className="app">
-      <nav className="side" aria-label="Dashboard sections">
+      <nav className="side" aria-label="Dashboard sections" ref={side}>
         <div className="logo">
           <BrandMark />
           <span className="wordmark">
@@ -176,7 +190,7 @@ export default function Shell() {
             <Item to="/godmode/tools">Admin tools</Item>
           </>
         ) : null}
-        {!isVendor && (role !== 'godmode' || viewBrand) ? (
+        {!isVendor && (role !== 'godmode' || (viewBrand && inBrand)) ? (
           <>
             {role === 'godmode' ? <div className="group">{viewBrand?.name}</div> : null}
             {brandLinks.map((link, i) => (
@@ -200,7 +214,7 @@ export default function Shell() {
         <div className="spacer" />
         <div className="sep" />
         {role !== 'godmode' ? <Item to="/change-password">Change password</Item> : null}
-        <button type="button" onClick={() => void leave()}>
+        <button type="button" onClick={leave}>
           <LogOut size={18} />
           Sign out
         </button>
@@ -218,11 +232,11 @@ export default function Shell() {
           <div className="top-right">
             <WorkspacePill />
             <Clock />
-            <UserMenu onSignOut={() => void leave()} />
+            <UserMenu onSignOut={leave} />
           </div>
         </header>
         <main className="main" id="main">
-          {role === 'godmode' && viewBrand ? (
+          {role === 'godmode' && viewBrand && inBrand ? (
             <div className="banner">
               <span>
                 Viewing <b>{viewBrand.name}</b> as Godmode. Changes here act on this brand's real data.
@@ -230,10 +244,12 @@ export default function Shell() {
               <button
                 type="button"
                 className="btn small"
-                onClick={() => {
-                  setViewBrand(null);
-                  navigate('/godmode');
-                }}
+                onClick={() =>
+                  leaveSafely(() => {
+                    setViewBrand(null);
+                    navigate('/godmode/brands');
+                  })
+                }
               >
                 Back to all brands
               </button>

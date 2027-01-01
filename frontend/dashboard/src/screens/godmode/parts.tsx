@@ -40,8 +40,8 @@ function access(a: ToolAccount): string {
   return a.permissions.length ? a.permissions.map((p) => PERMISSION_SHORT[p]).join(' · ') : 'Nothing yet';
 }
 
-function AddAdmin({ kind, id, name, onAdded }: { kind: 'brand' | 'vendor'; id: number; name: string; onAdded(): void }) {
-  const [open, setOpen] = useState(false);
+function AddAdmin({ kind, id, name, startOpen, onAdded }: { kind: 'brand' | 'vendor'; id: number; name: string; startOpen: boolean; onAdded(): void }) {
+  const [open, setOpen] = useState(startOpen);
   const [form, setForm] = useState({ username: '', name: '', password: temporaryPassword() });
   const [secret, setSecret] = useState<{ username: string; password: string } | null>(null);
   const action = useAction();
@@ -69,7 +69,7 @@ function AddAdmin({ kind, id, name, onAdded }: { kind: 'brand' | 'vendor'; id: n
           <div className="inline">
             <div className="field">
               <label htmlFor="new-admin-user">Username or email</label>
-              <input id="new-admin-user" autoCapitalize="none" spellCheck={false} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+              <input id="new-admin-user" autoFocus autoCapitalize="none" spellCheck={false} value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
             </div>
             <div className="field">
               <label htmlFor="new-admin-name">Name</label>
@@ -111,7 +111,7 @@ function AddAdmin({ kind, id, name, onAdded }: { kind: 'brand' | 'vendor'; id: n
 }
 
 /** The people of one brand or vendor, with Godmode's account tools on every row. */
-export function TeamPanel({ kind, orgId, orgName, team, reload }: { kind: 'brand' | 'vendor'; orgId: number; orgName: string; team: ToolAccount[]; reload(): void }) {
+export function TeamPanel({ kind, orgId, orgName, orgStatus, team, reload }: { kind: 'brand' | 'vendor'; orgId: number; orgName: string; orgStatus?: OrgStatus; team: ToolAccount[]; reload(): void }) {
   const tools = useAccountTools(reload);
   const activeAdmins = team.filter((a) => (a.role === 'brand_admin' || a.role === 'vendor_admin') && a.status !== 'suspended').length;
   return (
@@ -164,7 +164,7 @@ export function TeamPanel({ kind, orgId, orgName, team, reload }: { kind: 'brand
                   </td>
                   <td>{formatDate(a.created_at)}</td>
                   <td>
-                    <RowMenu label={`Actions for ${a.username}`} items={tools.itemsFor(a)} />
+                    <RowMenu label={`Actions for ${a.username}`} items={tools.itemsFor({ ...a, org_status: orgStatus, org_name: orgName })} />
                   </td>
                 </tr>
               ))}
@@ -172,7 +172,7 @@ export function TeamPanel({ kind, orgId, orgName, team, reload }: { kind: 'brand
           </table>
         )}
       </section>
-      <AddAdmin kind={kind} id={orgId} name={orgName} onAdded={reload} />
+      <AddAdmin kind={kind} id={orgId} name={orgName} startOpen={activeAdmins === 0} onAdded={reload} />
     </>
   );
 }
@@ -198,7 +198,7 @@ export function JobsTable({ jobs, showBrand = true, showVendor = true, empty }: 
         <tbody>
           {jobs.map((j) => (
             <tr key={j.id}>
-              <td>
+              <td className="wrap">
                 <b>{j.name}</b>
                 <div className="small muted">{plural(j.quantity, 'label')}</div>
               </td>
@@ -208,7 +208,7 @@ export function JobsTable({ jobs, showBrand = true, showVendor = true, empty }: 
                 <StatusChip job={j} />
                 {j.overdue ? (
                   <div>
-                    <Chip tone="warn">Overdue</Chip>
+                    <Chip tone="bad">Past due</Chip>
                   </div>
                 ) : null}
               </td>

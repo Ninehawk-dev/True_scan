@@ -63,7 +63,8 @@ function readPosition(): Promise<LocationReading> {
       if (settled) return;
       settled = true;
       clearTimeout(backstop);
-      if (reading.status === 'shared') answered = 'shared';
+      // An answer that comes after the shopper went on without location does not undo that choice.
+      if (reading.status === 'shared' && answered !== 'skipped') answered = 'shared';
       else if (reading.status === 'declined') forgetLocationAnswer('shared');
       resolve(reading);
     };
@@ -88,6 +89,7 @@ let pendingFix: Promise<LocationReading> | null = null;
 
 /** Start getting a position now (this is what makes the browser ask), so it is ready when the photo uploads. */
 export function startLocationFix(): Promise<LocationReading> {
+  forgetLocationAnswer('skipped');
   pendingFix = readPosition();
   return pendingFix;
 }

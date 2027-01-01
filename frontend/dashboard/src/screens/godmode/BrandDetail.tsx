@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import ScanChart from '../../components/ScanChart';
 import Tabs, { TabPanel } from '../../components/Tabs';
 import { Chip, DetailHeader, Empty, ErrorNote, Loading } from '../../components/ui';
@@ -17,7 +17,8 @@ export default function BrandDetail() {
   const { id } = useParams();
   const brandId = Number(id);
   const record = useLoad((signal) => request<BrandRecord>('GET', `/api/godmode/brands/${brandId}`, { signal }), [brandId]);
-  const [tab, setTab] = useState<Tab>('summary');
+  const wanted = useSearchParams()[0].get('tab');
+  const [tab, setTab] = useState<Tab>(['team', 'vendors', 'jobs', 'activity'].includes(wanted ?? '') ? (wanted as Tab) : 'summary');
   const openBrand = useOpenBrand();
   const data = record.data;
   const actions = useOrgActions({
@@ -32,7 +33,7 @@ export default function BrandDetail() {
     return (
       <>
         <DetailHeader back="All brands" backTo="/godmode/brands" title="Brand" />
-        <ErrorNote message={record.error} onRetry={record.reload} />
+        {Number.isInteger(brandId) ? <ErrorNote message={record.error} onRetry={record.reload} /> : <ErrorNote message="Brand not found" />}
       </>
     );
   }
@@ -117,20 +118,20 @@ export default function BrandDetail() {
       ) : null}
       {tab === 'team' ? (
         <TabPanel id="team">
-          <TeamPanel kind="brand" orgId={brand.id} orgName={brand.name} team={team} reload={record.reload} />
+          <TeamPanel kind="brand" orgId={brand.id} orgName={brand.name} orgStatus={brand.status} team={team} reload={record.reload} />
         </TabPanel>
       ) : null}
       {tab === 'vendors' ? (
         <TabPanel id="vendors">
           <section className="panel scroll" aria-label="Printing vendors">
             {vendors.length === 0 ? (
-              <Empty>This brand hasn't engaged a printing vendor yet. Its admin does that under Printing vendors.</Empty>
+              <Empty>This brand doesn't work with a printing vendor yet. Its admin can choose one, or you can.</Empty>
             ) : (
               <table>
                 <thead>
                   <tr>
                     <th>Vendor</th>
-                    <th>Engagement</th>
+                    <th>Working together</th>
                     <th>Since</th>
                     <th>Jobs for this brand</th>
                   </tr>
@@ -151,6 +152,11 @@ export default function BrandDetail() {
                 </tbody>
               </table>
             )}
+            <div className="actions" style={{ marginTop: 10 }}>
+              <button type="button" className="btn" onClick={() => void openBrand({ id: brand.id, name: brand.name }, '/brand/vendors')}>
+                Choose a printing vendor
+              </button>
+            </div>
           </section>
         </TabPanel>
       ) : null}

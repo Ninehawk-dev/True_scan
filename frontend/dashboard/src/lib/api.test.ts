@@ -22,7 +22,7 @@ describe('detailMessage', () => {
       { loc: ['body', 'product', 'description'], msg: 'Field required' },
       { loc: ['body', 'product', 'batch_no'], msg: 'Field required' },
     ];
-    expect(detailMessage(detail, 'x')).toBe('Description: Field required · Batch number: Field required');
+    expect(detailMessage(detail, 'x')).toBe('Description is missing. · Batch number is missing.');
   });
 });
 

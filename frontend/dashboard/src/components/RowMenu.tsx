@@ -1,5 +1,5 @@
 import { MoreHorizontal } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 export interface MenuItem {
   label: string;
@@ -18,6 +18,11 @@ export default function RowMenu({ label, items }: { label: string; items: MenuIt
   const box = useRef<HTMLDivElement>(null);
   const open = at !== null;
 
+  // With the keyboard: the list takes the cursor when it opens, and the arrows move through it.
+  useEffect(() => {
+    if (open) box.current?.querySelector<HTMLElement>('.menu button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => {
@@ -34,6 +39,26 @@ export default function RowMenu({ label, items }: { label: string; items: MenuIt
     };
   }, [open]);
 
+  /** Back to the "⋯" button, so the keyboard carries on from the row it was on. */
+  function close() {
+    setAt(null);
+    box.current?.querySelector<HTMLElement>('button')?.focus();
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (!open) return;
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      close();
+      return;
+    }
+    const move = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+    if (!move) return;
+    event.preventDefault();
+    const rows = Array.from(box.current?.querySelectorAll<HTMLElement>('.menu button:not(:disabled)') ?? []);
+    rows[(rows.indexOf(document.activeElement as HTMLElement) + move + rows.length) % rows.length]?.focus();
+  }
+
   function toggle(button: HTMLButtonElement) {
     if (open) return setAt(null);
     const r = button.getBoundingClientRect();
@@ -45,7 +70,7 @@ export default function RowMenu({ label, items }: { label: string; items: MenuIt
 
   if (items.length === 0) return null;
   return (
-    <div className="row-menu" ref={box} onKeyDown={(e) => e.key === 'Escape' && setAt(null)} onClick={(e) => e.stopPropagation()}>
+    <div className="row-menu" ref={box} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}>
       <button type="button" className="btn small icon" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={(e) => toggle(e.currentTarget)}>
         <MoreHorizontal size={16} />
       </button>
@@ -60,7 +85,8 @@ export default function RowMenu({ label, items }: { label: string; items: MenuIt
               disabled={item.disabled}
               title={item.note}
               onClick={() => {
-                setAt(null);
+                // The cursor goes back to the row first, so a pop-up opened from here returns it there when it closes.
+                close();
                 item.onSelect();
               }}
             >

@@ -5,6 +5,8 @@ import { Button } from '../components/ui/Button';
 import { INPUT_CLASS, LABEL_CLASS, SECTION_LABEL_CLASS } from '../components/ui/classes';
 import { Placeholder } from '../components/ui/Placeholder';
 import { LocationConsent } from '../features/LocationConsent';
+import { RetakeNote } from '../features/RetakeNote';
+import { SecureCodePicture } from '../features/SecureCodePicture';
 import { TopBar } from '../components/ui/TopBar';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useLocationConsent } from '../hooks/useLocationConsent';
@@ -16,6 +18,7 @@ import { normalizeCode } from '../lib/code';
 import { cx } from '../lib/cx';
 import { prepareLabelPhoto } from '../lib/labelCrop';
 import { startLocationFix } from '../lib/location';
+import { lastRetake } from '../lib/retakes';
 import { demoCodes } from '../services/verificationService';
 
 export function ManualCode() {
@@ -30,6 +33,8 @@ export function ManualCode() {
   const hintId = useId();
   const errorId = useId();
   const consent = useLocationConsent();
+  /** The last upload of this scan was sent back: what to change is said where the next one is chosen. */
+  const [retake] = useState(lastRetake);
 
   /** An uploaded photo is found, judged and cut like one from the camera. */
   const upload = async (file: File) => {
@@ -40,7 +45,7 @@ export function ManualCode() {
       return;
     }
     noteCapture('path=upload');
-    setPendingCapture(prepared.photo);
+    setPendingCapture(prepared.photo, 'upload');
     if (!consent.skipped) void startLocationFix();
     navigate(`/verify/${PHOTO_CODE}`);
   };
@@ -87,14 +92,19 @@ export function ManualCode() {
       <>
         <TopBar title="Upload a photo" />
         <div className="flex-1 px-[18px] pb-3 pt-[18px]">
-          <p className="mb-4 text-[0.8rem] text-muted">
-            SecureCode labels don't have a code to type in: the check reads the printed pattern itself. Upload a clear,
-            close photo of the SecureCode instead.
-          </p>
-          <Placeholder caption="Where to find the SecureCode (illustration)" className="mb-4 h-[110px]" />
+          {retake && <RetakeNote hint={retake} />}
+          <div className="mb-4 flex items-center gap-4 rounded-xl border border-line bg-fill-2 p-3">
+            <SecureCodePicture
+              label="Example of a SecureCode: a wide coloured block, a tall coloured block and a grey square, printed together"
+              className="h-[96px] w-[96px] flex-none"
+            />
+            <p className="text-[0.8rem]">
+              Choose a clear, close photo of the SecureCode. It looks like this. Keep all of it in the picture.
+            </p>
+          </div>
           <label className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brass px-4 py-3.5 text-[0.95rem] font-semibold text-brass-ink focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink hover:brightness-95">
             <ImageUp size={18} aria-hidden="true" />
-            Choose a photo
+            {retake ? 'Choose another photo' : 'Choose a photo'}
             <input
               type="file"
               accept="image/*"

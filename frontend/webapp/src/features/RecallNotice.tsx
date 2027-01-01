@@ -48,7 +48,7 @@ export function RecallNotice({ recall }: { recall: Recall }) {
 export function RecallCheckFailed({ onRetry }: { onRetry: () => void }) {
   return (
     <p className="mx-[18px] mt-2 rounded-xl border border-line bg-fill-2 px-3 py-2 text-[0.75rem]">
-      Couldn't check for safety notices on this batch.{' '}
+      Couldn't check for safety notices on this pack.{' '}
       <button type="button" className="font-semibold underline" onClick={onRetry}>
         Try again
       </button>

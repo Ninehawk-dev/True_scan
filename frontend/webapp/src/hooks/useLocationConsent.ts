@@ -19,6 +19,8 @@ export function useLocationConsent() {
   const [failure, setFailure] = useState<ConsentFailure | null>(null);
   const [skipped, setSkipped] = useState(false);
   const alive = useRef(true);
+  /** Counts the questions asked, so an answer that comes after a skip changes nothing on the screen. */
+  const asked = useRef(0);
 
   useEffect(() => {
     alive.current = true;
@@ -28,15 +30,17 @@ export function useLocationConsent() {
   }, []);
 
   const skip = useCallback(() => {
+    asked.current += 1;
     skipLocation();
     setSkipped(true);
     setState('ready');
   }, []);
 
   const attempt = useCallback(async () => {
+    const question = (asked.current += 1);
     setState('waiting');
     const reading = await startLocationFix();
-    if (!alive.current) return;
+    if (!alive.current || question !== asked.current) return;
     if (reading.status === 'shared') {
       setFailure(null);
       setSkipped(false);

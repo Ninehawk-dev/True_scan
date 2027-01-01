@@ -98,7 +98,7 @@ def check(pattern_id: int) -> Optional[str]:
         {"$set": {"status": codes.FLAGGED, "flagged_at": datetime.utcnow(), "flag_reasons": reasons,
                   "status_before_flag": status}})
     if changed.modified_count:
-        audit.record(None, "label.flag", f"pattern:{pattern_id}", before={"status": status},
+        audit.record(None, "label.flag", f"brand:{label.get('brand_id')}/pattern:{pattern_id}", before={"status": status},
                      after={"status": codes.FLAGGED, "reasons": reasons},
                      actor={**_SYSTEM, "brand_id": label.get("brand_id")})
         return codes.FLAGGED

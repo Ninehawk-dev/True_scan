@@ -169,3 +169,60 @@ def test_a_photo_with_no_label_keeps_its_light_and_sharpness(world, db, tmp_path
     assert r.json()["reason"] == "label_not_found"
     row = db.scan_attempts.find_one({"session_id": "sess_no_label_0001"})
     assert row["measures"]["photo_brightness"] < 20 and row["measures"]["photo_px"] == 800
+
+
+def _alert(world, admin, row):
+    return next((a for a in world.client.get("/api/brand/alerts", headers=admin).json() if a["pattern_id"] == row["id"]), None)
+
+
+def test_scans_refused_because_of_a_block_raise_no_alert_of_their_own(world, db):
+    row, _, admin = _label(world, db)
+    url = f"/api/brand/labels/{row['id']}/action"
+    assert world.client.post(url, headers=admin, json={"action": "block"}).status_code == 200
+    for _ in range(4):
+        _scan(db, row, scan_result.WITHDRAWN, "withdrawn")
+    alert = _alert(world, admin, row)
+    assert alert["reasons"] == ["Blocked from the dashboard"] and alert["failed"] == 0
+    assert alert["status"] == "closed"                                  # the brand did it: nothing waits for them
+    assert world.client.post(url, headers=admin, json={"action": "unblock"}).status_code == 200
+    assert _alert(world, admin, row) is None
+
+
+def test_a_label_switched_off_at_the_printer_that_is_scanned_again_and_again_is_an_alert(world, db):
+    row, _, admin = _label(world, db)
+    db.patterns.update_one({"id": row["id"]}, {"$set": {"status": codes.REJECTED}})
+    for _ in range(3):
+        _scan(db, row, scan_result.WITHDRAWN, "withdrawn")
+    alert = _alert(world, admin, row)
+    assert alert["failed"] == 3 and alert["status"] == "new" and alert["label_status"] == "withdrawn"
+
+
+def test_the_flag_in_the_audit_log_names_its_brand(world, db):
+    row, seed, _ = _label(world, db)
+    _post(world, [_scored(seed)], session="sess_original_0001")
+    _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000001")
+    flag = next(e for e in audit.recent(20) if e["action"] == "label.flag")
+    assert flag["target"] == f"brand:{row['brand_id']}/pattern:{row['id']}"
+
+
+def test_a_recalled_label_is_not_shown_to_the_brand_as_answered_normally(world, db):
+    row, _, admin = _label(world, db)
+    now = datetime.utcnow()
+    for hours in (20, 10, 1):
+        _scan(db, row, scan_result.NOT_CONFIRMED, "print_mismatch", at=now - timedelta(hours=hours))
+    serial = db.patterns.find_one({"id": row["id"]})["serial_number"]
+    scan = db.verifications.find_one({"pattern_id": row["id"]})["id"]
+
+    def told():
+        label = next(l for l in world.client.get("/api/brand/labels", headers=admin).json() if l["id"] == row["id"])
+        return [_alert(world, admin, row)["recalled"], label["recalled"],
+                world.client.get(f"/api/brand/scans/{scan}", headers=admin).json()["recalled"]]
+
+    assert told() == [False] * 3
+    made = world.client.post("/api/brand/recalls", headers=admin, json={
+        "severity": "safety", "scope": {"kind": "serials", "from_serial": serial, "to_serial": serial},
+        "reason": "Filled with the wrong product", "action": "return_refund"})
+    assert made.status_code == 200, made.text
+    assert told() == [True] * 3
+    world.client.patch(f"/api/brand/recalls/{made.json()['id']}", headers=admin, json={"status": "closed"})
+    assert told() == [False] * 3

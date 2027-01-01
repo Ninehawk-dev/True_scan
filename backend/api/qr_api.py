@@ -36,6 +36,8 @@ def _state(pattern: dict) -> str:
     status = pattern.get("status")
     if status in codes.DEACTIVATED:
         return "withdrawn"
+    if status in codes.PENDING:
+        return "not_active"      # the same answer the camera check gives until the printer declares it printed
     if status == codes.FLAGGED:
         return "flagged"
     return "registered"

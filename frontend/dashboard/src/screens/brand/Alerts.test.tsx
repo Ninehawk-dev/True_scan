@@ -94,4 +94,12 @@ describe('Flagged labels on the Alerts page', () => {
     expect(await screen.findByText('CM7-003')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Block|Clear flag/ })).not.toBeInTheDocument();
   });
+
+  it('says a recalled label is recalled, and leads to the recall instead of a second one', async () => {
+    renderAlerts(admin, { 'GET /api/brand/alerts': [{ ...flagged, label_status: 'active', recalled: true }] });
+    expect(await screen.findByText('Shoppers see your recall notice')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See the recall: CM7-003' })).toHaveAttribute('href', '/brand/recalls');
+    expect(screen.queryByText('In use')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Recall its batch|Recall this label/ })).not.toBeInTheDocument();
+  });
 });

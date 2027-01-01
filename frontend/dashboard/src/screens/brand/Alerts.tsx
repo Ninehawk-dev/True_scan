@@ -1,117 +1,76 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import ConfirmDialog from '../../components/ConfirmDialog';
+import { useEffect, useRef } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import LabelActions, { labelForShoppers } from '../../components/LabelActions';
+import ReportPhotos from '../../components/ReportPhotos';
+import StatusSelect, { statusLabel } from '../../components/StatusSelect';
 import { Chip, Empty, ErrorNote, Loading, PageHead, useToast } from '../../components/ui';
 import { errorText } from '../../lib/api';
-import { formatDateTime, formatNumber, formatShortDateTime } from '../../lib/format';
-import { useAction, useBrandApi, useLoad } from '../../lib/hooks';
+import { formatDate, formatDateTime, formatNumber, formatShortDateTime, issueLabel } from '../../lib/format';
+import { useBrandApi, useLoad } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
-import type { Alert, LabelAction, LabelStatus, Report, ReviewStatus } from '../../lib/types';
+import type { Alert, Report, ReviewStatus } from '../../lib/types';
 
-/** What shoppers are told about a label in each status. */
-const LABEL_STATUS: Record<LabelStatus, { label: string; tone: 'ok' | 'warn' | 'bad'; note: string }> = {
-  active: { label: 'In use', tone: 'ok', note: 'Shoppers see the normal answer' },
-  flagged: { label: 'Flagged', tone: 'warn', note: 'Shoppers see Registered with a copies warning, and no offer' },
-  blocked: { label: 'Blocked', tone: 'bad', note: 'Shoppers are told it was withdrawn' },
-};
-
-/** The actions each status allows, in the order they are offered. */
-const ACTIONS_FOR: Record<LabelStatus, LabelAction[]> = {
-  active: ['block'],
-  flagged: ['clear_flag', 'block'],
-  blocked: ['unblock'],
-};
-
-const ACTION_TEXT: Record<LabelAction, { button: string; title: string; body: string; done: string; danger?: boolean }> = {
-  block: {
-    button: 'Block',
-    title: 'Block this label?',
-    body: 'Every shopper who scans it from now on is told it was withdrawn, the original pack included. Do this when you are sure copies are out there. You can unblock it later.',
-    done: 'Label blocked',
-    danger: true,
-  },
-  unblock: {
-    button: 'Unblock',
-    title: 'Unblock this label?',
-    body: 'Shoppers get the normal answer again, as before the block.',
-    done: 'Label unblocked',
-  },
-  clear_flag: {
-    button: 'Clear flag',
-    title: 'Clear the flag on this label?',
-    body: 'Shoppers stop seeing the copies warning. The scans so far no longer count, so the label is flagged again only if new scans point at copies.',
-    done: 'Flag cleared',
-  },
-};
-
-const STATUSES: { value: ReviewStatus; label: string }[] = [
-  { value: 'new', label: 'New' },
-  { value: 'investigating', label: 'Investigating' },
-  { value: 'closed', label: 'Closed' },
-];
-
-function issueLabel(issue: string | null): string {
-  if (!issue) return '—';
-  const text = issue.replace(/[_-]+/g, ' ');
-  return text.charAt(0).toUpperCase() + text.slice(1);
+/** Closed ones go to the end when the list loads. A row you close now stays where it is until then. */
+function openFirst<T extends { status: ReviewStatus }>(rows: T[]): T[] {
+  return [...rows.filter((r) => r.status !== 'closed'), ...rows.filter((r) => r.status === 'closed')];
 }
 
-function StatusSelect({ id, value, label, onChange }: { id: string; value: ReviewStatus; label: string; onChange(value: ReviewStatus): void }) {
-  return (
-    <select id={id} aria-label={label} value={value} onChange={(e) => onChange(e.target.value as ReviewStatus)} className="btn small">
-      {STATUSES.map((s) => (
-        <option key={s.value} value={s.value}>
-          {s.label}
-        </option>
-      ))}
-    </select>
-  );
+const left = (rows: { status: ReviewStatus }[] | undefined) => {
+  const open = (rows ?? []).filter((r) => r.status !== 'closed').length;
+  return rows?.length ? (open ? `${formatNumber(open)} open of ${formatNumber(rows.length)}` : 'All closed') : '';
+};
+
+/** How often it failed and how far apart it was scanned, in one short line. */
+function scansLine(a: Alert): string {
+  const parts = [`${formatNumber(a.failed)} of ${formatNumber(a.scans)} scans did not match`];
+  if (a.spread_km) parts.push(`up to ${formatNumber(a.spread_km)} km apart`);
+  parts.push(`last scan ${formatShortDateTime(a.last_seen)}`);
+  return parts.join(' · ');
 }
 
 export default function Alerts() {
   const api = useBrandApi();
   const toast = useToast();
   const { isBrandAdmin } = useSession();
-  const alerts = useLoad((signal) => api.get<Alert[]>('/api/brand/alerts', undefined, signal), [api]);
-  const reports = useLoad((signal) => api.get<Report[]>('/api/brand/reports', undefined, signal), [api]);
-  const act = useAction();
-  const [pending, setPending] = useState<{ alert: Alert; action: LabelAction } | null>(null);
+  // The overview links to one label here, or to the reports.
+  const wanted = Number(useSearchParams()[0].get('label')) || null;
+  const toReports = useLocation().hash === '#reports';
+  const row = useRef<HTMLTableRowElement>(null);
+  const reportsPanel = useRef<HTMLElement>(null);
+  const alerts = useLoad(async (signal) => openFirst(await api.get<Alert[]>('/api/brand/alerts', undefined, signal)), [api]);
+  const reports = useLoad(async (signal) => openFirst(await api.get<Report[]>('/api/brand/reports', undefined, signal)), [api]);
 
-  function closeDialog() {
-    setPending(null);
-    act.setError(null);
-  }
+  const patchAlert = (id: number, changes: Partial<Alert>) => alerts.setData((list) => (list ?? []).map((a) => (a.pattern_id === id ? { ...a, ...changes } : a)));
+  const patchReport = (id: number, status: ReviewStatus) => reports.setData((list) => (list ?? []).map((r) => (r.id === id ? { ...r, status } : r)));
 
-  async function confirmAction() {
-    if (!pending) return;
-    const { alert, action } = pending;
-    const done = await act.run(() =>
-      api.post<{ pattern_id: number; label_status: LabelStatus }>(`/api/brand/labels/${alert.pattern_id}/action`, { action }),
-    );
-    if (!done) return; // failed: the dialog shows why
-    alerts.setData((list) => (list ?? []).map((a) => (a.pattern_id === alert.pattern_id ? { ...a, label_status: done.label_status } : a)));
-    closeDialog();
-    toast(ACTION_TEXT[action].done);
-  }
+  const ready = Boolean((alerts.data || alerts.error) && (reports.data || reports.error));
+  useEffect(() => {
+    const target = toReports ? reportsPanel.current : row.current;
+    if (!ready || !target) return;
+    target.scrollIntoView?.({ block: toReports ? 'start' : 'center' });
+    target.focus({ preventScroll: true });
+  }, [ready, toReports, wanted]);
+
+  const saveAlertStatus = (alert: Alert, status: ReviewStatus) => api.patch(`/api/brand/alerts/${alert.pattern_id}`, { status });
 
   async function setAlertStatus(alert: Alert, status: ReviewStatus) {
-    const previous = alert.status;
-    alerts.setData((list) => (list ?? []).map((a) => (a.pattern_id === alert.pattern_id ? { ...a, status } : a)));
+    patchAlert(alert.pattern_id, { status });
     try {
-      await api.patch(`/api/brand/alerts/${alert.pattern_id}`, { status });
+      await saveAlertStatus(alert, status);
+      toast(`${alert.serial ?? `Label ${alert.pattern_id}`}: ${statusLabel(status)}`);
     } catch (err) {
-      alerts.setData((list) => (list ?? []).map((a) => (a.pattern_id === alert.pattern_id ? { ...a, status: previous } : a)));
+      patchAlert(alert.pattern_id, { status: alert.status });
       toast(errorText(err));
     }
   }
 
   async function setReportStatus(report: Report, status: ReviewStatus) {
-    const previous = report.status;
-    reports.setData((list) => (list ?? []).map((r) => (r.id === report.id ? { ...r, status } : r)));
+    patchReport(report.id, status);
     try {
       await api.patch(`/api/brand/reports/${report.id}`, { status });
+      toast(`Report ${report.ref ?? report.id}: ${statusLabel(status)}`);
     } catch (err) {
-      reports.setData((list) => (list ?? []).map((r) => (r.id === report.id ? { ...r, status: previous } : r)));
+      patchReport(report.id, report.status);
       toast(errorText(err));
     }
   }
@@ -123,122 +82,127 @@ export default function Alerts() {
         <section className="panel scroll" aria-labelledby="alerts-title">
           <header>
             <h3 id="alerts-title">Possible copied labels</h3>
-            <span className="muted">
-              Listed at 3 failed scans within 24 h, or scans over 100 km apart within 6 h. A label is flagged for shoppers when it is answered
-              both Registered and Copy suspected, copies of it are suspected 3 times in 24 h, or it is scanned too far apart.
-            </span>
+            <span className="muted">{left(alerts.data)}</span>
           </header>
           {alerts.error ? <ErrorNote message={alerts.error} onRetry={alerts.reload} /> : null}
           {alerts.loading && !alerts.data ? <Loading /> : null}
-          {alerts.data && alerts.data.length === 0 ? <Empty>No labels are flagged right now.</Empty> : null}
+          {alerts.data && alerts.data.length === 0 ? <Empty>No label looks copied right now. A label is listed when several scans fail in a short time, or when it is scanned in places too far apart.</Empty> : null}
+          {alerts.data && alerts.data.length > 0 && !isBrandAdmin ? <p className="small muted">Only a brand admin can block a label or recall a batch.</p> : null}
           {alerts.data && alerts.data.length > 0 ? (
-            <table>
+            <table className="top">
               <thead>
                 <tr>
                   <th>Label</th>
-                  <th>Why it's flagged</th>
-                  <th>Scans</th>
-                  <th>Spread</th>
-                  <th>Last seen</th>
-                  <th>Severity</th>
+                  <th>Why it's listed</th>
                   <th>For shoppers</th>
+                  <th>What you can do</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {alerts.data.map((a) => {
-                  const labelStatus = LABEL_STATUS[a.label_status ?? 'active'];
+                  const label = labelForShoppers(a.label_status ?? 'active', a.recalled);
+                  const name = a.serial ?? `Label ${a.pattern_id}`;
                   return (
-                  <tr key={a.pattern_id}>
-                    <td>
-                      <Link className="mono" to={`/brand/scans?q=${encodeURIComponent(a.serial ?? '')}`}>
-                        {a.serial ?? `Label ${a.pattern_id}`}
-                      </Link>
-                      <div className="small muted">{a.product}</div>
-                    </td>
-                    <td className="wrap">{a.reasons.join('; ')}</td>
-                    <td className="num">
-                      {formatNumber(a.failed)} of {formatNumber(a.scans)} not verified
-                    </td>
-                    <td className="num">{a.spread_km === null ? '—' : `${formatNumber(a.spread_km)} km`}</td>
-                    <td>{formatShortDateTime(a.last_seen)}</td>
-                    <td>
-                      <Chip tone={a.severity === 'high' ? 'bad' : 'warn'}>{a.severity === 'high' ? 'High' : 'Medium'}</Chip>
-                    </td>
-                    <td>
-                      <Chip tone={labelStatus.tone}>{labelStatus.label}</Chip>
-                      <div className="small muted">{labelStatus.note}</div>
-                      {isBrandAdmin ? (
-                        <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                          {ACTIONS_FOR[a.label_status ?? 'active'].map((action) => (
-                            <button
-                              key={action}
-                              type="button"
-                              className={`btn small${ACTION_TEXT[action].danger ? ' danger' : ''}`}
-                              aria-label={`${ACTION_TEXT[action].button} ${a.serial ?? `label ${a.pattern_id}`}`}
-                              onClick={() => setPending({ alert: a, action })}
-                            >
-                              {ACTION_TEXT[action].button}
-                            </button>
-                          ))}
+                    <tr
+                      key={a.pattern_id}
+                      ref={a.pattern_id === wanted ? row : undefined}
+                      tabIndex={a.pattern_id === wanted ? -1 : undefined}
+                      className={[a.status === 'closed' ? 'dim' : '', a.pattern_id === wanted ? 'here' : ''].join(' ').trim() || undefined}
+                    >
+                      <td>
+                        <span className="mono">{name}</span>
+                        <div className="small muted">{a.product}</div>
+                        {a.batch_no ? <div className="small muted">Batch {a.batch_no}</div> : null}
+                      </td>
+                      <td className="wrap">
+                        <Chip tone={a.severity === 'high' ? 'bad' : 'warn'}>{a.severity === 'high' ? 'High' : 'Medium'}</Chip> {a.reasons.join('; ')}
+                        <div className="small muted">{scansLine(a)}</div>
+                        {a.closed_before ? <div className="small">Again since you closed it on {formatDate(a.closed_before)}</div> : null}
+                      </td>
+                      <td className="wrap narrow">
+                        <Chip tone={label.tone}>{label.label}</Chip>
+                        <div className="small muted">{label.note}</div>
+                      </td>
+                      <td className="wrap">
+                        <div className="actions">
+                          <Link className="btn small" to={`/brand/scans?q=${encodeURIComponent(a.serial ?? '')}`} aria-label={`See its scans: ${name}`}>
+                            See its scans
+                          </Link>
+                          <LabelActions
+                            id={a.pattern_id}
+                            serial={a.serial}
+                            product={a.product}
+                            status={a.label_status ?? 'active'}
+                            onChanged={(label_status) => patchAlert(a.pattern_id, { label_status })}
+                            onCloseAlert={a.status === 'closed' ? undefined : () => saveAlertStatus(a, 'closed').then(() => patchAlert(a.pattern_id, { status: 'closed' }))}
+                          />
+                          {a.recalled ? (
+                            <Link className="btn small" to="/brand/recalls" aria-label={`See the recall: ${name}`}>
+                              See the recall
+                            </Link>
+                          ) : isBrandAdmin && a.serial ? (
+                            <Link className="btn small" to={`/brand/recalls?serial=${encodeURIComponent(a.serial)}&kind=batch`} aria-label={`Recall its batch: ${name}`}>
+                              Recall its batch
+                            </Link>
+                          ) : null}
                         </div>
-                      ) : null}
-                    </td>
-                    <td>
-                      <StatusSelect id={`alert-status-${a.pattern_id}`} label={`Status for ${a.serial ?? a.pattern_id}`} value={a.status} onChange={(s) => void setAlertStatus(a, s)} />
-                    </td>
-                  </tr>
+                      </td>
+                      <td>
+                        <StatusSelect id={`alert-status-${a.pattern_id}`} label={`Status for ${name}`} value={a.status} onChange={(s) => void setAlertStatus(a, s)} />
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>
             </table>
           ) : null}
         </section>
-        {pending ? (
-          <ConfirmDialog
-            title={ACTION_TEXT[pending.action].title}
-            confirmLabel={ACTION_TEXT[pending.action].button}
-            danger={ACTION_TEXT[pending.action].danger}
-            busy={act.busy}
-            error={act.error}
-            onCancel={closeDialog}
-            onConfirm={() => void confirmAction()}
-          >
-            <p>
-              <span className="mono">{pending.alert.serial ?? `Label ${pending.alert.pattern_id}`}</span> · {pending.alert.product}
-            </p>
-            <p>{ACTION_TEXT[pending.action].body}</p>
-          </ConfirmDialog>
-        ) : null}
-        <section className="panel scroll" aria-labelledby="reports-title">
+        <section className="panel scroll" id="reports" ref={reportsPanel} tabIndex={-1} aria-labelledby="reports-title">
           <header>
             <h3 id="reports-title">Shopper reports</h3>
-            <span className="muted">Sent from the scanner's "Report a problem"</span>
+            <span className="muted">{left(reports.data) || 'Sent from the scanner\'s "Report a problem"'}</span>
           </header>
           {reports.error ? <ErrorNote message={reports.error} onRetry={reports.reload} /> : null}
           {reports.loading && !reports.data ? <Loading /> : null}
           {reports.data && reports.data.length === 0 ? <Empty>No shopper reports yet.</Empty> : null}
           {reports.data && reports.data.length > 0 ? (
-            <table>
+            <table className="top">
               <thead>
                 <tr>
-                  <th>Ref</th>
-                  <th>Code</th>
-                  <th>Issue</th>
+                  <th>Problem</th>
+                  <th>Notes and photos</th>
                   <th>Where bought</th>
-                  <th>Notes</th>
+                  <th>Label</th>
                   <th>Received</th>
                   <th>Status</th>
                 </tr>
               </thead>
               <tbody>
                 {reports.data.map((r) => (
-                  <tr key={r.id}>
-                    <td className="mono">{r.ref ?? r.id}</td>
-                    <td className="mono">{r.code ?? '—'}</td>
-                    <td>{issueLabel(r.issue_type)}</td>
-                    <td className="wrap">{r.store || '—'}</td>
-                    <td className="wrap">{r.notes || '—'}</td>
+                  <tr key={r.id} className={r.status === 'closed' ? 'dim' : undefined}>
+                    <td>
+                      {issueLabel(r.issue_type)}
+                      <div className="small muted mono">{r.ref ?? r.id}</div>
+                    </td>
+                    <td className="wrap">
+                      {r.notes || (r.photos ? null : '—')}
+                      {r.photos ? (
+                        <div className="actions">
+                          <ReportPhotos name={r.ref ?? String(r.id)} count={r.photos} load={(n) => api.bytes(`/api/brand/reports/${r.id}/photos/${n}`)} />
+                        </div>
+                      ) : null}
+                    </td>
+                    <td className="wrap narrow">{r.store || '—'}</td>
+                    <td>
+                      {r.code ? (
+                        <Link className="mono" to={`/brand/scans?q=${encodeURIComponent(r.code)}`} aria-label={`See the scans of ${r.code}`}>
+                          {r.code}
+                        </Link>
+                      ) : (
+                        r.product || '—'
+                      )}
+                    </td>
                     <td>{formatDateTime(r.created_at)}</td>
                     <td>
                       <StatusSelect id={`report-status-${r.id}`} label={`Status for report ${r.ref ?? r.id}`} value={r.status} onChange={(s) => void setReportStatus(r, s)} />

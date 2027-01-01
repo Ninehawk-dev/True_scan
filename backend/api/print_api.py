@@ -195,8 +195,17 @@ def _brand_config(scope: int, cid: int) -> dict:
 @router.get("/api/brand/artwork")
 def list_artwork(request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "labels", brand_id)
-    docs = sorted(get_db().artwork_configs.find({"brand_id": scope}, {"_id": 0}), key=lambda d: d["updated_at"], reverse=True)
-    return [_config_out(d) for d in docs]
+    db = get_db()
+    docs = sorted(db.artwork_configs.find({"brand_id": scope}, {"_id": 0}), key=lambda d: d["updated_at"], reverse=True)
+    # The open jobs made with each artwork. They keep their own copy, so whoever changes the artwork is told
+    # where to change those.
+    made: dict[int, list] = {}
+    for job in db.print_jobs.find({"brand_id": scope, "status": {"$ne": "closed"}, "legacy": {"$ne": True}},
+                                  {"_id": 0, "id": 1, "name": 1, "config_id": 1, "declarations": 1}).sort("id", -1):
+        # A job the brand prints itself is never closed: it is done once every label is declared.
+        if not job.get("declarations") or db.patterns.find_one({"print_job_id": job["id"], "status": {"$in": list(codes.PENDING)}}, {"_id": 1}):
+            made.setdefault(job["config_id"], []).append({"id": job["id"], "name": job["name"]})
+    return [_config_out(d) | {"open_jobs": made.get(d["id"], [])} for d in docs]
 
 
 @router.post("/api/brand/artwork")
@@ -222,7 +231,8 @@ class ArtworkPatch(BaseModel):
     sheet: Optional[Sheet] = None
 
 
-def _update_config(doc: dict, body: ArtworkPatch, who: str) -> dict:
+def _patch_changes(doc: dict, body: ArtworkPatch, who: str) -> dict:
+    """What a patch changes in an artwork, checked against its pages. Nothing is written here."""
     changes = {}
     if body.name is not None:
         changes["name"] = body.name
@@ -234,8 +244,16 @@ def _update_config(doc: dict, body: ArtworkPatch, who: str) -> dict:
         sheet = body.sheet.model_dump()
         _check_sheet(sheet, doc, changes.get("placement", doc["placement"]))
         changes["sheet"] = sheet
-    changes.update({"updated_at": datetime.utcnow(), "updated_by": who})
-    get_db().artwork_configs.update_one({"id": doc["id"]}, {"$set": changes})
+    return {**changes, "updated_at": datetime.utcnow(), "updated_by": who}
+
+
+def _save_config(doc: dict, changes: dict) -> dict:
+    """Keep the changes in the brand's own artwork record, for the jobs made from now on. A job from before jobs
+    had their own copy still prints from the record, so it is given its copy first."""
+    db = get_db()
+    for job in db.print_jobs.find({"config_id": doc["id"], "status": {"$ne": "closed"}, "art": {"$exists": False}}, {"_id": 0, "id": 1}):
+        _keep_art(job, doc)
+    db.artwork_configs.update_one({"id": doc["id"]}, {"$set": changes})
     return _config_out({**doc, **changes})
 
 
@@ -245,23 +263,24 @@ def update_artwork(cid: int, body: ArtworkPatch, request: Request, brand_id: Opt
     if body.placement is not None:
         # Say so now, while the placement is being saved, not after a whole job form has been filled in.
         _ensure_qr_possible(body.placement.model_dump())
-    return _update_config(_brand_config(scope, cid), body, current_account(request)["username"])
+    doc = _brand_config(scope, cid)
+    return _save_config(doc, _patch_changes(doc, body, current_account(request)["username"]))
 
 
-async def _replace_file(doc: dict, file: UploadFile, who: str) -> dict:
+async def _file_changes(doc: dict, file: UploadFile, who: str) -> dict:
+    """What a new artwork file changes: the file, its pages, and the placement when the old one doesn't fit."""
     stored = _store_artwork(await _save_upload(file), file.filename or "artwork.pdf")
     placement = doc["placement"]
     if validate_placement(placement, stored["pages"]):
         placement = {**placement, "page": 0, "x_mm": 5.0, "y_mm": 5.0}
-    changes = {**stored, "placement": placement, "updated_at": datetime.utcnow(), "updated_by": who}
-    get_db().artwork_configs.update_one({"id": doc["id"]}, {"$set": changes})
-    return _config_out({**doc, **changes})
+    return {**stored, "placement": placement, "updated_at": datetime.utcnow(), "updated_by": who}
 
 
 @router.put("/api/brand/artwork/{cid}/file")
 async def replace_artwork(cid: int, request: Request, file: UploadFile = File(...), brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "labels", brand_id)
-    return await _replace_file(_brand_config(scope, cid), file, current_account(request)["username"])
+    doc = _brand_config(scope, cid)
+    return _save_config(doc, await _file_changes(doc, file, current_account(request)["username"]))
 
 
 @router.get("/api/brand/artwork/{cid}/file")
@@ -299,6 +318,30 @@ def artwork_proof(cid: int, request: Request, brand_id: Optional[int] = Query(No
     return _proof(doc, label_format)
 
 
+class ProofBody(BaseModel):
+    placement: Optional[Placement] = None
+    sheet: Optional[Sheet] = None
+    label_format: Literal["classic", "NH-C1"] = "classic"
+
+
+@router.post("/api/brand/artwork/{cid}/proof")
+def artwork_proof_before_saving(cid: int, body: ProofBody, request: Request, brand_id: Optional[int] = Query(None)):
+    """How the artwork would print with these settings. Nothing is saved: looking at a proof changes nothing."""
+    doc = _brand_config(brand_scope(request, "labels", brand_id), cid)
+    if body.label_format == matrix_keys.FORMAT:
+        _ensure_colour_labels(request)
+    return _proof(_with_settings(doc, body)[0], body.label_format)
+
+
+def _with_settings(doc: dict, body) -> tuple[dict, dict]:
+    """The artwork with the placement and sheet of this request on top, checked, and what of it is really new."""
+    asked = _patch_changes(doc, ArtworkPatch(placement=body.placement, sheet=body.sheet), "")
+    new = {k: asked[k] for k in ("placement", "sheet") if k in asked and asked[k] != doc.get(k)}
+    out = {**doc, **new}
+    _ensure_qr_possible(out["placement"])
+    return out, new
+
+
 @router.delete("/api/brand/artwork/{cid}")
 def delete_artwork(cid: int, request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "labels", brand_id)
@@ -322,6 +365,11 @@ def delete_artwork(cid: int, request: Request, brand_id: Optional[int] = Query(N
 # Every code in the job is accounted for exactly once: printed_ok, rejected, voided,
 # unused_returned or unaccounted. Codes are never reissued.
 
+# What a job prints from: its own copy of these fields (job["art"]), taken from the brand's artwork when the job
+# is made. A change on one job never reaches another, and a change of the artwork is for the next jobs only.
+# Jobs from before this have no copy and print from the record; _save_config gives them one before it changes.
+_ART_FIELDS = ("filename", "artwork_url", "artwork_public_id", "pages", "placement", "sheet")
+
 MAX_QUANTITY = 5000
 OPEN_STATUSES = ("accepted", "in_progress")
 OUTCOMES = {"printed_ok": codes.PRINTED_OK, "rejected": codes.REJECTED, "voided": codes.VOIDED,
@@ -340,6 +388,9 @@ class PrintJobBody(BaseModel):
     product: dict
     vendor_id: Optional[int] = None
     due_on: Optional[date] = None
+    # Where the code goes and how the sheets are laid out, when this job needs it different from the artwork.
+    placement: Optional[Placement] = None
+    sheet: Optional[Sheet] = None
     # "NH-C1" prints red/green/blue grids instead of the two Data Matrix codes, with the pattern drawn
     # from a keyed seed. Test-only until the print and copy tests pass: platform staff only.
     label_format: Literal["classic", "NH-C1"] = "classic"
@@ -356,7 +407,8 @@ def _job_out(job: dict, include_labels: bool = False) -> dict:
         end = min(start + job["per_file"], job["quantity"]) - 1
         files.append({"index": index, "from_serial": job["serials"][start], "to_serial": job["serials"][end],
                       "units": end - start + 1})
-    out = {k: _iso(v) for k, v in job.items() if k not in ("_id", "pattern_ids", "serials", "downloads", "declarations")}
+    out = {k: _iso(v) for k, v in job.items()
+           if k not in ("_id", "pattern_ids", "serials", "downloads", "declarations", "art")}
     out["files"] = files
     out["downloads"] = [{**d, "at": _iso(d["at"])} for d in job.get("downloads", [])]
     out["declarations"] = [{**d, "at": _iso(d["at"])} for d in job.get("declarations", [])]
@@ -459,28 +511,40 @@ class JobCheck(BaseModel):
     serial_digits: int = Field(5, ge=1, le=8)
     product: Optional[dict] = None
     vendor_id: Optional[int] = None
+    placement: Optional[Placement] = None
+    sheet: Optional[Sheet] = None
 
 
-def _job_problems(scope: int, body) -> tuple[list[Problem], list[str], dict]:
+def _may_offer(request: Request) -> bool:
+    """Giving labels to a printing company is for the brand's admins (and platform staff)."""
+    return current_account(request)["role"] in ("godmode", "brand_admin")
+
+
+_ADMIN_OFFERS = "Only a brand admin can choose the printing vendor"
+
+
+def _job_problems(scope: int, body, may_offer: bool) -> tuple[list[Problem], list[str], dict]:
     """Every check a new print job must pass, in the order the API reports them, collected rather than
     stopping at the first. Returns (problems, warnings, what was found for the job)."""
     db = get_db()
     problems: list[Problem] = []
     warnings: list[str] = []
-    found: dict = {"doc": None, "vendor": None, "product": None}
+    found: dict = {"record": None, "doc": None, "new_settings": {}, "vendor": None, "product": None}
 
     if body.config_id is not None:
         try:
-            found["doc"] = _brand_config(scope, body.config_id)
+            found["record"] = found["doc"] = _brand_config(scope, body.config_id)
         except HTTPException as exc:
             problems.append(Problem("config_id", str(exc.detail), exc.status_code))
-    if found["doc"]:
+    if found["record"]:
         try:
-            _ensure_qr_possible(found["doc"]["placement"])
+            found["doc"], found["new_settings"] = _with_settings(found["record"], body)
         except HTTPException as exc:
             problems.append(Problem("config_id", str(exc.detail), exc.status_code))
 
     try:
+        if body.vendor_id is not None and not may_offer:
+            raise HTTPException(403, _ADMIN_OFFERS)
         found["vendor"] = _check_vendor(scope, body.vendor_id)
     except HTTPException as exc:
         problems.append(Problem("vendor_id", str(exc.detail), exc.status_code))
@@ -511,7 +575,7 @@ def check_print_job(body: JobCheck, request: Request, brand_id: Optional[int] = 
     """A dry run of everything creating a job would check. Creates nothing and needs no authenticator code,
     so a form can show every problem next to its field before the person presses the button."""
     scope = brand_scope(request, "labels", brand_id)
-    problems, warnings, _ = _job_problems(scope, body)
+    problems, warnings, _ = _job_problems(scope, body, _may_offer(request))
     return {"ok": not problems, "problems": [p.out() for p in problems], "warnings": warnings,
             "next_serial_start": _next_free_serial(body.serial_prefix, body.serial_digits)}
 
@@ -523,9 +587,11 @@ def _split_serial(serial: str) -> tuple[str, int]:
 
 
 @router.get("/api/brand/run-defaults")
-def run_defaults(request: Request, product: Optional[str] = Query(None, max_length=200), brand_id: Optional[int] = Query(None)):
-    """What to prefill for a new run: the products this brand has printed before, and for the chosen one the last
-    run's facts that rarely change (product details, artwork, serial pattern, vendor, labels per file) plus the next free serial."""
+def run_defaults(request: Request, product: Optional[str] = Query(None, max_length=200), job_id: Optional[int] = Query(None),
+                 brand_id: Optional[int] = Query(None)):
+    """What to prefill for a new run: the products this brand has printed before, and the facts that rarely change
+    (product details, artwork, serial pattern, vendor, labels per file) of one run, plus the next free serial.
+    That run is the one named by job_id, or else the newest one of the product."""
     scope = brand_scope(request, "labels", brand_id)
     db = get_db()
     jobs = sorted((j for j in db.print_jobs.find({"brand_id": scope, "legacy": {"$ne": True}}, {"_id": 0, "pattern_ids": 0})),
@@ -540,7 +606,8 @@ def run_defaults(request: Request, product: Optional[str] = Query(None, max_leng
         entry["jobs"] += 1
     defaults = None
     wanted = (product or "").strip().lower()
-    last = next((j for j in jobs if (j.get("product") or {}).get("name", "").strip().lower() == wanted), None) if wanted else None
+    last = (next((j for j in jobs if j["id"] == job_id), None) if job_id is not None else None) or (
+        next((j for j in jobs if (j.get("product") or {}).get("name", "").strip().lower() == wanted), None) if wanted else None)
     if last:
         prefix, digits = _split_serial(last["serials"][0])
         mfg, exp = last["product"].get("mfg_date"), last["product"].get("expiry_date")
@@ -548,9 +615,9 @@ def run_defaults(request: Request, product: Optional[str] = Query(None, max_leng
             shelf_days = (date.fromisoformat(str(exp)) - date.fromisoformat(str(mfg))).days
         except (TypeError, ValueError):
             shelf_days = None
-        vendor = _check_vendor_quiet(scope, last.get("vendor_id"))
+        vendor = _check_vendor_quiet(scope, last.get("vendor_id")) if _may_offer(request) else None
         has_artwork = db.artwork_configs.find_one({"id": last["config_id"], "brand_id": scope}, {"_id": 0, "id": 1})
-        defaults = {"product": last["product"], "config_id": last["config_id"] if has_artwork else None,
+        defaults = {"job_id": last["id"], "job_name": last["name"], "product": last["product"], "config_id": last["config_id"] if has_artwork else None,
                     "config_name": last.get("config_name") if has_artwork else None,
                     "serial_prefix": prefix, "serial_digits": digits, "serial_start": _next_free_serial(prefix, digits),
                     "per_file": last.get("per_file", 25), "quantity": last["quantity"],
@@ -573,7 +640,7 @@ def create_print_job(body: PrintJobBody, request: Request, brand_id: Optional[in
     scope = brand_scope(request, "labels", brand_id)
     mfa.require_step_up(request)
     db = get_db()
-    problems, _, found = _job_problems(scope, body)
+    problems, _, found = _job_problems(scope, body, _may_offer(request))
     if problems:
         first = problems[0]
         raise HTTPException(first.status, first.detail)
@@ -604,11 +671,15 @@ def create_print_job(body: PrintJobBody, request: Request, brand_id: Optional[in
            "vendor_id": vendor["id"] if vendor else None, "vendor_name": vendor["name"] if vendor else None,
            "press_id": None, "press_name": None, "legacy": False, "label_format": body.label_format,
            "due_on": body.due_on.isoformat() if body.due_on else None,
+           "art": {k: doc.get(k) for k in _ART_FIELDS},
            "status": "offered" if vendor else "draft", "downloads": [], "declarations": [],
            "created_at": now, "created_by": who}
     db.print_jobs.insert_one(dict(job))
-    audit.record(request, "printjob.create", f"job:{job_id}",
+    audit.record(request, "printjob.create", _job_target(job),
                  after={"quantity": body.quantity, "vendor_id": job["vendor_id"], "serials": f"{serials[0]}..{serials[-1]}"})
+    if found["new_settings"]:
+        # The next job with this artwork starts where this one left off.
+        _save_config(found["record"], {**found["new_settings"], "updated_at": now, "updated_by": who})
     return _job_out(job, include_labels=True)
 
 
@@ -625,17 +696,28 @@ def update_print_job(jid: int, body: PrintJobPatch, request: Request, brand_id: 
     job = _brand_job(scope, jid)
     changes = body.model_dump(mode="json", exclude_unset=True)
     if "vendor_id" in changes:
+        if not _may_offer(request):
+            raise HTTPException(403, _ADMIN_OFFERS)
         if job["status"] not in ("draft", "offered"):
             raise HTTPException(409, "This job has been accepted, so it can't be given to another vendor")
+        if job.get("declarations"):
+            # These codes are on paper already. A printer would print the same ones a second time.
+            raise HTTPException(409, "Labels of this job are already declared, so it can't go to a printing vendor")
         mfa.require_step_up(request)
         vendor = _check_vendor(scope, changes["vendor_id"])
         changes["vendor_name"] = vendor["name"] if vendor else None
         changes["status"] = "offered" if vendor else "draft"
         get_db().patterns.update_many({"print_job_id": jid}, {"$set": {"vendor_id": changes["vendor_id"]}})
-        audit.record(request, "printjob.reassign", f"job:{jid}", before={"vendor_id": job.get("vendor_id")},
+        audit.record(request, "printjob.reassign", _job_target({**job, **changes}), before={"vendor_id": job.get("vendor_id")},
                      after={"vendor_id": changes["vendor_id"]})
     get_db().print_jobs.update_one({"id": jid}, {"$set": changes})
     return _job_out({**job, **changes}, include_labels=True)
+
+
+def _job_target(job: dict) -> str:
+    """How the activity log names a job: with its brand and its printing vendor, so each finds it in its own log."""
+    vendor = f"/vendor:{job['vendor_id']}" if job.get("vendor_id") is not None else ""
+    return f"brand:{job['brand_id']}{vendor}/job:{job['id']}"
 
 
 def _brand_job(scope: int, jid: int) -> dict:
@@ -666,9 +748,7 @@ def _print_file(job: dict, index: int, account: dict, request: Optional[Request]
     if not 0 <= index < files:
         raise HTTPException(404, "That file isn't part of this job")
     db = get_db()
-    doc = db.artwork_configs.find_one({"id": job["config_id"]}, {"_id": 0})
-    if not doc:
-        raise HTTPException(409, "This job's artwork configuration no longer exists")
+    doc = _job_config(job)
     _ensure_qr_possible(doc["placement"])
     sheet = {**sheet_defaults(), **(doc.get("sheet") or {})}
     ids = job["pattern_ids"][index * job["per_file"]:(index + 1) * job["per_file"]]
@@ -700,14 +780,111 @@ def _print_file(job: dict, index: int, account: dict, request: Optional[Request]
     # Released means "the vendor has the file". Only codes still just allocated move; a code the
     # vendor has already accounted for stays as declared.
     db.patterns.update_many({"id": {"$in": ids}, "status": codes.ALLOCATED}, {"$set": {"status": codes.RELEASED}})
-    audit.record(request, "printjob.download", f"job:{job['id']}", after={"file": index, "from": first, "to": last},
+    audit.record(request, "printjob.download", _job_target(job), after={"file": index, "from": first, "to": last},
                  actor=account)
     return _send_once(out, media_type="application/pdf", filename=f"{name}_{first}-{last}.pdf")
 
 
+def _print_facts(job: dict) -> Optional[dict]:
+    """What one page of this job's files is: the size of a label, and how many are on it. Nothing printed on a label
+    says its serial, so people find it by counting pages."""
+    try:
+        doc = _job_config(job)
+    except HTTPException:
+        return None
+    sheet = {**sheet_defaults(), **(doc.get("sheet") or {})}
+    at = doc["placement"].get("page", 0)
+    page = doc["pages"][at]
+    on_sheets = bool(sheet.get("enabled"))
+    return {"width_mm": page["width_mm"], "height_mm": page["height_mm"], "pages": len(doc["pages"]), "code_page": at,
+            "per_sheet": max(sheet_layout(sheet, page, doc["placement"])["per_sheet"], 1) if on_sheets else 1,
+            "paper": sheet.get("paper") if on_sheets else None}
+
+
 @router.get("/api/brand/print-jobs/{jid}")
 def get_print_job(jid: int, request: Request, brand_id: Optional[int] = Query(None)):
-    return _job_out(_brand_job(brand_scope(request, "labels", brand_id), jid), include_labels=True)
+    job = _brand_job(brand_scope(request, "labels", brand_id), jid)
+    return {**_job_out(job, include_labels=True), "prints": _print_facts(job)}
+
+
+def _brand_job_art(request: Request, brand_id: Optional[int], jid: int) -> tuple[dict, dict]:
+    job = _brand_job(brand_scope(request, "labels", brand_id), jid)
+    return job, _job_config(job)
+
+
+def _art_still_open(job: dict) -> None:
+    """A job the brand prints itself may still be put right after a first test sheet; one at a printing vendor
+    only until the vendor has taken the first file."""
+    if job["status"] == "closed":
+        raise HTTPException(409, "This job is closed")
+    if job["status"] == "in_progress":
+        raise HTTPException(409, "Printing has started, so this job keeps its artwork. Change the artwork itself for the next jobs.")
+
+
+@router.get("/api/brand/print-jobs/{jid}/artwork")
+def job_artwork(jid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    """The artwork this one job prints from."""
+    return _job_art_out(*_brand_job_art(request, brand_id, jid))
+
+
+@router.get("/api/brand/print-jobs/{jid}/artwork/file")
+def job_artwork_file(jid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    _, doc = _brand_job_art(request, brand_id, jid)
+    return _send_once(_artwork_to_temp(doc), media_type="application/pdf", filename=doc["filename"])
+
+
+@router.get("/api/brand/print-jobs/{jid}/artwork/proof")
+def job_artwork_proof(jid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    job, doc = _brand_job_art(request, brand_id, jid)
+    return _proof(doc, job.get("label_format") or matrix_keys.CLASSIC)
+
+
+@router.patch("/api/brand/print-jobs/{jid}/artwork")
+def change_job_artwork(jid: int, body: ArtworkPatch, request: Request, brand_id: Optional[int] = Query(None),
+                       seen: Optional[str] = Query(None, max_length=40)):
+    """Move the code, or change the sheet, for this one job."""
+    job, doc = _brand_job_art(request, brand_id, jid)
+    _art_still_open(job)
+    _not_stale(job, seen)
+    if body.placement is not None:
+        placement = body.placement.model_dump()
+        _ensure_qr_possible(placement)
+        if has_corner_qr(placement) and job.get("label_format") != matrix_keys.FORMAT:
+            raise HTTPException(422, "The small QR in the corner is for colour-matrix labels only")
+    changes = _patch_changes(doc, ArtworkPatch(placement=body.placement, sheet=body.sheet), current_account(request)["username"])
+    saved = _save_for_job(job, doc, changes, "brand")
+    if body.placement is not None:
+        audit.record(request, "printjob.placement", _job_target(job), after={k: saved["placement"][k] for k in ("x_mm", "y_mm")})
+    if body.sheet is not None:
+        audit.record(request, "printjob.sheet", _job_target(job),
+                     after={"labels_per_sheet": saved["layout"]["per_sheet"] if saved["sheet"]["enabled"] else 1})
+    return saved
+
+
+@router.put("/api/brand/print-jobs/{jid}/artwork/file")
+async def replace_job_artwork(jid: int, request: Request, file: UploadFile = File(...), brand_id: Optional[int] = Query(None),
+                              seen: Optional[str] = Query(None, max_length=40)):
+    job, doc = _brand_job_art(request, brand_id, jid)
+    _art_still_open(job)
+    _not_stale(job, seen)
+    saved = _save_for_job(job, doc, await _file_changes(doc, file, current_account(request)["username"]), "brand")
+    audit.record(request, "printjob.artwork_replaced", _job_target(job), after={"filename": saved["filename"]})
+    return saved
+
+
+@router.post("/api/brand/print-jobs/{jid}/keep-artwork")
+def keep_job_artwork(jid: int, request: Request, brand_id: Optional[int] = Query(None)):
+    """Take over what was changed for this one job, by the brand or by the printer, so the next jobs start like it."""
+    scope = brand_scope(request, "labels", brand_id)
+    job = _brand_job(scope, jid)
+    if not job.get("art_changed_at"):
+        raise HTTPException(409, "Nothing was changed for this job")
+    doc = _brand_config(scope, job["config_id"])
+    now, who = datetime.utcnow(), current_account(request)["username"]
+    saved = _save_config(doc, {**job["art"], "updated_at": now, "updated_by": who})
+    get_db().print_jobs.update_one({"id": jid}, {"$set": {"art_kept_at": now}})
+    audit.record(request, "artwork.keep", _job_target(job), after={"artwork": doc["name"]})
+    return saved
 
 
 MAX_ZIP_FILES = 40
@@ -764,10 +941,36 @@ def brand_print_file(jid: int, index: int, request: Request, brand_id: Optional[
 # not been updated yet; they reach exactly the same handlers and the same permission checks.
 
 def _job_config(job: dict) -> dict:
+    """The artwork this job prints from: the brand's record, with the job's own copy on top when it has one."""
     doc = get_db().artwork_configs.find_one({"id": job["config_id"]}, {"_id": 0})
     if not doc:
         raise HTTPException(409, "This job's artwork configuration no longer exists")
-    return doc
+    return {**doc, **(job.get("art") or {})}
+
+
+def _keep_art(job: dict, doc: dict, **also) -> None:
+    get_db().print_jobs.update_one({"id": job["id"]}, {"$set": {"art": {k: doc.get(k) for k in _ART_FIELDS}, **also}})
+
+
+def _save_for_job(job: dict, doc: dict, changes: dict, by: Literal["brand", "vendor"]) -> dict:
+    """A change for one job, kept on that job: the brand's artwork and its other jobs stay as they are."""
+    at = changes["updated_at"]
+    at = at.replace(microsecond=at.microsecond // 1000 * 1000)      # as the database keeps it, so `seen` matches
+    _keep_art(job, {**doc, **changes}, art_changed_at=at, art_changed_by=by)
+    return _job_art_out({"art_changed_at": at}, {**doc, **changes})
+
+
+def _job_art_out(job: dict, doc: dict) -> dict:
+    """A job's artwork as it is sent, with when it was last changed for this job."""
+    return {**_config_out(doc), "art_changed_at": _iso(job.get("art_changed_at"))}
+
+
+def _not_stale(job: dict, seen: Optional[str]) -> None:
+    """The brand and its printer can both have a job's artwork open. `seen` is the art_changed_at the page was
+    opened with ("none" if it was never changed): without this the later save silently undid the other one."""
+    if seen is not None and seen != (_iso(job.get("art_changed_at")) or "none"):
+        raise HTTPException(409, "Someone else changed the artwork of this job after you opened it. "
+                                 "You now see their version: check it, then make your change again.")
 
 
 def _not_legacy(job: dict) -> None:
@@ -790,9 +993,9 @@ def vendor_jobs(request: Request):
 def vendor_job_detail(jid: int, request: Request):
     job, account = authz.vendor_job(request, jid, "job:read")
     brand = get_db().brands.find_one({"id": job["brand_id"]}, {"_id": 0}) or {}
-    out = {**_job_out(job, include_labels=True), "brand_name": brand.get("name")}
+    out = {**_job_out(job, include_labels=True), "brand_name": brand.get("name"), "prints": _print_facts(job)}
     if authz.can(account, "job:download"):
-        out["artwork"] = _config_out(_job_config(job))
+        out["artwork"] = _job_art_out(job, _job_config(job))
     return out
 
 
@@ -823,7 +1026,7 @@ def accept_job(jid: int, body: AcceptBody, request: Request):
     changes = {"status": "accepted", "press_id": press["id"], "press_name": press["name"],
                "accepted_at": datetime.utcnow(), "accepted_by": account["username"]}
     get_db().print_jobs.update_one({"id": jid, "status": "offered"}, {"$set": changes})
-    audit.record(request, "printjob.accept", f"job:{jid}", after={"press_id": press["id"]})
+    audit.record(request, "printjob.accept", _job_target(job), after={"press_id": press["id"]})
     return _job_out({**job, **changes}, include_labels=True)
 
 
@@ -837,31 +1040,38 @@ def vendor_artwork_file(jid: int, request: Request):
 
 @router.patch("/api/vendor/jobs/{jid}/placement")
 @router.patch("/api/partner/jobs/{jid}/placement")
-def vendor_placement(jid: int, body: Placement, request: Request):
+def vendor_placement(jid: int, body: Placement, request: Request, seen: Optional[str] = Query(None, max_length=40)):
     job, account = authz.vendor_job(request, jid, "artwork:adjust")
     if job["status"] not in ("offered", "accepted"):
         raise HTTPException(409, "Placement can't change once printing has started")
+    _not_stale(job, seen)
     placement = body.model_dump()
     _ensure_qr_possible(placement)
-    audit.record(request, "printjob.placement", f"job:{jid}", after={"x_mm": placement["x_mm"], "y_mm": placement["y_mm"]})
-    return _update_config(_job_config(job), ArtworkPatch(placement=body), account["username"])
+    doc = _job_config(job)
+    saved = _save_for_job(job, doc, _patch_changes(doc, ArtworkPatch(placement=body), account["username"]), "vendor")
+    audit.record(request, "printjob.placement", _job_target(job), after={"x_mm": placement["x_mm"], "y_mm": placement["y_mm"]})
+    return saved
 
 
 @router.put("/api/vendor/jobs/{jid}/artwork")
 @router.put("/api/partner/jobs/{jid}/artwork")
-async def vendor_replace_artwork(jid: int, request: Request, file: UploadFile = File(...)):
+async def vendor_replace_artwork(jid: int, request: Request, file: UploadFile = File(...),
+                                 seen: Optional[str] = Query(None, max_length=40)):
     job, account = authz.vendor_job(request, jid, "artwork:adjust")
     if job["status"] not in ("offered", "accepted"):
         raise HTTPException(409, "Artwork can't change once printing has started")
-    audit.record(request, "printjob.artwork_replaced", f"job:{jid}")
-    return await _replace_file(_job_config(job), file, account["username"])
+    _not_stale(job, seen)
+    doc = _job_config(job)
+    saved = _save_for_job(job, doc, await _file_changes(doc, file, account["username"]), "vendor")
+    audit.record(request, "printjob.artwork_replaced", _job_target(job), after={"filename": saved["filename"]})
+    return saved
 
 
 @router.get("/api/vendor/jobs/{jid}/proof")
 @router.get("/api/partner/jobs/{jid}/proof")
 def vendor_proof(jid: int, request: Request):
     job, _ = authz.vendor_job(request, jid, "artwork:adjust")
-    return _proof(_job_config(job))
+    return _proof(_job_config(job), job.get("label_format") or matrix_keys.CLASSIC)
 
 
 @router.get("/api/vendor/jobs/{jid}/files/{index}")
@@ -909,6 +1119,29 @@ def declare_range(jid: int, body: DeclarationBody, request: Request):
     return _declare(job, account, body, request)
 
 
+def _position(job: dict, typed: str) -> int:
+    """Which of the job's labels somebody means: its serial in any capitals, or only its number ("27")."""
+    serials = job["serials"]
+    wanted = typed.strip().upper()
+    if wanted.isascii() and wanted.isdigit():
+        prefix, digits = _split_serial(serials[0])
+        wanted = f"{prefix}{int(wanted):0{digits}d}".upper()
+    for i, serial in enumerate(serials):
+        if serial.upper() == wanted:
+            return i
+    raise HTTPException(422, f"{typed.strip()} is not in this job. It runs from {serials[0]} to {serials[-1]}.")
+
+
+def _some_labels(job: dict, positions: list[int]) -> str:
+    """Names some of a job's labels in a message: "A1 to A9", "A1 and A4", "A1, A4 and 3 more"."""
+    names = [job["serials"][i] for i in positions]
+    if len(names) > 2 and positions[-1] - positions[0] == len(positions) - 1:
+        return f"{names[0]} to {names[-1]}"
+    if len(names) > 3:
+        return f"{names[0]}, {names[1]} and {len(names) - 2} more"
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
 def _declare(job: dict, account: dict, body: "DeclarationBody", request: Request) -> dict:
     """Record what happened to a run of a job's labels. The caller has already checked who may do this and
     that the job is open for it; this checks the labels themselves."""
@@ -916,21 +1149,20 @@ def _declare(job: dict, account: dict, body: "DeclarationBody", request: Request
     if body.outcome in ("rejected", "voided") and not (body.reason and len(body.reason) >= 3):
         raise HTTPException(422, "Say why these labels were rejected or voided")
 
-    position = {serial: i for i, serial in enumerate(job["serials"])}
-    if body.from_serial not in position or body.to_serial not in position:
-        raise HTTPException(422, "Those serials aren't part of this job")
-    start, end = position[body.from_serial], position[body.to_serial]
+    start, end = _position(job, body.from_serial), _position(job, body.to_serial)
     if start > end:
-        raise HTTPException(422, "The range runs backwards: 'from' must come before 'to'")
+        raise HTTPException(422, "The first serial must come before the last one.")
+    first, last = job["serials"][start], job["serials"][end]
     ids = job["pattern_ids"][start:end + 1]
     db = get_db()
 
     allowed = (codes.RELEASED,) if body.outcome == "printed_ok" else codes.PENDING
     wrong = db.patterns.count_documents({"id": {"$in": ids}, "status": {"$nin": list(allowed)}})
     if wrong:
-        settled = db.patterns.count_documents({"id": {"$in": ids}, "status": {"$in": list(codes.SETTLED)}})
+        settled = {p["id"] for p in db.patterns.find({"id": {"$in": ids}, "status": {"$in": list(codes.SETTLED)}}, {"_id": 0, "id": 1})}
         if settled:
-            raise HTTPException(409, f"{settled} of these labels were already declared. Each label can be declared once.")
+            named = _some_labels(job, [start + i for i, pid in enumerate(ids) if pid in settled])
+            raise HTTPException(409, f"{named} {'is' if len(settled) == 1 else 'are'} already declared. Each label can be declared once.")
         raise HTTPException(409, "Download the print file for these labels before declaring them printed")
 
     now = datetime.utcnow()
@@ -939,12 +1171,12 @@ def _declare(job: dict, account: dict, body: "DeclarationBody", request: Request
     result = db.patterns.update_many({"id": {"$in": ids}, "status": {"$in": list(allowed)}}, {"$set": changes})
     if result.modified_count != len(ids):
         raise HTTPException(409, "Another declaration touched some of these labels at the same moment. Check the counts and try again.")
-    declaration = {"id": len(job.get("declarations", [])) + 1, "from_serial": body.from_serial, "to_serial": body.to_serial,
+    declaration = {"id": len(job.get("declarations", [])) + 1, "from_serial": first, "to_serial": last,
                    "units": len(ids), "outcome": body.outcome, "reason": body.reason, "reference": body.reference,
                    "by": account["username"], "at": now}
     db.print_jobs.update_one({"id": jid}, {"$push": {"declarations": declaration}})
-    audit.record(request, "printjob.declare", f"job:{jid}",
-                 after={"outcome": body.outcome, "from": body.from_serial, "to": body.to_serial, "units": len(ids),
+    audit.record(request, "printjob.declare", _job_target(job),
+                 after={"outcome": body.outcome, "from": first, "to": last, "units": len(ids),
                         "reason": body.reason, "reference": body.reference})
     return {"declaration": {**declaration, "at": _iso(now)}, "counts": codes.job_counts(jid)}
 
@@ -973,8 +1205,10 @@ class CloseBody(BaseModel):
     note: Optional[str] = Field(None, max_length=500)
 
 
-def close_job_now(job_id: int, by: Optional[str] = None, attestation: Optional[dict] = None) -> dict:
-    """Close a job and reconcile it. Safe to call twice: a closed job is returned as it is.
+def close_job_now(job_id: int, by: Optional[str] = None, attestation: Optional[dict] = None,
+                  actor: Optional[dict] = None) -> dict:
+    """Close a job and reconcile it. Safe to call twice: a closed job is returned as it is. `actor` is the
+    signed-in account that asked for it, for the activity log.
 
     Every code still pending (allocated or released, never declared) becomes UNACCOUNTED and is
     switched off, so a label that was printed but never reported cannot pass as genuine."""
@@ -996,7 +1230,7 @@ def close_job_now(job_id: int, by: Optional[str] = None, attestation: Optional[d
     db.print_jobs.update_one({"id": job_id}, {"$set": {
         "status": "closed", "closed_at": now, "closed_by": by, "attestation": attestation or {},
         "reconciliation": counts, "needs_attention": counts["unaccounted"] > 0}})
-    audit.record(None, "printjob.close", f"job:{job_id}", after=counts, actor={"username": by})
+    audit.record(None, "printjob.close", _job_target(job), after=counts, actor=actor or {"username": by})
     return {"job_id": job_id, "already_closed": False, "counts": counts}
 
 
@@ -1009,5 +1243,6 @@ def close_job(jid: int, body: CloseBody, request: Request):
         raise HTTPException(409, "This job is already closed" if job["status"] == "closed" else "Accept the job first")
     if not (body.files_deleted and body.plates_destroyed):
         raise HTTPException(422, "Confirm that the print files are deleted and any plates are destroyed")
-    result = close_job_now(jid, account["username"], {"files_deleted": True, "plates_destroyed": True, "note": body.note})
+    result = close_job_now(jid, account["username"], {"files_deleted": True, "plates_destroyed": True, "note": body.note},
+                           actor=account)
     return {**result, "job": _job_out(get_db().print_jobs.find_one({"id": jid}, {"_id": 0}), include_labels=True)}

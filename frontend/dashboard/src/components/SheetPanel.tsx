@@ -3,6 +3,7 @@ import { errorText } from '../lib/api';
 import { footprintMm } from './ArtworkEditor';
 import { MIN_GUTTER_MM, PAPERS, defaultSheet, sheetLayout, slotOrigins } from '../lib/sheet';
 import type { ArtworkConfig, Placement, Sheet } from '../lib/types';
+import { useUnsaved } from '../lib/unsaved';
 import { Chip } from './ui';
 
 const same = (a: Sheet, b: Sheet) =>
@@ -65,9 +66,11 @@ export default function SheetPanel({ config, onSave, value, onChange, placement:
 
   const placement = placementProp ?? config.placement;
   const page = config.pages[placement.page] ?? config.pages[0];
+  const dirty = Boolean(page) && !same(draft, config.sheet ?? defaultSheet());
+  // Inside the print job form the page looks after its own changes.
+  useUnsaved(Boolean(onSave) && dirty);
   if (!page) return null;
   const layout = sheetLayout(draft, page, placement, config.quiet_mm);
-  const dirty = !same(draft, config.sheet ?? defaultSheet());
   const set = (changes: Partial<Sheet>) => {
     setDone(false);
     setDraft((d) => ({ ...d, ...changes }));
@@ -96,8 +99,7 @@ export default function SheetPanel({ config, onSave, value, onChange, placement:
       </header>
       {multiPage ? (
         <p className="notice warn">
-          This artwork has {config.pages.length} pages. Sheet printing needs single-page artwork — export just the label page and
-          upload that.
+          This artwork has {config.pages.length} pages. Printing several labels on a sheet needs a PDF with just the label page.
         </p>
       ) : (
         <>
@@ -190,8 +192,6 @@ export default function SheetPanel({ config, onSave, value, onChange, placement:
                   </div>
                 </div>
                 {layout.problem ? <p className="notice error">{layout.problem}</p> : null}
-                {error ? <p className="notice error" role="alert">{error}</p> : null}
-                {done && !dirty ? <p className="notice ok" role="status">Sheet layout saved. New print files use it.</p> : null}
               </div>
               <div className="grid" style={{ gap: 8, justifyItems: 'center' }}>
                 <SheetPreview config={config} sheet={draft} placement={placement} />
@@ -200,6 +200,12 @@ export default function SheetPanel({ config, onSave, value, onChange, placement:
                 </span>
               </div>
             </div>
+          ) : null}
+          {error ? <p className="notice error" role="alert">{error}</p> : null}
+          {done && !dirty ? (
+            <p className="notice ok" role="status">
+              {draft.enabled ? 'Sheet layout saved. New print files use it.' : 'Saved. New print files have one label per page.'}
+            </p>
           ) : null}
           {onSave ? (
             <div className="actions">

@@ -104,7 +104,7 @@ export function MatrixShape({ shape }: { shape: ShapePoint[] }) {
         ref={canvas}
         className="night-shape-canvas"
         role="img"
-        aria-label={`${shape.length} points where this label's two colour grids meet, seen from side ${turns + 1} of 4`}
+        aria-label={`3D picture made for this code, seen from side ${turns + 1} of 4`}
         data-turns={turns}
         onPointerDown={onDown}
         onPointerMove={onMove}
@@ -120,7 +120,7 @@ export function MatrixShape({ shape }: { shape: ShapePoint[] }) {
         </button>
       </div>
       <p className="night-note">
-        Drawn from the colours printed on this label. It is a picture of the label's grids, not a check of the pack.
+        A picture made for this code. It is not a check of the pack.
       </p>
     </section>
   );

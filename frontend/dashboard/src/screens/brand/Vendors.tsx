@@ -15,7 +15,7 @@ function PressList({ e }: { e: Engagement }) {
   const presses = e.presses ?? [];
   if (presses.length === 0) {
     return (
-      <span className="small muted">{e.status === 'active' ? 'None approved yet. They can’t accept a job until a press is approved.' : '—'}</span>
+      <span className="small muted">{e.status === 'active' ? 'None approved yet. They can’t accept a job until TrueScan approves one.' : '—'}</span>
     );
   }
   return (
@@ -92,7 +92,7 @@ export default function Vendors() {
               <tbody>
                 {rows.map((e) => (
                   <tr key={e.id} className={e.status === 'active' ? undefined : 'dim'}>
-                    <td>
+                    <td className="wrap narrow">
                       <b>{e.vendor_name ?? `Vendor ${e.vendor_id}`}</b>{' '}
                       {e.status === 'active' ? <Chip tone="ok">Active</Chip> : <Chip tone="neutral">Ended</Chip>}
                       <div className="small muted">Since {formatDate(e.created_at)}</div>

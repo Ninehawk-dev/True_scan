@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { errorText, request, setStepUpHandler } from '../lib/api';
 import CodeField, { CODE_READY } from './CodeField';
+import Dialog from './Dialog';
 
 /**
  * Asks for a fresh authenticator code when the engine says an action needs one
@@ -12,7 +13,6 @@ export default function StepUpPrompt() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const waiting = useRef<((ok: boolean) => void) | null>(null);
-  const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setStepUpHandler(
@@ -32,10 +32,6 @@ export default function StepUpPrompt() {
     };
   }, []);
 
-  useEffect(() => {
-    if (open) input.current?.focus();
-  }, [open]);
-
   function finish(ok: boolean) {
     setOpen(false);
     waiting.current?.(ok);
@@ -44,7 +40,7 @@ export default function StepUpPrompt() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!CODE_READY(code)) return;
+    if (busy || !CODE_READY(code)) return;
     setBusy(true);
     setError(null);
     try {
@@ -60,25 +56,29 @@ export default function StepUpPrompt() {
 
   if (!open) return null;
   return (
-    <div className="scrim" role="presentation" onKeyDown={(e) => e.key === 'Escape' && finish(false)}>
-      <form className="panel dialog" role="dialog" aria-modal="true" aria-labelledby="stepup-title" onSubmit={submit} noValidate>
-        <h3 id="stepup-title">Confirm it's you</h3>
-        <p className="small muted">This action needs a fresh code. Open your authenticator app and enter the 6-digit code for TrueScan.</p>
-        {error ? (
-          <div className="notice error" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <CodeField id="stepup-code" value={code} onChange={setCode} inputRef={input} />
-        <div className="inline" style={{ justifyContent: 'flex-end' }}>
+    <Dialog
+      title="Confirm it's you"
+      busy={busy}
+      onClose={() => finish(false)}
+      onSubmit={submit}
+      actions={
+        <>
           <button type="button" className="btn" onClick={() => finish(false)}>
             Cancel
           </button>
           <button type="submit" className="btn primary" disabled={busy || !CODE_READY(code)}>
             {busy ? 'Checking…' : 'Confirm'}
           </button>
+        </>
+      }
+    >
+      <p className="small muted">This action needs a fresh code. Open your authenticator app and enter the 6-digit code for TrueScan.</p>
+      {error ? (
+        <div className="notice error" role="alert">
+          {error}
         </div>
-      </form>
-    </div>
+      ) : null}
+      <CodeField id="stepup-code" value={code} onChange={setCode} />
+    </Dialog>
   );
 }

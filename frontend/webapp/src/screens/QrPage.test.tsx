@@ -82,6 +82,21 @@ describe('the page behind a printed QR', () => {
     expect(await screen.findByRole('heading', { name: "Don't trust this label" })).toBeInTheDocument();
   });
 
+  it('says a label the brand has not confirmed is not active, and reports it with its code', async () => {
+    checkQr.mockResolvedValue({ ...REGISTERED, state: 'not_active' });
+    const { router } = renderApp('/q/ABCDEFGHIJKLMNOPQRST');
+    expect(await screen.findByRole('heading', { name: 'This label is not active yet' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Report this product' }));
+    expect(router.state.location.pathname + router.state.location.search).toBe('/report?code=AC0001');
+  });
+
+  it('warns about an expired pack', async () => {
+    checkQr.mockResolvedValue({ ...REGISTERED, product: { ...REGISTERED.product!, expiryDate: '2026-01-31' } });
+    renderApp('/q/ABCDEFGHIJKLMNOPQRST');
+    expect(await screen.findByRole('region', { name: 'Expiry warning' })).toHaveTextContent("Don't use this product");
+    expect(screen.getByRole('button', { name: 'Report this product' })).toBeInTheDocument();
+  });
+
   it('shows a recall without vouching for the code', async () => {
     checkQr.mockResolvedValue(REGISTERED);
     lookupRecall.mockResolvedValue({

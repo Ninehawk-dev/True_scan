@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import RowMenu, { type MenuItem } from '../../components/RowMenu';
 import SecretCard from '../../components/SecretCard';
@@ -11,6 +11,8 @@ import { PERMISSIONS, type Permission, type TeamMember } from '../../lib/types';
 
 type TeamRole = TeamMember['role'];
 type Dialog = { kind: 'reset' | 'suspend' | 'reactivate' | 'remove'; member: TeamMember };
+
+const blankInvite = () => ({ role: 'brand_member' as TeamRole, username: '', name: '', permissions: ['labels', 'scans'] as Permission[], password: temporaryPassword() });
 
 function canText(m: TeamMember): string {
   if (m.role === 'brand_admin') return 'Everything, including team access';
@@ -45,12 +47,12 @@ function SignInState({ m }: { m: TeamMember }) {
     <>
       <Chip tone="ok">Active</Chip>
       {m.must_change_password ? (
-        <div className="small muted" style={{ marginTop: 2 }}>
-          Hasn't signed in yet
+        <div className="small muted" style={{ marginTop: 2, whiteSpace: 'normal' }}>
+          Has a temporary password
         </div>
       ) : null}
       {m.role === 'brand_admin' && m.mfa_enrolled === false && !m.must_change_password ? (
-        <div className="small muted" style={{ marginTop: 2 }}>
+        <div className="small muted" style={{ marginTop: 2, whiteSpace: 'normal' }}>
           No authenticator yet
         </div>
       ) : null}
@@ -62,14 +64,9 @@ export default function Team() {
   const api = useBrandApi();
   const toast = useToast();
   const { account } = useSession();
+  const navigate = useNavigate();
   const team = useLoad((signal) => api.get<TeamMember[]>('/api/brand/team', undefined, signal), [api]);
-  const [invite, setInvite] = useState({
-    role: 'brand_member' as TeamRole,
-    username: '',
-    name: '',
-    permissions: ['labels', 'scans'] as Permission[],
-    password: temporaryPassword(),
-  });
+  const [invite, setInvite] = useState(blankInvite);
   const [secret, setSecret] = useState<{ title: string; username: string; password: string } | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<{ name: string; role: TeamRole; permissions: Permission[] }>({ name: '', role: 'brand_member', permissions: [] });
@@ -79,6 +76,17 @@ export default function Team() {
   const act = useAction();
   const members = team.data ?? [];
   const editing = members.find((m) => m.id === editId);
+  const editPanel = useRef<HTMLElement>(null);
+  const secretPlace = useRef<HTMLDivElement>(null);
+  // What was asked for opens away from the row that was pressed: bring it into view, with the cursor in it.
+  useEffect(() => {
+    if (editId === null) return;
+    editPanel.current?.scrollIntoView?.({ block: 'nearest' });
+    editPanel.current?.querySelector('input')?.focus({ preventScroll: true });
+  }, [editId]);
+  useEffect(() => {
+    if (secret) secretPlace.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [secret]);
   const isSelf = (m: TeamMember) => account?.id === m.id;
   const replace = (updated: TeamMember) => team.setData((list) => (list ?? []).map((m) => (m.id === updated.id ? updated : m)));
 
@@ -96,7 +104,8 @@ export default function Team() {
     if (!created) return;
     team.setData((list) => [...(list ?? []), created]);
     setSecret({ title: `Sign-in details for ${created.name || created.username}`, username: created.username, password: invite.password });
-    setInvite({ ...invite, username: '', name: '', password: temporaryPassword() });
+    // The next person is not an admin just because the last one was.
+    setInvite({ ...blankInvite(), password: temporaryPassword() });
   }
 
   function startEdit(m: TeamMember) {
@@ -156,7 +165,9 @@ export default function Team() {
     const self = isSelf(m);
     return [
       { label: 'Edit access', onSelect: () => startEdit(m) },
-      { label: 'Reset password', onSelect: () => setDialog({ kind: 'reset', member: m }) },
+      isSelf(m)
+        ? { label: 'Change my password', onSelect: () => navigate('/change-password') }
+        : { label: 'Reset password', onSelect: () => setDialog({ kind: 'reset', member: m }) },
       m.status === 'suspended'
         ? { label: 'Let them sign in again', onSelect: () => setDialog({ kind: 'reactivate', member: m }) }
         : { label: 'Suspend', disabled: self, note: self ? "You can't suspend yourself" : undefined, onSelect: () => setDialog({ kind: 'suspend', member: m }) },
@@ -189,7 +200,11 @@ export default function Team() {
       />
       <div className="grid split">
         <div className="stack">
-          {secret ? <SecretCard title={secret.title} username={secret.username} password={secret.password} onDone={() => setSecret(null)} /> : null}
+          {secret ? (
+            <div ref={secretPlace}>
+              <SecretCard title={secret.title} username={secret.username} password={secret.password} onDone={() => setSecret(null)} />
+            </div>
+          ) : null}
           <section className="panel scroll" aria-labelledby="team-title">
             <header>
               <h3 id="team-title">People with access</h3>
@@ -232,7 +247,7 @@ export default function Team() {
           </section>
 
           {editing ? (
-            <section className="panel grid" style={{ gap: 12 }} aria-labelledby="edit-title">
+            <section className="panel grid" style={{ gap: 12 }} aria-labelledby="edit-title" ref={editPanel}>
               <header style={{ margin: 0 }}>
                 <h3 id="edit-title">Edit {editing.username}</h3>
                 <button type="button" className="btn small" onClick={() => setEditId(null)}>

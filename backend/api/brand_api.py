@@ -12,9 +12,11 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+import activity
 import audit
 import codes
 import config
+import scan_decision
 import scan_history
 from auth import PERMISSIONS, create_account, current_account, hash_password
 from database import get_db, get_next_id
@@ -50,7 +52,7 @@ def require_brand_admin(request: Request, brand_id: Optional[int] = None) -> int
     if account is None:
         raise HTTPException(401, "Sign in required")
     if account["role"] not in ("godmode", "brand_admin"):
-        raise HTTPException(403, "Only brand admins can manage the team")
+        raise HTTPException(403, "Only a brand admin can do this")
     return brand_scope(request, None, brand_id)
 
 
@@ -74,6 +76,11 @@ def _product_name(pattern: Optional[dict]) -> str:
 
 def _genuine(scan: dict) -> bool:
     return scan.get("verdict") == "AUTHENTIC"
+
+
+def _looks_copied(scan: dict) -> bool:
+    """The shopper was told "Copy suspected": the label itself read like a copy, not the photo of it."""
+    return not _genuine(scan) and scan.get("reason") in scan_decision.LABEL_REASONS
 
 
 _km = scan_history.km
@@ -101,13 +108,42 @@ ALERT_STATUSES = ("new", "investigating", "closed")
 
 
 def _label_status(pattern: dict) -> str:
-    """Where a label stands for shoppers, as the Alerts page shows it."""
+    """Where a label stands for shoppers, as the dashboard shows it. The same split as scan_result.registration."""
     status = pattern.get("status")
     if status == codes.FLAGGED:
         return "flagged"
     if status == codes.BLOCKED:
         return "blocked"
+    if status in codes.DEACTIVATED:
+        return "withdrawn"
+    if status in codes.PENDING:
+        return "not_active"
     return "active"
+
+
+def _recalled(brand_id: int, labels) -> set[int]:
+    """Which of these labels a live recall covers: whoever scans one reads the recall notice, not the normal answer."""
+    from api.recall_api import _covers                     # recall_api needs this module, so not at the top
+    live = [r["scope"] for r in get_db().recalls.find({"brand_id": brand_id, "status": "active"}, {"_id": 0, "scope": 1})]
+    return {p["id"] for p in labels if any(_covers(scope, p) for scope in live)} if live else set()
+
+
+def _about_the_label(scan: dict) -> bool:
+    """A failed scan that says something about the label, and not about a dark or shaky photo of it.
+    Scans from before reasons were recorded have none, and count."""
+    return not scan.get("retake_requested") and (
+        scan.get("reason") is None or scan["reason"] in scan_decision.LABEL_REASONS)
+
+
+def _came_back(note: dict, pattern: dict, failed: list[dict]) -> bool:
+    """Whether something happened since the brand closed this alert: the label failed again, or got a new
+    flag. A label that is out of use stays closed, because whoever scans it is already told so."""
+    since = note.get("updated_at")
+    if note.get("status") != "closed" or since is None or _label_status(pattern) not in ("active", "flagged"):
+        return False
+    flagged_at = pattern.get("flagged_at")
+    return bool(flagged_at and flagged_at > since) or any(
+        s["created_at"] > since and _about_the_label(s) for s in failed)
 
 
 def compute_alerts(brand_id: int) -> list[dict]:
@@ -117,21 +153,27 @@ def compute_alerts(brand_id: int) -> list[dict]:
     for scan in _brand_scans(brand_id):
         if scan.get("pattern_id") in patterns:
             by_pattern[scan["pattern_id"]].append(scan)
-    statuses = {s["pattern_id"]: s.get("status", "new") for s in db.alert_statuses.find({"brand_id": brand_id}, {"_id": 0})}
+    notes = {s["pattern_id"]: s for s in db.alert_statuses.find({"brand_id": brand_id}, {"_id": 0})}
+    recalled = _recalled(brand_id, [patterns[pid] for pid in by_pattern])
 
     alerts = []
     for pid, scans in by_pattern.items():
         scans.sort(key=lambda s: s["created_at"])
         reasons, severity = [], None
 
-        failed = [s for s in scans if not _genuine(s)]
+        pattern = patterns[pid]
+        # Scans refused because the brand blocked the label say nothing new about it. A label switched off at the
+        # printer is another matter: somebody is scanning one that should never have left.
+        switched_off = _label_status(pattern) == "withdrawn"
+        failed = [s for s in scans if not _genuine(s)
+                  and (switched_off or s.get("reason") != scan_decision.WITHDRAWN)]
         most, start = 0, 0
         for end, scan in enumerate(failed):
             while scan["created_at"] - failed[start]["created_at"] > timedelta(hours=24):
                 start += 1
             most = max(most, end - start + 1)
         if most >= FAILED_SCANS_24H:
-            reasons.append(f"{most} scans could not verify within 24 h")
+            reasons.append(f"{most} scans did not match within 24 h")
             severity = "high"
 
         located = [s for s in scans if s.get("location")]
@@ -148,26 +190,36 @@ def compute_alerts(brand_id: int) -> list[dict]:
             reasons.append(f"Scanned {round(fastest[0]):,} km apart within {gap}")
             severity = severity or "medium"
 
-        pattern = patterns[pid]
+        only_blocked = False
         # A label scan history flagged (or that was blocked from here) stays listed, so it can be acted on.
         for why in pattern.get("flag_reasons") or []:
-            if why not in reasons:
+            # Its "Scanned 400 km apart" and the one above are the same fact: say it once.
+            if why not in reasons and not (fastest and why.startswith("Scanned ")):
                 reasons.append(why)
         if pattern.get("status") == codes.FLAGGED or pattern.get("status_before_block"):
             severity = "high"
             if not reasons:
-                reasons.append("Blocked from the dashboard" if pattern.get("status_before_block") else "Flagged by scan history")
+                only_blocked = bool(pattern.get("status_before_block"))
+                reasons.append("Blocked from the dashboard" if only_blocked else "Flagged by scan history")
 
         if reasons:
+            note = notes.get(pid) or {}
+            back = _came_back(note, pattern, failed)
             alerts.append({
                 "pattern_id": pid, "serial": pattern.get("serial_number"), "product": _product_name(pattern),
+                "batch_no": (pattern.get("product") or {}).get("batch_no"),
                 "scans": len(scans), "failed": len(failed),
                 "spread_km": round(spread) if spread is not None else None,
                 "first_seen": _iso(scans[0]["created_at"]), "last_seen": _iso(scans[-1]["created_at"]),
-                "severity": severity, "reasons": reasons, "status": statuses.get(pid, "new"),
-                "label_status": _label_status(pattern),
+                "severity": severity, "reasons": reasons,
+                # Nothing is left to look at when the brand blocked it by hand and nothing else happened.
+                "status": "new" if back else note.get("status", "closed" if only_blocked else "new"),
+                # When the brand closed it, if it has come back since.
+                "closed_before": _iso(note["updated_at"]) if back else None,
+                "label_status": _label_status(pattern), "recalled": pid in recalled,
             })
-    alerts.sort(key=lambda a: (a["severity"] != "high", a["last_seen"]), reverse=False)
+    # The serious ones first, and the latest first among those.
+    alerts.sort(key=lambda a: a["last_seen"], reverse=True)
     alerts.sort(key=lambda a: a["severity"] != "high")
     return alerts
 
@@ -184,10 +236,13 @@ def list_alerts(request: Request, brand_id: Optional[int] = Query(None)):
 @router.patch("/api/brand/alerts/{pattern_id}")
 def set_alert_status(pattern_id: int, body: StatusBody, request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "scans", brand_id)
-    if not get_db().patterns.find_one({"id": pattern_id, "brand_id": scope}):
+    db = get_db()
+    if not db.patterns.find_one({"id": pattern_id, "brand_id": scope}):
         raise HTTPException(404, "Label not found")
-    get_db().alert_statuses.update_one({"brand_id": scope, "pattern_id": pattern_id},
-                                       {"$set": {"status": body.status, "updated_at": datetime.utcnow()}}, upsert=True)
+    one = {"brand_id": scope, "pattern_id": pattern_id}
+    before = (db.alert_statuses.find_one(one, {"_id": 0}) or {}).get("status", "new")
+    db.alert_statuses.update_one(one, {"$set": {"status": body.status, "updated_at": datetime.utcnow()}}, upsert=True)
+    audit.record(request, "alert.status", f"brand:{scope}/pattern:{pattern_id}", before={"status": before}, after={"status": body.status})
     return {"pattern_id": pattern_id, "status": body.status}
 
 
@@ -215,7 +270,7 @@ def label_action(pattern_id: int, body: LabelActionBody, request: Request, brand
     if not done.modified_count:
         raise HTTPException(409, "The label changed while you were looking. Reload and try again.")
     after = db.patterns.find_one({"id": pattern_id}, {"_id": 0})
-    audit.record(request, f"label.{body.action}", f"pattern:{pattern_id}",
+    audit.record(request, f"label.{body.action}", f"brand:{scope}/pattern:{pattern_id}",
                  before={"status": label.get("status")}, after={"status": after.get("status")})
     return {"pattern_id": pattern_id, "label_status": _label_status(after)}
 
@@ -227,13 +282,14 @@ def overview(request: Request, brand_id: Optional[int] = Query(None), days: int 
              tz_offset_minutes: int = Query(0, ge=-720, le=840)):
     scope = brand_scope(request, "scans", brand_id)
     db = get_db()
-    now = datetime.utcnow()
-    since = now - timedelta(days=days)
     offset = timedelta(minutes=tz_offset_minutes)
+    today = (datetime.utcnow() + offset).date()
+    # Whole days on the viewer's own calendar, today included: the tiles, the chart and the list of scans
+    # opened from them then all count the same scans.
+    since = today - timedelta(days=days - 1)
     patterns = _brand_patterns(scope)
-    scans = [s for s in _brand_scans(scope) if s["created_at"] >= since]
+    scans = [s for s in _brand_scans(scope) if (s["created_at"] + offset).date() >= since]
 
-    today = (now + offset).date()
     buckets = {(today - timedelta(days=i)).isoformat(): {"genuine": 0, "not_verified": 0} for i in range(days)}
     for scan in scans:
         day = (scan["created_at"] + offset).date().isoformat()
@@ -244,6 +300,8 @@ def overview(request: Request, brand_id: Optional[int] = Query(None), days: int 
     warranties = list(db.warranties.find({"pattern_id": {"$in": list(patterns)}}, {"_id": 0})) if patterns else []
     located = sorted((s for s in scans if s.get("location")), key=lambda s: s["created_at"], reverse=True)[:300]
     brand = db.brands.find_one({"id": scope}, {"_id": 0}) or {}
+    # Still to be looked at. A blocked label is dealt with: shoppers are told it was withdrawn.
+    waiting = [a for a in compute_alerts(scope) if a["status"] != "closed" and a["label_status"] in ("active", "flagged")]
 
     return {
         "brand": {"id": scope, "name": brand.get("name"), "sample": bool(brand.get("sample"))},
@@ -252,18 +310,21 @@ def overview(request: Request, brand_id: Optional[int] = Query(None), days: int 
             "scans": len(scans),
             "genuine": sum(_genuine(s) for s in scans),
             "not_verified": sum(not _genuine(s) for s in scans),
-            "suspicious": sum(s.get("verdict") == "SUSPICIOUS" for s in scans),
-            "counterfeit": sum(s.get("verdict") == "COUNTERFEIT" for s in scans),
+            # The three kinds of "not matched". Each scan is in one of them, so they add up to not_verified.
+            "copy_suspected": sum(_looks_copied(s) for s in scans),
+            "suspicious": sum(not _genuine(s) and not _looks_copied(s) and s.get("verdict") != "COUNTERFEIT" for s in scans),
+            "counterfeit": sum(s.get("verdict") == "COUNTERFEIT" and not _looks_copied(s) for s in scans),
             "labels_scanned": len({s.get("pattern_id") for s in scans if s.get("pattern_id") is not None}),
             "scans_without_location": sum(not s.get("location") for s in scans),
             "open_reports": sum(r.get("status", "new") != "closed" for r in reports),
-            "new_warranties": sum(w["created_at"] >= since for w in warranties),
+            "new_warranties": sum((w["created_at"] + offset).date() >= since for w in warranties),
         },
         "series": [{"date": day, **counts} for day, counts in sorted(buckets.items())],
         "points": [{"lat": s["location"]["lat"], "lng": s["location"]["lng"], "accuracy_m": s["location"].get("accuracy_m"),
                     "genuine": _genuine(s), "serial": patterns.get(s.get("pattern_id"), {}).get("serial_number"),
                     "created_at": _iso(s["created_at"])} for s in located],
-        "attention": [a for a in compute_alerts(scope) if a["status"] != "closed"][:5],
+        "attention": waiting[:5],
+        "attention_total": len(waiting),
     }
 
 
@@ -274,6 +335,7 @@ def _scan_row(scan: dict, patterns: dict[int, dict]) -> dict:
     return {
         "id": scan["id"], "created_at": _iso(scan["created_at"]), "pattern_id": scan.get("pattern_id"),
         "serial": (pattern or {}).get("serial_number"), "product": _product_name(pattern) if pattern else None,
+        "batch_no": ((pattern or {}).get("product") or {}).get("batch_no"),
         "verdict": scan.get("verdict"), "confidence": scan.get("confidence"),
         "location": scan.get("location"), "location_status": scan.get("location_status", "unknown"),
         # Why a scan wasn't confirmed (scan_decision reason code), and on which photo of the scan it
@@ -282,21 +344,40 @@ def _scan_row(scan: dict, patterns: dict[int, dict]) -> dict:
     }
 
 
+# The result filter: everything that matched, everything that didn't, or one of the three kinds of "didn't",
+# split as on the overview.
+_RESULTS: dict[str, Callable[[dict], bool]] = {
+    "all": lambda s: True,
+    "genuine": _genuine,
+    "not_verified": lambda s: not _genuine(s),
+    "copy_suspected": _looks_copied,
+    "not_confirmed": lambda s: not _genuine(s) and not _looks_copied(s) and s.get("verdict") != "COUNTERFEIT",
+    "not_registered": lambda s: s.get("verdict") == "COUNTERFEIT" and not _looks_copied(s),
+}
+
+
 @router.get("/api/brand/scans")
 def list_scans(request: Request, brand_id: Optional[int] = Query(None),
-               result: Literal["all", "genuine", "not_verified"] = Query("all"),
+               result: Literal["all", "genuine", "not_verified", "copy_suspected", "not_confirmed", "not_registered"] = Query("all"),
                location: Literal["any", "shared", "not_shared"] = Query("any"),
+               since: Optional[date] = Query(None), until: Optional[date] = Query(None),
+               tz_offset_minutes: int = Query(0, ge=-720, le=840),
                q: str = Query("", max_length=100), limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)):
+    """Newest first. `since` and `until` are days on the viewer's own calendar, both included; `q` looks in
+    the label's number, its product and its batch."""
     scope = brand_scope(request, "scans", brand_id)
     patterns = _brand_patterns(scope)
-    rows = [_scan_row(s, patterns) for s in sorted(_brand_scans(scope), key=lambda s: s["created_at"], reverse=True)]
-    if result != "all":
-        rows = [r for r in rows if (r["verdict"] == "AUTHENTIC") == (result == "genuine")]
+    shift = timedelta(minutes=tz_offset_minutes)
+    scans = [s for s in _brand_scans(scope)
+             if (since is None or (s["created_at"] + shift).date() >= since)
+             and (until is None or (s["created_at"] + shift).date() <= until)]
+    rows = [_scan_row(s, patterns) for s in sorted(scans, key=lambda s: s["created_at"], reverse=True)]
+    rows = [r for r in rows if _RESULTS[result](r)]
     if location != "any":
         rows = [r for r in rows if bool(r["location"]) == (location == "shared")]
     if q.strip():
         needle = q.strip().lower()
-        rows = [r for r in rows if needle in (r["serial"] or "").lower() or needle in (r["product"] or "").lower()]
+        rows = [r for r in rows if any(needle in (r[k] or "").lower() for k in ("serial", "product", "batch_no"))]
     return {"total": len(rows), "scans": rows[offset:offset + limit]}
 
 
@@ -323,9 +404,14 @@ def scan_detail(vid: int, request: Request, brand_id: Optional[int] = Query(None
     scan = get_db().verifications.find_one({"id": vid, "brand_id": scope}, {"_id": 0})
     if not scan:
         raise HTTPException(404, "Scan not found")
-    row = _scan_row(scan, _brand_patterns(scope))
+    patterns = _brand_patterns(scope)
+    row = _scan_row(scan, patterns)
+    label = patterns.get(scan.get("pattern_id"))
     cells = (scan.get("matrix") or {}).get("cells")
     row.update({
+        # How the label stands for shoppers now, so it can be blocked or cleared from the scan itself.
+        "label_status": _label_status(label) if label else None,
+        "recalled": bool(label and _recalled(scope, [label])),
         # Which cells of the two colour grids were misread (cdp_engine._matrix_front): 192 characters,
         # top grid first. Absent on classic labels, older scans and grids that did not decode.
         "cells": cells if isinstance(cells, str) and len(cells) == 192 else None,
@@ -342,17 +428,19 @@ def scan_detail(vid: int, request: Request, brand_id: Optional[int] = Query(None
 def list_reports(request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "scans", brand_id)
     reports = sorted(get_db().reports.find({"brand_id": scope}, {"_id": 0}), key=lambda r: r["created_at"], reverse=True)
-    return [{"id": r["id"], "ref": r.get("ref"), "code": r.get("code"), "issue_type": r.get("issue_type"),
-             "store": r.get("store"), "notes": r.get("notes"), "status": r.get("status", "new"),
-             "created_at": _iso(r["created_at"])} for r in reports]
+    from api.report_api import report_row     # that module needs this one first
+    return [report_row(r) for r in reports]
 
 
 @router.patch("/api/brand/reports/{rid}")
 def set_report_status(rid: int, body: StatusBody, request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "scans", brand_id)
-    if not get_db().reports.find_one({"id": rid, "brand_id": scope}):
+    report = get_db().reports.find_one({"id": rid, "brand_id": scope}, {"_id": 0})
+    if not report:
         raise HTTPException(404, "Report not found")
     get_db().reports.update_one({"id": rid}, {"$set": {"status": body.status}})
+    audit.record(request, "report.status", f"brand:{scope}/report:{rid}", before={"status": report.get("status", "new")},
+                 after={"status": body.status})
     return {"id": rid, "status": body.status}
 
 
@@ -402,14 +490,29 @@ def list_products(request: Request, brand_id: Optional[int] = Query(None)):
     return sorted(out, key=lambda g: (-g["labels"], g["name"]))
 
 
+@router.get("/api/brand/product-names")
+def list_product_names(request: Request, brand_id: Optional[int] = Query(None)):
+    """Names and batches only, for whoever runs the offers and the shopper screen: they choose a product
+    there without being given the labels themselves."""
+    scope = brand_scope(request, "offers", brand_id)
+    found: dict[str, set] = defaultdict(set)
+    for pattern in _brand_patterns(scope).values():
+        product = pattern.get("product") or {}
+        if product.get("name"):
+            found[product["name"]].add(product.get("batch_no"))
+    return [{"name": name, "batches": sorted(b for b in batches if b)} for name, batches in sorted(found.items())]
+
+
 @router.get("/api/brand/labels")
 def list_labels(request: Request, brand_id: Optional[int] = Query(None), product: str = Query("", max_length=200)):
     scope = brand_scope(request, "labels", brand_id)
     counts, _, last = _scan_counts(scope)
     labels = [p for p in _brand_patterns(scope).values() if not product or _product_name(p) == product]
     labels.sort(key=lambda p: p["created_at"], reverse=True)
+    recalled = _recalled(scope, labels)
     return [{"id": p["id"], "serial": p.get("serial_number"), "product": _product_name(p),
              "batch_no": (p.get("product") or {}).get("batch_no"), "created_at": _iso(p["created_at"]),
+             "label_status": _label_status(p), "recalled": p["id"] in recalled,
              "scans": counts[p["id"]], "last_scan": _iso(last.get(p["id"]))} for p in labels]
 
 
@@ -423,6 +526,11 @@ def create_label(request: Request, body: dict = Body(...), brand_id: Optional[in
         raise HTTPException(422, exc.errors(include_url=False, include_context=False))
     if data.product is None:
         raise HTTPException(422, "Product details are required for brand labels")
+    serial = data.serial_number.strip()
+    # Shoppers' reports and recalls find a label by its serial, so no two labels may share one (the same rule as
+    # for print jobs). Written in other capitals it is still the same serial to a person.
+    if codes.find_by_serial(serial, {"_id": 1}):
+        raise HTTPException(409, f"Serial {serial} already exists. Choose another.")
     return create(data)
 
 
@@ -515,7 +623,7 @@ def add_team_member(body: TeamMemberBody, request: Request, brand_id: Optional[i
         (list(PERMISSIONS) if body.role == "brand_admin" else []),
         created_by=creator["id"],
     )
-    audit.record(request, "team.add", f"account:{account['id']}", after={"username": account["username"], "role": account["role"]})
+    audit.record(request, "team.add", f"brand:{scope}/account:{account['id']}", after={"username": account["username"], "role": account["role"]})
     return team_row(account)
 
 
@@ -544,7 +652,7 @@ def update_team_member(aid: int, body: TeamMemberPatch, request: Request, brand_
         changes.update({"password_hash": hash_password(body.new_password), "must_change_password": True})
     if changes:
         db.accounts.update_one({"id": aid}, {"$set": changes})
-        audit.record(request, "team.update", f"account:{aid}", before={"role": account["role"], "permissions": account.get("permissions", [])},
+        audit.record(request, "team.update", f"brand:{scope}/account:{aid}", before={"role": account["role"], "permissions": account.get("permissions", [])},
                      after={k: v for k, v in changes.items() if k != "password_hash"} | ({"password_reset": True} if body.new_password else {}))
         if body.new_password or body.role is not None:
             db.sessions.delete_many({"account_id": aid}) if hasattr(db.sessions, "delete_many") else \
@@ -566,7 +674,7 @@ def remove_team_member(aid: int, request: Request, brand_id: Optional[int] = Que
     db.accounts.delete_one({"id": aid})
     for session in db.sessions.find({"account_id": aid}):
         db.sessions.delete_one({"token_hash": session["token_hash"]})
-    audit.record(request, "team.remove", f"account:{aid}", before={"username": target["username"], "role": target["role"]})
+    audit.record(request, "team.remove", f"brand:{scope}/account:{aid}", before={"username": target["username"], "role": target["role"]})
     return {"ok": True}
 
 
@@ -590,7 +698,7 @@ def suspend_team_member(aid: int, request: Request, brand_id: Optional[int] = Qu
     changes = {"status": "suspended", "suspended_at": datetime.utcnow()}
     db.accounts.update_one({"id": aid}, {"$set": changes})
     end_sessions_of(aid)
-    audit.record(request, "team.suspend", f"account:{aid}", before={"status": "active"},
+    audit.record(request, "team.suspend", f"brand:{scope}/account:{aid}", before={"status": "active"},
                  after={"username": target["username"], "status": "suspended"})
     return team_row({**target, **changes})
 
@@ -605,7 +713,7 @@ def reactivate_team_member(aid: int, request: Request, brand_id: Optional[int] =
     if not target:
         raise HTTPException(404, "Team member not found")
     db.accounts.update_one({"id": aid}, {"$set": {"status": "active"}, "$unset": {"suspended_at": ""}})
-    audit.record(request, "team.reactivate", f"account:{aid}", before={"status": target.get("status", "active")},
+    audit.record(request, "team.reactivate", f"brand:{scope}/account:{aid}", before={"status": target.get("status", "active")},
                  after={"username": target["username"], "status": "active"})
     return team_row({**target, "status": "active"})
 
@@ -617,13 +725,24 @@ def brand_activity(request: Request, brand_id: Optional[int] = Query(None), limi
     """What happened in this brand: its own people's actions and anything done to the brand itself.
     Brand admins only. Network addresses and hash-chain internals are not shown."""
     scope = require_brand_admin(request, brand_id)
-    events = audit.search(limit=limit, brand_id=scope, action_prefix=prefix or None, actor=actor or None, before_seq=before_seq)
+    team = activity.people(list(get_db().accounts.find({"brand_id": scope}, {"_id": 0, "username": 1, "name": 1})))
+    events = audit.search(limit=limit, brand_id=scope, action_prefix=prefix or None, actor=actor or None,
+                          usernames=activity.usernames_called(actor or "", team), before_seq=before_seq)
+    names = activity.names_for(events)
+    vendors = {v["id"]: v["name"] for v in get_db().vendors.find({}, {"_id": 0, "id": 1, "name": 1})}
     rows = []
     for e in events:
         a = e.get("actor") or {}
-        who = "Platform admin" if a.get("role") == "godmode" else a.get("username")
-        rows.append({"seq": e["seq"], "at": e["at"], "actor": who, "role": a.get("role"), "action": e["action"],
-                     "target": e.get("target"), "before": e.get("before"), "after": e.get("after")})
+        # Its own people by username; the platform and a printing vendor only as such, not who there did it.
+        who = a.get("username")
+        if a.get("role") == "godmode":
+            who = "Platform admin"
+        elif a.get("vendor_id") is not None:
+            who = vendors.get(a["vendor_id"], "Printing vendor")
+        rows.append({"seq": e["seq"], "at": e["at"], "actor": who, "actor_name": team.get(a.get("username")),
+                     "role": a.get("role"), "action": e["action"],
+                     "target": e.get("target"), "names": activity.targets_of(e, names),
+                     "before": e.get("before"), "after": e.get("after")})
     return {"events": rows, "next_before": rows[-1]["seq"] if len(rows) == limit else None}
 
 
@@ -669,6 +788,11 @@ class OfferPatch(BaseModel):
     active: Optional[bool] = None
 
 
+# When two offers fit the same label, shoppers see the one made last. Changing or pausing an older one does
+# not move it in front, so what shoppers see never depends on which offer somebody happened to open.
+_NEWEST_FIRST = [("created_at", -1), ("id", -1)]
+
+
 def _offer_out(offer: dict) -> dict:
     out = {k: v for k, v in offer.items() if k != "_id"}
     for key in ("created_at", "updated_at"):
@@ -679,7 +803,7 @@ def _offer_out(offer: dict) -> dict:
 @router.get("/api/brand/offers")
 def list_offers(request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "offers", brand_id)
-    offers = get_db().offers.find({"brand_id": scope}, {"_id": 0}).sort("updated_at", -1)
+    offers = get_db().offers.find({"brand_id": scope}, {"_id": 0}).sort(_NEWEST_FIRST)
     return [_offer_out(offer) for offer in offers]
 
 
@@ -690,6 +814,8 @@ def create_offer(body: OfferBody, request: Request, brand_id: Optional[int] = Qu
     offer = {"id": get_next_id("offers"), "brand_id": scope, **_blank_to_none(body.model_dump(mode="json")),
              "views": 0, "clicks": 0, "copies": 0, "created_at": now, "updated_at": now}
     get_db().offers.insert_one(dict(offer))
+    audit.record(request, "offer.create", f"brand:{scope}/offer:{offer['id']}",
+                 after={k: offer[k] for k in ("headline", "starts_on", "ends_on", "active")})
     return _offer_out(offer)
 
 
@@ -705,8 +831,11 @@ def update_offer(oid: int, body: OfferPatch, request: Request, brand_id: Optiona
         raise HTTPException(422, "headline can't be empty")
     if changes.get("starts_on", offer["starts_on"]) > changes.get("ends_on", offer["ends_on"]):
         raise HTTPException(422, "ends_on must not be before starts_on")
+    changed = {k: v for k, v in changes.items() if offer.get(k) != v}
     changes["updated_at"] = datetime.utcnow()
     db.offers.update_one({"id": oid}, {"$set": changes})
+    if changed:
+        audit.record(request, "offer.update", f"brand:{scope}/offer:{oid}", before={k: offer.get(k) for k in changed}, after=changed)
     return _offer_out({**offer, **changes})
 
 
@@ -714,9 +843,11 @@ def update_offer(oid: int, body: OfferPatch, request: Request, brand_id: Optiona
 def delete_offer(oid: int, request: Request, brand_id: Optional[int] = Query(None)):
     scope = brand_scope(request, "offers", brand_id)
     db = get_db()
-    if not db.offers.find_one({"id": oid, "brand_id": scope}):
+    offer = db.offers.find_one({"id": oid, "brand_id": scope}, {"_id": 0})
+    if not offer:
         raise HTTPException(404, "Offer not found")
     db.offers.delete_one({"id": oid})
+    audit.record(request, "offer.delete", f"brand:{scope}/offer:{oid}", before={"headline": offer["headline"]})
     return {"ok": True}
 
 
@@ -759,7 +890,7 @@ def active_offer_for(pattern: Optional[dict]) -> Optional[dict]:
         return None
     today = offer_today()
     product_name = (pattern.get("product") or {}).get("name")
-    offers = get_db().offers.find({"brand_id": pattern["brand_id"], "active": True}, {"_id": 0}).sort("updated_at", -1)
+    offers = get_db().offers.find({"brand_id": pattern["brand_id"], "active": True}, {"_id": 0}).sort(_NEWEST_FIRST)
     for offer in offers:
         if offer["starts_on"] <= today <= offer["ends_on"] and (not offer.get("product_names") or product_name in offer["product_names"]):
             return {"id": offer["id"], "brand_name": brand_name_for(pattern) or "", "headline": offer["headline"],

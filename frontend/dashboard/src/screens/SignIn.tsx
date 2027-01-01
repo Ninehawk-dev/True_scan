@@ -1,18 +1,21 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import CodeField, { CODE_READY } from '../components/CodeField';
+import Field, { FormError, showFirstProblem } from '../components/Field';
 import ThemeSwitch from '../components/ThemeSwitch';
+import PasswordInput from '../components/PasswordInput';
 import { RegMark } from '../components/ui';
 import { errorText } from '../lib/api';
 import { useSession } from '../lib/session';
 
 export default function SignIn() {
-  const { status, account, signIn, verifyMfa } = useSession();
+  const { status, account, ended, signIn, verifyMfa } = useSession();
   const location = useLocation();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [keep, setKeep] = useState(false);
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Set once the password was right and this role also needs a code from its authenticator app.
@@ -26,9 +29,14 @@ export default function SignIn() {
     navigate(from && from !== '/sign-in' ? from : '/', { replace: true });
   }
 
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!username.trim() || !password) return;
+    if (busy) return;
+    if (!username.trim() || !password) {
+      setTried(true);
+      return showFirstProblem(event.currentTarget);
+    }
+    setTried(false);
     setBusy(true);
     setError(null);
     try {
@@ -49,7 +57,7 @@ export default function SignIn() {
 
   async function submitCode(event: FormEvent) {
     event.preventDefault();
-    if (!mfaToken || !CODE_READY(code)) return;
+    if (busy || !mfaToken || !CODE_READY(code)) return;
     setBusy(true);
     setError(null);
     try {
@@ -77,12 +85,8 @@ export default function SignIn() {
               Open your authenticator app and type the 6-digit code for TrueScan.
             </p>
           </div>
-          {error ? (
-            <div className="notice error" role="alert">
-              {error}
-            </div>
-          ) : null}
-          <CodeField id="signin-code" value={code} onChange={setCode} />
+          <FormError message={error} />
+          <CodeField id="signin-code" value={code} onChange={setCode} autoFocus />
           <button type="submit" className="btn primary block" disabled={busy || !CODE_READY(code)}>
             {busy ? 'Checking…' : 'Sign in'}
           </button>
@@ -116,42 +120,26 @@ export default function SignIn() {
         <div>
           <h2>Sign in</h2>
           <p className="muted small" style={{ marginTop: 4 }}>
-            Brand teams, printing vendors and Godmode all sign in here. Each account sees only what its role allows.
+            For brand teams and printing vendors. Each account sees only what its role allows.
           </p>
         </div>
-        {error ? (
-          <div className="notice error" role="alert">
-            {error}
-          </div>
+        {ended && !error ? (
+          <p className="notice" role="status">
+            You were signed out. Sign in to continue where you were.
+          </p>
         ) : null}
-        <div className="field">
-          <label htmlFor="signin-user">Username</label>
-          <input
-            id="signin-user"
-            autoComplete="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            required
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="signin-pass">Password</label>
-          <input
-            id="signin-pass"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </div>
+        <FormError message={error} />
+        <Field id="signin-user" label="Username" error={tried && !username.trim() && 'Type your username.'}>
+          <input autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} required />
+        </Field>
+        <Field id="signin-pass" label="Password" error={tried && !password && 'Type your password.'}>
+          <PasswordInput autoComplete="current-password" value={password} onChange={setPassword} />
+        </Field>
         <label className="check" htmlFor="signin-keep">
           <input id="signin-keep" type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
           Keep me signed in on this device
         </label>
-        <button type="submit" className="btn primary block" disabled={busy || !username.trim() || !password}>
+        <button type="submit" className="btn primary block" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
         {busy ? (

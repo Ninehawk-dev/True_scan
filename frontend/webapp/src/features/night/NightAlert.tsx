@@ -1,8 +1,9 @@
 import { useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useStartScan } from '../../hooks/useStartScan';
 import { useVerificationService } from '../../hooks/useVerificationService';
-import { formatTimes } from '../../lib/format';
+import { formatCheckedAt, formatTimes } from '../../lib/format';
 import type { ResultReason, ResultState, VerificationResult } from '../../lib/types';
 import { AlertMark } from './marks';
 import { useNightShell } from './useNightShell';
@@ -20,6 +21,8 @@ interface AlertWords {
   advicePhoto: string;
   /** What to do, when the code was typed in. */
   adviceCode: string;
+  /** A new photo may well change this answer, so scanning again is the first button, not the report. */
+  scanFirst?: boolean;
 }
 
 const RETRY_ADVICE =
@@ -30,10 +33,11 @@ const REPORT_ADVICE = "Don't rely on this product yet. Keep it and the receipt, 
 const WORDS: Record<AlertState, AlertWords> = {
   not_confirmed: {
     heading: 'Could not verify',
-    reason: () => "The print didn't match closely enough",
-    status: 'Print not confirmed',
+    reason: () => "We couldn't confirm this label",
+    status: 'Not confirmed',
     advicePhoto: RETRY_ADVICE,
     adviceCode: REPORT_ADVICE,
+    scanFirst: true,
   },
   not_active: {
     heading: 'Not active yet',
@@ -44,33 +48,41 @@ const WORDS: Record<AlertState, AlertWords> = {
     adviceCode: REPORT_ADVICE,
   },
   withdrawn: {
-    heading: 'Could not verify',
-    reason: () => 'This code has been withdrawn',
+    heading: 'Code stopped by the brand',
+    reason: (brand) => `${brand} has withdrawn this code`,
     status: 'Withdrawn',
     advicePhoto: REPORT_ADVICE,
     adviceCode: REPORT_ADVICE,
   },
   not_registered: {
     heading: 'Could not verify',
-    reason: () => "This code isn't in the brand's registry",
+    reason: () => "We don't know this code",
     status: 'Not found',
     advicePhoto: RETRY_ADVICE,
     adviceCode: REPORT_ADVICE,
+    scanFirst: true,
   },
 };
 
 const DAYLIGHT_ADVICE =
   "Scan again in daylight, holding the phone steady until the label looks sharp. If it still can't be checked, report it so the brand can look.";
 
-/** When the label itself looks copied (no colour, colours unreadable, print unlike the record). */
-const COPY_HEADING = 'Copy suspected';
-const COPY_ADVICE =
-  "This label looks like a copy. Don't rely on this product yet: keep it and the receipt, and report it so the brand can check. A badly worn or wet label can look like this too.";
+/**
+ * When the label itself looks copied. One set of words for every such reason: the screen says that
+ * signs of a copy were found, never which signs, so it does not teach anyone what a copy must fix.
+ */
+const COPY_WORDS = {
+  heading: 'Copy suspected',
+  reason: () => 'We found signs that this label may be a copy',
+  status: 'Not confirmed',
+  advicePhoto:
+    "This label may be a copy. Don't rely on this product yet: keep it and the receipt, and report it so the brand can check. A badly worn or wet label can look like this too.",
+  scanFirst: false,
+};
 
 /**
- * Words for the server's reason (backend scan_decision.py), when it gave one. Each says what was
- * seen on the label. Where the label looks copied the heading says so; it never says the product is
- * fake, which a phone photo cannot prove.
+ * Words for the server's reason (backend scan_decision.py), when it gave one. Where the label looks
+ * copied the heading says so; it never says the product is fake, which a phone photo cannot prove.
  */
 const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'adviceCode'> & { heading?: string }>> = {
   label_not_found: {
@@ -83,30 +95,10 @@ const REASON_WORDS: Partial<Record<ResultReason, Omit<AlertWords, 'heading' | 'a
     status: 'No clear photo',
     advicePhoto: DAYLIGHT_ADVICE,
   },
-  colours_missing: {
-    heading: COPY_HEADING,
-    reason: () => "The label's colours are missing, as on a black-and-white copy",
-    status: 'Colours missing',
-    advicePhoto: COPY_ADVICE,
-  },
-  colours_unreadable: {
-    heading: COPY_HEADING,
-    reason: () => "The label's colours don't read like an original print",
-    status: 'Colours unreadable',
-    advicePhoto: COPY_ADVICE,
-  },
-  print_mismatch: {
-    heading: COPY_HEADING,
-    reason: () => "The print doesn't match the brand's record",
-    status: 'Print not confirmed',
-    advicePhoto: COPY_ADVICE,
-  },
-  print_pale: {
-    heading: COPY_HEADING,
-    reason: () => "The label's pattern printed paler than an original print",
-    status: 'Print too pale',
-    advicePhoto: COPY_ADVICE,
-  },
+  colours_missing: COPY_WORDS,
+  colours_unreadable: COPY_WORDS,
+  print_mismatch: COPY_WORDS,
+  print_pale: COPY_WORDS,
   // Not worded as a copy: a shopper with two packs to hand can open one's QR and scan the other.
   codes_differ: {
     reason: () => 'The QR you opened and the SecureCode you scanned belong to two different labels',
@@ -132,8 +124,26 @@ export function NightAlert({ result }: { result: VerificationResult }) {
     ? { ...stateWords, ...reasonWords, adviceCode: reasonWords.advicePhoto }
     : stateWords;
   const reason = words.reason(result.product?.brand ?? 'The brand');
+  const scanFirst = photoCheck && words.scanFirst === true;
+  useDocumentTitle(words.heading);
 
-  const { landing } = useVerdictLanding('bad', words.heading, reason, badge);
+  const { landing } = useVerdictLanding({ tone: 'bad', word: words.heading, sub: reason }, badge);
+
+  const report = (
+    <button
+      key="report"
+      type="button"
+      className={scanFirst ? 'night-btn night-btn-wire' : 'night-btn night-btn-bad'}
+      onClick={() => navigate(`/report?code=${encodeURIComponent(result.code)}${words.heading === COPY_WORDS.heading ? '&issue=copied' : ''}`)}
+    >
+      Report this product
+    </button>
+  );
+  const again = (
+    <button key="again" type="button" className={scanFirst ? 'night-btn night-btn-gold' : 'night-btn night-btn-wire'} onClick={() => startScan()}>
+      Try scanning again
+    </button>
+  );
 
   return (
     <div className={landing ? 'night night-hold' : 'night night-rise'}>
@@ -160,6 +170,12 @@ export function NightAlert({ result }: { result: VerificationResult }) {
               <b>{formatTimes(result.scanCount)}</b>
             </div>
           )}
+          {result.scannedAt && (
+            <div className="row">
+              <span>Checked on</span>
+              <b>{formatCheckedAt(result.scannedAt)}</b>
+            </div>
+          )}
           {result.lastLocation && (
             <div className="row">
               <span>Last location</span>
@@ -179,7 +195,7 @@ export function NightAlert({ result }: { result: VerificationResult }) {
         {!notFound && result.product && (
           <div className="night-card night-row">
             <div>
-              <p className="night-note">This code is registered to</p>
+              <p className="night-note">This code belongs to</p>
               <p className="night-sub-strong">
                 {result.product.name}
                 {result.product.volume ? ` ${result.product.volume}` : ''}
@@ -194,18 +210,7 @@ export function NightAlert({ result }: { result: VerificationResult }) {
           <p className="night-note">{photoCheck ? words.advicePhoto : words.adviceCode}</p>
         </div>
 
-        <div className="night-actions">
-          <button
-            type="button"
-            className="night-btn night-btn-bad"
-            onClick={() => navigate(`/report?code=${encodeURIComponent(result.code)}`)}
-          >
-            Report this product
-          </button>
-          <button type="button" className="night-btn night-btn-wire" onClick={() => startScan()}>
-            Try scanning again
-          </button>
-        </div>
+        <div className="night-actions">{scanFirst ? [again, report] : [report, again]}</div>
       </div>
     </div>
   );

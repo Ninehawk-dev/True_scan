@@ -1,14 +1,16 @@
 import { Bell, BookOpen, History as HistoryIcon, ImageUp, Keyboard, ScanLine, TriangleAlert, User } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '../components/ui/Button';
 import { ICON_BUTTON_CLASS } from '../components/ui/classes';
 import { LogoMark } from '../components/ui/LogoMark';
 import { ScanReticle } from '../features/ScanReticle';
+import { SecureCodePicture } from '../features/SecureCodePicture';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useStartScan } from '../hooks/useStartScan';
 import { useVerificationService } from '../hooks/useVerificationService';
 import { cx } from '../lib/cx';
+import { endScan } from '../lib/retakes';
 
 const QUICK_CARD = 'block rounded-xl border border-line bg-panel p-3 text-left hover:border-ink';
 const QUICK_ICON = 'mb-2 grid h-[34px] w-[34px] place-items-center rounded-[9px] bg-fill text-ink';
@@ -21,6 +23,13 @@ export function Home() {
   const photoMode = useVerificationService().mode === 'photo';
   const [learnOpen, setLearnOpen] = useState(false);
   const learnId = useId();
+
+  // The scanner is fetched while the shopper reads this page, so a weak signal at the shelf does not stop it.
+  useEffect(() => {
+    if (!photoMode) return;
+    const timer = window.setTimeout(() => void import('../features/LabelPhoto').catch(() => undefined), 1200);
+    return () => window.clearTimeout(timer);
+  }, [photoMode]);
 
   return (
     <div className="flex-1 px-[18px] pb-3 pt-[18px]">
@@ -56,10 +65,10 @@ export function Home() {
           tone="dark"
           className="mx-auto mb-3.5 mt-1.5 grid h-[120px] w-[120px] place-items-center rounded-[26px] border-2 border-dashed border-line-strong"
         >
-          <span className="text-[0.72rem] text-muted">SecureCode</span>
+          {photoMode ? <SecureCodePicture className="h-[84px] w-[84px]" /> : <span className="text-[0.72rem] text-muted">SecureCode</span>}
         </ScanReticle>
         <h1 className="mb-1 text-[1.05rem] font-semibold">Check your product</h1>
-        <p className="mb-4 text-[0.72rem] text-muted">Scan the code on the pack to see whether the brand has registered it.</p>
+        <p className="mb-4 text-[0.72rem] text-muted">{photoMode ? 'Scan the SecureCode on the pack to check it with the brand. It looks like the picture above.' : 'Scan the code on the pack to check it with the brand.'}</p>
         <Button onClick={() => startScan()}>
           <ScanLine size={18} aria-hidden="true" />
           Verify a product
@@ -67,7 +76,7 @@ export function Home() {
       </section>
 
       <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-        <Link to="/scan/manual" className={QUICK_CARD}>
+        <Link to="/scan/manual" onClick={endScan} className={QUICK_CARD}>
           <span className={QUICK_ICON}>
             {photoMode ? <ImageUp size={18} aria-hidden="true" /> : <Keyboard size={18} aria-hidden="true" />}
           </span>
@@ -86,7 +95,7 @@ export function Home() {
             <TriangleAlert size={18} aria-hidden="true" />
           </span>
           <span className={QUICK_TITLE}>Report a product</span>
-          <span className={QUICK_NOTE}>Flag a suspicious product</span>
+          <span className={QUICK_NOTE}>Tell the brand about a problem</span>
         </Link>
         <button
           type="button"
@@ -103,22 +112,21 @@ export function Home() {
         </button>
       </div>
 
-      <p className="mt-4 text-center text-[0.72rem] text-muted">
-        <Link to="/calibrate" className="underline">
-          Calibration
-        </Link>{' '}
-        · testing tool, separate from normal scanning
-      </p>
-
       <section id={learnId} hidden={!learnOpen} className="mt-3.5 rounded-xl border border-line p-3.5">
         <h2 className="mb-2 text-[0.9rem] font-semibold">How verification works</h2>
         <ol className="list-decimal space-y-1.5 pl-5 text-[0.8rem]">
-          <li>Scan the SecureCode on the pack, or type the code printed on it.</li>
-          <li>TrueScan checks the code against the manufacturer's registry and how often it has been scanned.</li>
+          <li>{photoMode ? 'Scan the SecureCode on the pack, or upload a photo of it.' : 'Scan the code on the pack, or type it in.'}</li>
+          <li>TrueScan checks it with the brand.</li>
           <li>You see whether the brand has registered it, and its product details.</li>
         </ol>
         <p className="mt-2 text-[0.72rem] text-muted">
           If a check fails, don't use the product. Report it so the brand can act.
+        </p>
+        <p className="mt-3 border-t border-line pt-3 text-[0.72rem] text-muted">
+          For TrueScan staff:{' '}
+          <Link to="/calibrate" className="underline">
+            Calibration
+          </Link>
         </p>
       </section>
     </div>

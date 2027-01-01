@@ -1,6 +1,8 @@
 import { noteCapture, takeCaptureNote } from '../lib/captureNote';
 import { preparePhoto } from '../lib/preparePhoto';
 import { clearQrLink, linkedQrToken } from '../lib/qrLink';
+import { recordScan } from '../lib/recordScan';
+import { reportPhoto } from '../lib/reportPhoto';
 import { RetakeError, scanSessionId } from '../lib/retakes';
 import { createStore } from '../lib/storage';
 import type {
@@ -24,15 +26,15 @@ interface EngineServiceOptions {
   fetchImpl?: typeof fetch;
 }
 
-const NETWORK_MESSAGE = "Couldn't reach the verification service. Check your connection and try again.";
-const TIMEOUT_MESSAGE = 'The check is taking too long. Please try again.';
+export const NETWORK_MESSAGE = 'No internet connection, or it is very weak. Try again.';
+const TIMEOUT_MESSAGE = 'This is taking too long. Your connection may be slow. Try again.';
 /**
  * The engine stops its slowest search after a few seconds and checks one photo at a time, so even
  * a check queued behind another answers well inside this.
  */
 export const VERIFY_TIMEOUT_MS = 45_000;
 export const REQUEST_TIMEOUT_MS = 60_000;
-const SERVICE_MESSAGE = 'The verification service had a problem. Please try again in a moment.';
+export const SERVICE_MESSAGE = 'Something went wrong on our side. Try again in a minute.';
 const TOO_LARGE_MESSAGE = 'That photo is too large to send. Take a new one with the camera.';
 const UNREADABLE_MESSAGE =
   "We couldn't find the SecureCode in that photo. Keep the whole code in the picture, and hold steady.";
@@ -109,10 +111,11 @@ const RETAKE_ADVICE: Record<RetakeReason, string> = {
   photo_glare: 'There is glare on the label. Tilt the pack a little, or turn off the torch.',
   photo_far: 'The label is too small in the photo. Move a little closer.',
   photo_soft: 'The photo is out of focus. Hold the phone a little further away, wait until the label looks sharp, and keep it steady.',
-  photo_video: "That picture came from video, which isn't clear enough for this check. Take a new photo.",
-  grids_unclear: "The label's squares aren't clear. In good light, wait until the label looks sharp, and keep the phone steady.",
-  colours_missing: "The label's colours didn't show. Try again in daylight, without the torch.",
-  colours_unreadable: "The label's colours can't be read clearly. Hold the phone a little further away, in daylight, with no shadow on the label and no torch.",
+  photo_video: 'The photo is not clear enough. Take a new one.',
+  // These three say what to do with the photo, not what the check looked at on the label.
+  grids_unclear: "The label isn't clear. In good light, wait until it looks sharp, and keep the phone steady.",
+  colours_missing: 'Take one more photo in daylight, without the torch.',
+  colours_unreadable: 'Take one more photo in daylight, a little further away, with no shadow on the label and no torch.',
   print_mismatch: 'Take one more photo, straight on and steady, in good light.',
   print_pale: 'Take one more photo in brighter light, near a window if you can, straight on and steady.',
 };
@@ -174,7 +177,7 @@ export function toVerificationResult(raw: unknown): VerificationResult {
         reason,
         firstScan: false,
         scanCount: 0,
-        flags: ["This SecureCode isn't in the brand's registry"],
+        flags: [],
       };
     }
     return {
@@ -261,7 +264,6 @@ export function createEngineVerificationService({
   fetchImpl = (input, init) => fetch(input, init),
 }: EngineServiceOptions): VerificationService {
   const root = baseUrl.replace(/\/+$/, '');
-  let nextScanId = 1;
 
   async function request(path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
     const controller = new AbortController();
@@ -277,18 +279,6 @@ export function createEngineVerificationService({
 
   const postJson = (path: string, body: unknown) =>
     request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-
-  function record(result: VerificationResult): void {
-    const scannedAt = now();
-    const entry: ScanRecord = {
-      id: `scan-${scannedAt.getTime()}-${nextScanId++}`,
-      code: result.code,
-      productName: result.product?.name ?? (result.verdict === 'not_found' ? 'Unknown product' : 'SecureCode product'),
-      scannedAt: scannedAt.toISOString(),
-      verdict: result.verdict,
-    };
-    history.write([entry, ...history.read()]);
-  }
 
   const service: VerificationService = {
     mode: 'photo',
@@ -324,8 +314,7 @@ export function createEngineVerificationService({
       // A retake request throws here, keeping the QR link for the next photo of the same scan.
       const result = toVerificationResult(await response.json());
       clearQrLink();
-      record(result);
-      return result;
+      return recordScan(result, history, now());
     },
 
     async trackOffer(offerId, event) {
@@ -337,7 +326,7 @@ export function createEngineVerificationService({
     },
 
     async verifyCode() {
-      throw new Error('SecureCode labels are checked from a photo. Scan the label or upload a photo of it.');
+      throw new Error("You can't type this code. Scan the SecureCode, or upload a photo of it.");
     },
 
     async getProduct(id) {
@@ -361,17 +350,22 @@ export function createEngineVerificationService({
     },
 
     async submitReport(input) {
+      // A photo that can't be read must not stop the report: it goes without that photo, and the page says so.
+      const photos = (await Promise.all((input.photos ?? []).map(reportPhoto))).filter((photo): photo is string => photo !== null);
       const response = await postJson('/api/reports', {
         code: input.code,
+        product: input.product,
         issue_type: input.issueType,
         store: input.store,
         notes: input.notes,
+        photos: photos.length > 0 ? photos : undefined,
       });
       if (!response.ok) throw new Error((await errorDetail(response)) ?? SERVICE_MESSAGE);
       const body: unknown = await response.json();
       const ref = isObject(body) ? text(body.ref) : undefined;
       if (!ref) throw new Error(SERVICE_MESSAGE);
-      return { ref };
+      const toBrand = isObject(body) && typeof body.to_brand === 'boolean' ? { toBrand: body.to_brand } : {};
+      return { ref, photosKept: (isObject(body) ? count(body.photos) : undefined) ?? 0, ...toBrand };
     },
 
     async registerWarranty(input) {

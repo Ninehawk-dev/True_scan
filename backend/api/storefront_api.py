@@ -18,6 +18,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
+import audit
 import config
 from auth import current_account
 from api.brand_api import brand_scope
@@ -125,9 +126,16 @@ def _covers(doc: dict, pattern: dict) -> bool:
     if kind == "batch":
         return (product.get("batch_no") or "").strip().lower() == (scope.get("batch_no") or "").strip().lower()
     if kind == "serials":
-        serial = pattern.get("serial_number") or ""
-        return bool(serial) and (scope.get("from_serial") or "") <= serial <= (scope.get("to_serial") or "")
+        serial = (pattern.get("serial_number") or "").upper()
+        return bool(serial) and (scope.get("from_serial") or "").upper() <= serial <= (scope.get("to_serial") or "").upper()
     return True
+
+
+def _any_label(brand_id: int, product_name: str, scope: dict) -> bool:
+    """Whether the brand has even one label these blocks would show for."""
+    labels = get_db().patterns.find({"brand_id": brand_id, "product.name": product_name},
+                                    {"_id": 0, "product": 1, "serial_number": 1})
+    return any(_covers({"scope": scope}, p) for p in labels)
 
 
 # The narrower the setting, the more it wins: one code beats its batch, which beats the product.
@@ -185,6 +193,9 @@ def save_storefront(body: StorefrontBody, request: Request, brand_id: Optional[i
         raise HTTPException(422, "Enter the code, or the first and last of the range.")
     key = scope_key(body.product_name, scope)
     existing = _doc(brand, key) or {}
+    # A mistyped code would save blocks no shopper ever sees. Switching old ones off is always allowed.
+    if not (existing and body.state == "off") and not _any_label(brand, body.product_name, scope):
+        raise HTTPException(422, "None of your labels match this. Check the product, batch or codes.")
     doc = {
         "id": existing.get("id") or get_next_id("storefronts"),
         "brand_id": brand, "key": key, **body.model_dump(mode="json"),
@@ -192,7 +203,31 @@ def save_storefront(body: StorefrontBody, request: Request, brand_id: Optional[i
         "updated_at": datetime.utcnow(), "updated_by": current_account(request)["username"],
     }
     get_db().storefronts.update_one({"brand_id": brand, "key": key}, {"$set": doc}, upsert=True)
+    audit.record(request, "shopper_screen.save", f"brand:{brand}/shopper_screen:{doc['id']}",
+                 before={"state": existing.get("state", "off")} if existing else None,
+                 after={"product": body.product_name, "covers": scope_label(scope), "state": body.state})
     return _out(doc)
+
+
+@router.delete("/api/brand/storefront")
+def remove_storefront(request: Request, product: str = Query(..., max_length=200), kind: str = Query("product"),
+                      batch_no: Optional[str] = Query(None), from_serial: Optional[str] = Query(None),
+                      to_serial: Optional[str] = Query(None), brand_id: Optional[int] = Query(None)):
+    """Take one set of blocks away, with its pictures. A wider one, for the batch or the product, shows again."""
+    brand = brand_scope(request, "offers", brand_id)
+    scope = {"kind": kind, "batch_no": batch_no, "from_serial": from_serial, "to_serial": to_serial}
+    doc = _doc(brand, scope_key(product, scope))
+    if not doc:
+        raise HTTPException(404, "Nothing saved for this product yet")
+    get_db().storefronts.delete_one({"brand_id": brand, "key": doc["key"]})
+    for image in doc.get("images", []):
+        try:
+            destroy_cloudinary(image["public_id"])
+        except Exception:
+            pass  # the record is what matters; a stray file can be cleaned up later
+    audit.record(request, "shopper_screen.remove", f"brand:{brand}/shopper_screen:{doc.get('id')}",
+                 before={"product": product, "covers": scope_label(scope), "state": doc.get("state", "off")})
+    return {"removed": True}
 
 
 @router.post("/api/brand/storefront/images")

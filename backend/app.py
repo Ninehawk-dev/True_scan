@@ -49,6 +49,7 @@ from api.calibration_api import router as calibration_router
 from api.print_api import router as print_router
 from api.publish_api import router as publish_router
 from api.recall_api import router as recall_router
+from api.report_api import router as report_router
 from api.seam_api import router as seam_router
 from api.storefront_api import router as storefront_router
 from api.qr_api import router as qr_router
@@ -72,6 +73,7 @@ app.include_router(print_router)
 app.include_router(calibration_router)
 app.include_router(publish_router)
 app.include_router(recall_router)
+app.include_router(report_router)
 app.include_router(seam_router)
 app.include_router(storefront_router)
 app.include_router(qr_router)
@@ -1976,30 +1978,6 @@ def get_product(pid: int):
     return {"pattern_id": p["id"], "serial_number": p["serial_number"], "product": p["product"]}
 
 
-class ReportCreate(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    code: Optional[str] = Field(None, max_length=100)
-    issue_type: str = Field(min_length=1, max_length=40)
-    store: Optional[str] = Field(None, max_length=200)
-    notes: Optional[str] = Field(None, max_length=2000)
-
-
-@app.post("/api/reports")
-def create_report(body: ReportCreate):
-    """A consumer's counterfeit report. Returns the reference shown to them."""
-    db = get_db()
-    rid = get_next_id("reports")
-    ref = f"TS-RP-{rid:05d}"
-    # Link the report to its label's brand so it shows on that brand's dashboard.
-    pattern = db.patterns.find_one({"serial_number": body.code}, {"_id": 0, "id": 1, "brand_id": 1}) if body.code else None
-    db.reports.insert_one({"id": rid, "ref": ref, **body.model_dump(), "status": "new",
-                           "pattern_id": pattern["id"] if pattern else None,
-                           "brand_id": pattern.get("brand_id") if pattern else None,
-                           "created_at": datetime.utcnow()})
-    return {"ref": ref}
-
-
 class WarrantyCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -2020,8 +1998,18 @@ def create_warranty(body: WarrantyCreate):
     db = get_db()
     if not db.patterns.find_one({"id": body.pattern_id}):
         raise HTTPException(404, "Product not found")
-    wid = get_next_id("warranties")
-    db.warranties.insert_one({"id": wid, **body.model_dump(mode="json"), "created_at": datetime.utcnow()})
+    sent = body.model_dump(mode="json")
+    # The same pack and the same person is one warranty, however often the form is sent: the details are
+    # corrected on it, and what they were before is kept.
+    same = next((w for w in db.warranties.find({"pattern_id": body.pattern_id}, {"_id": 0})
+                 if str(w.get("email", "")).lower() == body.email.lower()), None)
+    if same:
+        changed = {k: same.get(k) for k in ("name", "purchase_date") if same.get(k) != sent[k]}
+        if changed:
+            db.warranties.update_one({"id": same["id"]}, {"$set": {k: sent[k] for k in changed},
+                                                          "$push": {"earlier": {**changed, "until": datetime.utcnow()}}})
+        return {"ok": True}
+    db.warranties.insert_one({"id": get_next_id("warranties"), **sent, "created_at": datetime.utcnow()})
     return {"ok": True}
 
 

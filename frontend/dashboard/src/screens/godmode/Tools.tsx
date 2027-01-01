@@ -3,7 +3,7 @@ import { API_BASE } from '../../lib/api';
 
 const TOOLS = [
   { title: 'Generator', path: '/#/generate', about: 'Create single labels for any brand, with Product Details and the brand picker.' },
-  { title: 'Lab scanner', path: '/lab', about: 'Capture test scans and mark each as genuine or counterfeit to measure accuracy.' },
+  { title: 'Lab scanner', path: '/lab', about: 'Capture test scans and mark each as an original or a copy, to measure accuracy.' },
   { title: 'Results & accuracy', path: '/#/results', about: 'Every verification with its four test scores, and accuracy from labelled scans.' },
 ];
 

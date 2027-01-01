@@ -98,6 +98,14 @@ def verify_chain(limit: Optional[int] = None) -> dict:
     return {"ok": True, "checked": len(rows)}
 
 
+def account_target(account: dict) -> str:
+    """How the log names a person: with their brand or vendor, so that organisation finds it in its own log too."""
+    for field, kind in (("brand_id", "brand"), ("vendor_id", "vendor")):
+        if account.get(field) is not None:
+            return f"{kind}:{account[field]}/account:{account['id']}"
+    return f"account:{account['id']}"
+
+
 def recent(limit: int = 100, action_prefix: Optional[str] = None, brand_id: Optional[int] = None) -> list[dict]:
     query: dict = {}
     if action_prefix:
@@ -108,18 +116,24 @@ def recent(limit: int = 100, action_prefix: Optional[str] = None, brand_id: Opti
 
 
 def search(*, limit: int = 100, action_prefix: Optional[str] = None, actor: Optional[str] = None,
+           usernames: Optional[list[str]] = None,
            target: Optional[str] = None, brand_id: Optional[int] = None, vendor_id: Optional[int] = None,
            since: Optional[str] = None, until: Optional[str] = None, before_seq: Optional[int] = None) -> list[dict]:
     """Newest first. Every filter narrows; `before_seq` pages backwards from the last row seen.
+
+    `action_prefix` may hold several, separated by commas. `actor` is part of a username; `usernames`
+    are whole ones that match as well (people found by their name).
 
     A brand or vendor matches an event when it was the actor's organisation *or* the thing acted on,
     so a brand's page shows what Godmode and its vendors did to it as well as what its own team did."""
     import re
     clauses: list[dict] = []
-    if action_prefix:
-        clauses.append({"action": {"$regex": "^" + re.escape(action_prefix)}})
+    prefixes = [re.escape(p.strip()) for p in (action_prefix or "").split(",") if p.strip()]
+    if prefixes:
+        clauses.append({"action": {"$regex": f"^(?:{'|'.join(prefixes)})"}})
     if actor:
-        clauses.append({"actor.username": {"$regex": re.escape(actor), "$options": "i"}})
+        typed = {"actor.username": {"$regex": re.escape(actor), "$options": "i"}}
+        clauses.append({"$or": [typed, {"actor.username": {"$in": usernames}}]} if usernames else typed)
     if target:
         clauses.append({"target": {"$regex": re.escape(target), "$options": "i"}})
     if brand_id is not None:

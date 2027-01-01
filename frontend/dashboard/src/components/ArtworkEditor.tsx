@@ -5,6 +5,8 @@ import {
   MAX_JOINED_QR_MM, MIN_QR_MM, type ArtworkConfig, type ArtworkPage, type LabelFormat, type PatternSize, type Placement, type QrLink, type QrSide,
   type QrSpec, type Rotation, type SeamBand,
 } from '../lib/types';
+import { useUnsaved } from '../lib/unsaved';
+import ConfirmDialog from './ConfirmDialog';
 import { Chip } from './ui';
 
 /** The SecureCode block is 762 units square for a 504-unit pattern (engine layout). */
@@ -85,9 +87,9 @@ export function bandProblem(band: SeamBand, page: ArtworkPage): string | null {
   if (band.x_mm + band.width_mm > page.width_mm + 1e-6 || band.y_mm + band.height_mm > page.height_mm + 1e-6) {
     return `The seal band runs off the page. Keep it within ${page.width_mm} × ${page.height_mm} mm.`;
   }
-  if (bandBarCount(band.width_mm) < 4) return 'The band is too narrow to carry enough bars — make it wider.';
+  if (bandBarCount(band.width_mm) < 4) return 'The seal band is too narrow. Make it wider.';
   if (band.height_mm < BAND_MIN_HEIGHT_MM) {
-    return 'The band is too short for the crease allowance — make it longer across the fold.';
+    return 'The seal band is too short. Make it longer across the fold.';
   }
   return null;
 }
@@ -556,10 +558,14 @@ interface EditorProps {
   config: ArtworkConfig;
   adapter: ArtworkAdapter;
   onChange(config: ArtworkConfig): void;
+  /** What is changed here: the brand's artwork, or the copy of it that one print job prints from. */
+  scope?: 'artwork' | 'job';
+  /** Hears whether the code was moved and not saved yet. */
+  onDirty?(dirty: boolean): void;
   children?: ReactNode;
 }
 
-export default function ArtworkEditor({ config, adapter, onChange, children }: EditorProps) {
+export default function ArtworkEditor({ config, adapter, onChange, scope = 'artwork', onDirty, children }: EditorProps) {
   const quiet = config.quiet_mm ?? 1;
   const [draft, setDraft] = useState<Placement>(() => normal(config.placement));
   const [busy, setBusy] = useState<null | 'save' | 'proof' | 'replace'>(null);
@@ -567,11 +573,23 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
   const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  useEffect(() => setDraft(normal(config.placement)), [config.placement]);
+  const [replacing, setReplacing] = useState<File | null>(null);
+
+  // Loading the page's data again must not undo a move that isn't saved: only other saved numbers do.
+  const saved = JSON.stringify(config.placement);
+  useEffect(() => setDraft(normal(JSON.parse(saved) as Placement)), [saved]);
 
   const page = config.pages[draft.page] ?? config.pages[0];
   const problem = placementProblem(draft, config.pages, quiet);
   const dirty = !same(draft, normal(config.placement));
+  useUnsaved(dirty);
+  const tellDirty = useRef(onDirty);
+  tellDirty.current = onDirty;
+  useEffect(() => {
+    tellDirty.current?.(dirty);
+  }, [dirty]);
+  useEffect(() => () => tellDirty.current?.(false), []);
+  const forJob = scope === 'job' ? ' for this job' : '';
   const set = (changes: Partial<Placement>) => {
     setNotice(null);
     setDraft((d) => withJoinedQr({ ...d, ...changes }, quiet));
@@ -649,7 +667,7 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
         </div>
         <div className="inline">
           <div className="field">
-            <label htmlFor="pl-size">Pattern size</label>
+            <label htmlFor="pl-size">SecureCode size</label>
             <select id="pl-size" value={draft.size_mm} onChange={(e) => set({ size_mm: Number(e.target.value) as PatternSize })}>
               {([7.5, 15] as PatternSize[]).map((s) => (
                 <option key={s} value={s}>
@@ -688,9 +706,8 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
             Seal band across the opening
             <br />
             <span className="small muted">
-              Optional, and nothing else changes when it's off. One fixed drawing, the same on every label, printed across
-              where the pack opens — it answers only whether the pack has been opened. The SecureCode still decides whether
-              it's genuine.
+              Optional. One fixed drawing, the same on every label, printed across where the pack opens. It only shows whether
+              the pack has been opened; the SecureCode still checks the label.
             </span>
           </span>
         </label>
@@ -729,11 +746,7 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
                 Fit clear of the code
               </button>
             </div>
-            <p className="small muted">
-              {Number.isFinite(seam.width_mm) ? bandBarCount(seam.width_mm) : 0} bars across{' '}
-              {Number.isFinite(seam.width_mm) ? seam.width_mm : '—'} mm. The fold runs across the middle of the band,
-              with {BAND_DEAD_MM} mm left clear either side of it — a crease is a curve, and nothing is read there.
-            </p>
+            <p className="small muted">Put the middle of the band exactly on the fold, where the pack opens.</p>
           </div>
         ) : null}
         <label className="check" htmlFor="pl-qr">
@@ -766,8 +779,8 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
             </select>
             <span className="small muted">
               {(qr.link ?? 'label') === 'common'
-                ? 'A plain link to the scanner. The SecureCode does the checking; the QR carries nothing about the label.'
-                : "Shows this label's details before the camera check, and counts each time it is opened."}
+                ? 'Opens the scanner. The same QR on every label.'
+                : "Opens this label's own page. A different QR on every label."}
             </span>
           </div>
         ) : null}
@@ -803,7 +816,7 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
                 value={qr.joined}
                 onChange={(e) => set({ qr: { ...joinedQr(draft, e.target.value as QrSide, quiet), link: qr.link } })}
               >
-                {/* Chosen while making a colour label run; it can be kept here, not picked. */}
+                {/* Chosen while making a print job of colour labels; it can be kept here, not picked. */}
                 {qr.joined === 'corner' ? <option value="corner" disabled>In its corner (colour labels)</option> : null}
                 {QR_SIDES.map((side) => (
                   <option key={side} value={side}>
@@ -875,7 +888,7 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
             onClick={() =>
               void act('save', async () => {
                 onChange(await adapter.save(draft));
-                return 'Placement saved. Print files downloaded from now on use it.';
+                return scope === 'job' ? 'Placement saved for this job. Files downloaded from now on use it.' : 'Placement saved. New print jobs with this artwork use it.';
               })
             }
           >
@@ -892,11 +905,10 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
             type="button"
             className="btn"
             disabled={busy !== null || dirty}
-            title={dirty ? 'Save the placement first' : undefined}
             onClick={() =>
               void act('proof', async () => {
                 await adapter.proof();
-                return 'Proof downloaded: your artwork with a sample code at the saved placement. Sample codes never verify.';
+                return 'Proof downloaded: your artwork with a sample code where it will print. It is only for checking the position; a sample code never scans as registered.';
               })
             }
           >
@@ -913,19 +925,37 @@ export default function ArtworkEditor({ config, adapter, onChange, children }: E
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = '';
-              if (!file) return;
-              void act('replace', async () => {
-                onChange(await adapter.replace(file));
-                return `Replaced with ${file.name}. Check the placement still sits where you want it.`;
-              });
+              if (file) setReplacing(file);
             }}
           />
+          {dirty && !problem ? <span className="small muted">Save the placement before you download a proof.</span> : null}
         </div>
         <p className="small muted">
           File: {config.filename} · last change by {config.updated_by}
         </p>
         {children}
       </div>
+      {replacing ? (
+        <ConfirmDialog
+          title={`Replace ${config.filename}${forJob}?`}
+          confirmLabel="Replace the PDF"
+          busyLabel="Uploading…"
+          careful
+          onCancel={() => setReplacing(null)}
+          onConfirm={() => {
+            const file = replacing;
+            setReplacing(null);
+            void act('replace', async () => {
+              onChange(await adapter.replace(file));
+              return `Replaced with ${file.name}${forJob}. Check that the code still sits where you want it.`;
+            });
+          }}
+        >
+          <p>
+            <b>{replacing.name}</b> takes its place{scope === 'job' ? ' for this print job only' : ' for new print jobs. Jobs that already exist keep their own copy'}. Labels can become another size when the page is.
+          </p>
+        </ConfirmDialog>
+      ) : null}
     </div>
   );
 }

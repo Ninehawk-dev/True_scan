@@ -11,13 +11,13 @@ const CASES: Array<[string, string, string | null]> = [
   ['/scan', 'Scan product code', 'Scan'],
   ['/scan/manual', 'Enter code manually', null],
   ['/verify/TS-4XK9-2210-QW', 'Checking this code', null],
-  ['/result/TS-4XK9-2210-QW', 'Registered', 'More'],
-  ['/product/aurora-vitamin-c-serum', 'Product details', 'More'],
-  ['/product/aurora-vitamin-c-serum/journey', 'Trace journey', 'More'],
+  ['/result/TS-4XK9-2210-QW', 'Registered', 'Last check'],
+  ['/product/aurora-vitamin-c-serum', 'Product details', 'Last check'],
+  ['/product/aurora-vitamin-c-serum/journey', 'Trace journey', 'Last check'],
   ['/history', 'Scan history', 'History'],
   ['/report', 'Report a product', null],
   ['/report/success', 'Report sent', null],
-  ['/product/aurora-vitamin-c-serum/warranty', 'Register warranty', 'More'],
+  ['/product/aurora-vitamin-c-serum/warranty', 'Register warranty', 'Last check'],
 ];
 
 describe('route table (spec §3)', () => {
@@ -27,7 +27,7 @@ describe('route table (spec §3)', () => {
       saveResult(await service.verifyCode('TS-4XK9-2210-QW'));
     }
     renderApp(path);
-    expect(screen.getByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
 
     const nav = screen.queryByRole('navigation', { name: 'Primary' });
     if (tab === null) {

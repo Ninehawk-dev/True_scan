@@ -9,6 +9,7 @@ import { useAsync } from '../hooks/useAsync';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useStartScan } from '../hooks/useStartScan';
 import { useVerificationService } from '../hooks/useVerificationService';
+import { pathsForRecords } from '../lib/resultCache';
 
 export function History() {
   useDocumentTitle('Scan history');
@@ -35,7 +36,8 @@ export function History() {
           ) : (
             <HistoryList
               records={state.data}
-              onOpen={(record) => navigate(`/result/${encodeURIComponent(record.code)}`)}
+              paths={pathsForRecords(state.data)}
+              onOpen={(path) => navigate(path)}
             />
           ))}
       </div>

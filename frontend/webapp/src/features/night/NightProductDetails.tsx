@@ -3,10 +3,13 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAsync } from '../../hooks/useAsync';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
+import { useRecall } from '../../hooks/useRecall';
 import { useVerificationService } from '../../hooks/useVerificationService';
-import { formatDate, formatMonthYear } from '../../lib/format';
+import { expiryState } from '../../lib/expiry';
+import { formatDate, formatMonthYear, formatPrice } from '../../lib/format';
 import { resultForProduct } from '../../lib/resultCache';
 import { SweepMark } from './marks';
+import { NightExpired, NightRecall, NightRecallFailed } from './NightNotices';
 import { NightTopBar } from './NightTopBar';
 import { useNightShell } from './useNightShell';
 
@@ -39,11 +42,15 @@ export function NightProductDetails() {
   // The serial of the unit this device scanned. Absent when the page is opened without a scan.
   const serial = scanned?.code;
   const product = state.status === 'success' ? state.data : null;
+  // The same warnings as on the result: this page is also reached later, from the last check.
+  const { state: recall, retry } = useRecall(serial);
+  const expiry = expiryState(product?.expiryDate);
+  const warned = recall.status === 'found' || expiry.state === 'expired';
 
   const specs = product
     ? [
         product.volume ? { key: 'Volume', value: product.volume } : null,
-        product.mrp ? { key: 'MRP', value: product.mrp } : null,
+        product.mrp ? { key: 'MRP', value: formatPrice(product.mrp) } : null,
         product.batchNo ? { key: 'Batch no.', value: product.batchNo, mono: true } : null,
         product.expiryDate ? { key: 'Best before', value: formatMonthYear(product.expiryDate) } : null,
         product.mfgDate ? { key: 'Manufactured', value: formatDate(product.mfgDate) } : null,
@@ -61,6 +68,11 @@ export function NightProductDetails() {
           </button>
         }
       />
+      {recall.status === 'found' && <NightRecall recall={recall.recall} />}
+      {recall.status !== 'found' && product && expiry.state === 'expired' && (
+        <NightExpired expiry={product.expiryDate} state={expiry} />
+      )}
+      {recall.status === 'failed' && <NightRecallFailed onRetry={retry} />}
       <div className="night-body">
         <p role="status" className="sr-only">
           {shareStatus}
@@ -94,7 +106,7 @@ export function NightProductDetails() {
                 <h2>{product.name}</h2>
                 <p className="night-brandline">{product.brand}</p>
               </div>
-              {verified && (
+              {verified && !warned && recall.status !== 'checking' && (
                 <span className="night-pill">
                   <SweepMark size={16} />
                   Registered
@@ -136,24 +148,26 @@ export function NightProductDetails() {
               <button type="button" className="night-btn night-btn-wire" onClick={() => navigate(`/product/${product.id}/journey`)}>
                 Trace journey
               </button>
-              <button type="button" className="night-btn night-btn-wire" onClick={() => navigate(`/product/${product.id}/warranty`)}>
-                Register warranty
-              </button>
-            </div>
-
-            <h3 className="night-label">Where to buy</h3>
-            <div className="night-card night-sellers">
-              {product.sellers.length > 0 ? (
-                product.sellers.map((seller, index) => (
-                  <div key={seller}>
-                    {index > 0 && <div className="sep" />}
-                    <span>{seller}</span>
-                  </div>
-                ))
-              ) : (
-                <span className="night-empty">No authorised sellers listed yet.</span>
+              {!warned && (
+                <button type="button" className="night-btn night-btn-wire" onClick={() => navigate(`/product/${product.id}/warranty`)}>
+                  Register warranty
+                </button>
               )}
             </div>
+
+            {product.sellers.length > 0 && (
+              <>
+                <h3 className="night-label">Where to buy</h3>
+                <div className="night-card night-sellers">
+                  {product.sellers.map((seller, index) => (
+                    <div key={seller}>
+                      {index > 0 && <div className="sep" />}
+                      <span>{seller}</span>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
           </>
         )}
       </div>

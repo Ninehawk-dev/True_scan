@@ -45,6 +45,8 @@ export function isChallenge(result: LoginResponse): result is MfaChallenge {
 export interface MfaEnrolment {
   secret: string;
   otpauth_uri: string;
+  /** The same link as a QR: one string per row, 1 for a dark square. */
+  qr?: string[];
 }
 
 export type OrgStatus = 'active' | 'suspended';
@@ -74,6 +76,9 @@ export interface ToolAccount {
   mfa_enrolled: boolean;
   must_change_password?: boolean;
   created_at: string;
+  /** Their brand or vendor: when that is suspended they can't sign in either. */
+  org_status?: OrgStatus;
+  org_name?: string | null;
 }
 
 export interface PlatformAccount extends ToolAccount {
@@ -138,6 +143,9 @@ export interface GodmodeOverview {
   totals: { brands: number; vendors: number; labels: number; scans_30d: number; qr_checks_30d?: number; people: number; brands_suspended: number; vendors_suspended: number };
   series: ScanDay[];
   attention: AttentionItem[];
+  /** Worth knowing, nothing to do. */
+  notes?: AttentionItem[];
+  latest?: AuditEvent[];
   pending_presses: number;
 }
 
@@ -149,7 +157,8 @@ export interface VerdictTally {
 
 export interface Signals {
   flagged: (Alert & { brand_id: number; brand_name: string })[];
-  by_brand: { brand_id: number; brand_name: string | null; d7: VerdictTally; d30: VerdictTally }[];
+  /** brand_id null: scans of codes that belong to no brand. */
+  by_brand: { brand_id: number | null; brand_name: string | null; d7: VerdictTally; d30: VerdictTally }[];
   unaccounted: GodmodeJob[];
 }
 
@@ -186,6 +195,7 @@ export interface Alert {
   pattern_id: number;
   serial: string | null;
   product: string;
+  batch_no?: string | null;
   scans: number;
   failed: number;
   spread_km: number | null;
@@ -196,9 +206,14 @@ export interface Alert {
   status: ReviewStatus;
   /** What shoppers are told about the label: flagged = still registered, with a copies warning; blocked = withdrawn. */
   label_status?: LabelStatus;
+  /** A live recall covers the label. */
+  recalled?: boolean;
+  /** When it was last closed, if scans failed again after that and it is "new" once more. */
+  closed_before?: string | null;
 }
 
-export type LabelStatus = 'active' | 'flagged' | 'blocked';
+/** withdrawn = taken out at printing or by the platform; not_active = not declared printed yet. Neither can be blocked. */
+export type LabelStatus = 'active' | 'flagged' | 'blocked' | 'withdrawn' | 'not_active';
 export type LabelAction = 'block' | 'unblock' | 'clear_flag';
 
 export type ReviewStatus = 'new' | 'investigating' | 'closed';
@@ -210,6 +225,8 @@ export interface Overview {
     scans: number;
     genuine: number;
     not_verified: number;
+    /** The three kinds of "not matched"; together they are not_verified. */
+    copy_suspected?: number;
     suspicious: number;
     counterfeit: number;
     labels_scanned: number;
@@ -221,6 +238,8 @@ export interface Overview {
   series: { date: string; genuine: number; not_verified: number }[];
   points: MapPoint[];
   attention: Alert[];
+  /** How many need attention in all; `attention` holds the first few. */
+  attention_total?: number;
 }
 
 export interface MapPoint {
@@ -244,6 +263,7 @@ export interface ScanRow {
   pattern_id: number | null;
   serial: string | null;
   product: string | null;
+  batch_no?: string | null;
   verdict: Verdict | null;
   confidence: number | null;
   location: ScanLocation | null;
@@ -272,15 +292,23 @@ export interface ScanDetail extends ScanRow {
   /** How each cell of the two colour grids read, top grid first, 192 characters:
    *  "." right, ":" right but only just, "x" another colour, "?" unread. Null when there is no such read. */
   cells?: string | null;
+  /** How this label stands for shoppers right now. Null when the scan found no label. */
+  label_status?: LabelStatus | null;
+  /** A live recall covers the label. */
+  recalled?: boolean;
 }
 
 export interface Report {
   id: number;
   ref: string | null;
   code: string | null;
+  /** In the shopper's own words, asked when the code was not known. */
+  product: string | null;
   issue_type: string | null;
   store: string | null;
   notes: string | null;
+  /** How many photos came with it. */
+  photos: number;
   status: ReviewStatus;
   created_at: string;
 }
@@ -296,12 +324,21 @@ export interface ProductGroup {
   expiry_date: string | null;
 }
 
+/** What the offers and the shopper screen may know about a product: enough to choose it. */
+export interface ProductName {
+  name: string;
+  batches: string[];
+}
+
 export interface LabelRow {
   id: number;
   serial: string | null;
   product: string;
   batch_no: string | null;
   created_at: string;
+  label_status?: LabelStatus;
+  /** A live recall covers the label. */
+  recalled?: boolean;
   scans: number;
   last_scan: string | null;
 }
@@ -348,9 +385,13 @@ export interface BrandActivityEvent {
   seq: number;
   at: string;
   actor: string | null;
+  /** The person's own name, when the account has one. */
+  actor_name?: string | null;
   role: string | null;
   action: string;
   target: string | null;
+  /** What the target is called, by its part: {"job:12": "July run", "account:8": "Lata"}. */
+  names?: Record<string, string>;
   before?: unknown;
   after?: unknown;
 }
@@ -477,6 +518,10 @@ export interface ArtworkConfig {
   sheet: Sheet;
   papers: Record<string, [number, number]>;
   layout: SheetLayout;
+  /** Only on the artwork of one job: when it was last changed for that job. */
+  art_changed_at?: string | null;
+  /** Jobs made with this artwork that aren't finished. They print from their own copy of it. */
+  open_jobs?: { id: number; name: string }[];
 }
 
 export interface PrintFile {
@@ -484,6 +529,17 @@ export interface PrintFile {
   from_serial: string;
   to_serial: string;
   units: number;
+}
+
+/** What one page of a job's print files is. */
+export interface PrintFacts {
+  width_mm: number;
+  height_mm: number;
+  /** Pages of the artwork: all of them print for every label. */
+  pages: number;
+  code_page: number;
+  per_sheet: number;
+  paper: string | null;
 }
 
 export interface DownloadEntry {
@@ -549,6 +605,18 @@ export interface PrintJob {
   first_serial: string;
   last_serial: string;
   brand_name?: string | null;
+  label_format?: LabelFormat;
+  /** Only on a single job, not in lists. */
+  prints?: PrintFacts | null;
+  /** Set once the artwork, or the place of the code, was changed for this one job. */
+  art_changed_at?: string | null;
+  art_changed_by?: 'brand' | 'vendor';
+  /** When that change was last taken over for the next jobs. */
+  art_kept_at?: string | null;
+  closed_at?: string | null;
+  closed_by?: string | null;
+  /** What the vendor confirmed when closing the job. */
+  attestation?: { files_deleted: boolean; plates_destroyed: boolean; note: string | null } | null;
 }
 
 /** A product this brand has printed before, as listed when starting a new run. */
@@ -561,6 +629,8 @@ export interface RunProduct {
 
 /** What to prefill from the last run of a product. */
 export interface RunDefaults {
+  job_id?: number;
+  job_name?: string;
   product: ProductDetails;
   config_id: number | null;
   config_name: string | null;
@@ -636,6 +706,8 @@ export interface Press {
   created_at: string;
   decision_note?: string | null;
   previous_decision_note?: string | null;
+  decided_at?: string | null;
+  resubmitted_at?: string | null;
 }
 
 export interface VendorMember {
@@ -657,6 +729,7 @@ export interface AuditEvent {
   actor: { id: number | string | null; username: string | null; role: string | null; brand_id: number | null; vendor_id: number | null };
   ip: string | null;
   hash: string;
+  names?: Record<string, string>;
   before?: unknown;
   after?: unknown;
 }
@@ -696,6 +769,8 @@ export interface Recall {
   created_at: string;
   created_by: string;
   closed_at: string | null;
+  /** How many labels it covers. */
+  labels?: number;
 }
 
 export interface RecallCoverage {

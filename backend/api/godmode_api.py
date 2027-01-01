@@ -19,6 +19,11 @@ def _iso(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
 
 
+def clean_name(name: str) -> str:
+    """One space between words, so "Sunrise  Snacks" can't stand beside "Sunrise Snacks" and look the same."""
+    return " ".join(name.split())
+
+
 def count_by(collection, key, match: Optional[dict] = None) -> dict:
     """{value: how many documents} computed in the database, so a big collection is never pulled into Python."""
     pipeline = ([{"$match": match}] if match else []) + [{"$group": {"_id": key, "n": {"$sum": 1}}}]
@@ -71,25 +76,32 @@ class BrandBody(BaseModel):
 @router.post("/api/godmode/brands")
 def create_brand(body: BrandBody, request: Request):
     db = get_db()
-    if any(b["name"].lower() == body.name.lower() for b in db.brands.find({}, {"_id": 0, "name": 1})):
+    name = clean_name(body.name)
+    if any(clean_name(b["name"]).lower() == name.lower() for b in db.brands.find({}, {"_id": 0, "name": 1})):
         raise HTTPException(409, "A brand with that name already exists")
-    brand = {"id": get_next_id("brands"), "name": body.name, "sample": False, "status": "active", "created_at": datetime.utcnow()}
+    brand = {"id": get_next_id("brands"), "name": name, "sample": False, "status": "active", "created_at": datetime.utcnow()}
     admin = create_account(username=body.admin_username, password=body.admin_password, role="brand_admin",
                            brand_id=brand["id"], name=body.admin_name, permissions=list(PERMISSIONS), created_by="godmode")
     db.brands.insert_one(dict(brand))
-    audit.record(request, "brand.create", f"brand:{brand['id']}", after={"name": body.name, "admin": admin["username"]})
+    audit.record(request, "brand.create", f"brand:{brand['id']}", after={"name": name, "admin": admin["username"]})
     return {"brand": {**brand, "created_at": _iso(brand["created_at"])}, "admin": admin}
 
 
 @router.get("/api/godmode/accounts")
 def list_accounts():
     db = get_db()
-    brand_names = {b["id"]: b["name"] for b in db.brands.find({}, {"_id": 0, "id": 1, "name": 1})}
+    brands = {b["id"]: b for b in db.brands.find({}, {"_id": 0, "id": 1, "name": 1, "status": 1})}
     accounts = sorted(db.accounts.find({}, {"_id": 0}), key=lambda a: a["created_at"])
-    vendor_names = {v["id"]: v["name"] for v in db.vendors.find({}, {"_id": 0, "id": 1, "name": 1})}
+    vendors = {v["id"]: v for v in db.vendors.find({}, {"_id": 0, "id": 1, "name": 1, "status": 1})}
+
+    def org(a: dict) -> dict:
+        return brands.get(a.get("brand_id")) or vendors.get(a.get("vendor_id")) or {}
+
     return [{"id": a["id"], "username": a["username"], "name": a.get("name"), "company": a.get("company"),
-             "role": a["role"], "brand_id": a.get("brand_id"), "brand": brand_names.get(a.get("brand_id")),
-             "vendor_id": a.get("vendor_id"), "vendor": vendor_names.get(a.get("vendor_id")),
+             "role": a["role"], "brand_id": a.get("brand_id"), "brand": brands.get(a.get("brand_id"), {}).get("name"),
+             "vendor_id": a.get("vendor_id"), "vendor": vendors.get(a.get("vendor_id"), {}).get("name"),
+             # Nobody in a suspended organisation can sign in, whatever their own account says.
+             "org_status": org(a).get("status", "active"),
              "mfa_enrolled": bool(a.get("totp_enrolled")), "status": a.get("status", "active"),
              "must_change_password": bool(a.get("must_change_password")),
              "permissions": a.get("permissions", []), "created_at": _iso(a["created_at"])} for a in accounts]
@@ -104,5 +116,5 @@ def delete_account(aid: int, request: Request):
     guard_last_admin(target)
     db.accounts.delete_one({"id": aid})
     db.sessions.delete_many({"account_id": aid})
-    audit.record(request, "account.delete", f"account:{aid}", before={"username": target["username"], "role": target["role"]})
+    audit.record(request, "account.delete", audit.account_target(target), before={"username": target["username"], "role": target["role"]})
     return {"ok": True}

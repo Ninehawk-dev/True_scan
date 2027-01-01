@@ -1,5 +1,7 @@
 import { normalizeCode } from '../lib/code';
+import { isEmail } from '../lib/email';
 import { todayIso } from '../lib/format';
+import { recordScan } from '../lib/recordScan';
 import { createStore } from '../lib/storage';
 import type {
   JourneyEvent,
@@ -7,6 +9,7 @@ import type {
   OfferEvent,
   Product,
   ReportInput,
+  ReportReceipt,
   ScanRecord,
   VerificationResult,
   WarrantyInput,
@@ -24,7 +27,7 @@ export interface VerificationService {
   getProduct(id: string): Promise<Product>;
   getJourney(id: string): Promise<JourneyEvent[]>;
   getHistory(): Promise<ScanRecord[]>;
-  submitReport(input: ReportInput): Promise<{ ref: string }>;
+  submitReport(input: ReportInput): Promise<ReportReceipt>;
   registerWarranty(input: WarrantyInput): Promise<{ ok: true }>;
 }
 
@@ -41,7 +44,6 @@ interface MockServiceOptions {
   now?: () => Date;
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function createMockVerificationService({
@@ -50,7 +52,6 @@ export function createMockVerificationService({
   now = () => new Date(),
 }: MockServiceOptions = {}): VerificationService {
   let nextReportRef = 88213;
-  let nextScanId = 1;
   const quickMs = Math.min(delayMs, 250);
 
   function respond<T>(ms: number, produce: () => T): Promise<T> {
@@ -105,16 +106,7 @@ export function createMockVerificationService({
               };
 
         // Spec §4: every scan, whatever the result, is written to history.
-        const scannedAt = now();
-        const entry: ScanRecord = {
-          id: `scan-${scannedAt.getTime()}-${nextScanId++}`,
-          code,
-          productName: product?.name ?? 'Unknown product',
-          scannedAt: scannedAt.toISOString(),
-          verdict: result.verdict,
-        };
-        history.write([entry, ...history.read()]);
-        return result;
+        return recordScan(result, history, now());
       });
     },
 
@@ -145,7 +137,7 @@ export function createMockVerificationService({
     submitReport(input) {
       return respond(quickMs, () => {
         if (!input.issueType.trim()) throw new Error('Choose what is wrong with the product.');
-        return { ref: `TS-RP-${nextReportRef++}` };
+        return { ref: `TS-RP-${nextReportRef++}`, photosKept: input.photos?.length ?? 0 };
       });
     },
 
@@ -153,7 +145,7 @@ export function createMockVerificationService({
       return respond(quickMs, () => {
         findProduct(input.productId);
         if (!input.name.trim()) throw new Error('Enter your full name.');
-        if (!EMAIL.test(input.email.trim())) throw new Error('Enter a valid email address.');
+        if (!isEmail(input.email)) throw new Error('Enter a valid email address.');
         if (!ISO_DATE.test(input.purchaseDate)) throw new Error('Enter the purchase date.');
         if (input.purchaseDate > todayIso(now())) throw new Error("The purchase date can't be in the future.");
         return { ok: true as const };

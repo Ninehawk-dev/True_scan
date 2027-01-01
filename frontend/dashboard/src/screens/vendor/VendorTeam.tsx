@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import RowMenu, { type MenuItem } from '../../components/RowMenu';
 import SecretCard from '../../components/SecretCard';
@@ -16,8 +17,8 @@ function SignInState({ m }: { m: VendorMember }) {
   return (
     <>
       <Chip tone="ok">Active</Chip>
-      {m.must_change_password ? <div className="small muted">Hasn't signed in yet</div> : null}
-      {m.role === 'vendor_admin' && m.mfa_enrolled === false && !m.must_change_password ? <div className="small muted">No authenticator yet</div> : null}
+      {m.must_change_password ? <div className="small muted" style={{ whiteSpace: 'normal' }}>Has a temporary password</div> : null}
+      {m.role === 'vendor_admin' && m.mfa_enrolled === false && !m.must_change_password ? <div className="small muted" style={{ whiteSpace: 'normal' }}>No authenticator yet</div> : null}
     </>
   );
 }
@@ -27,7 +28,15 @@ export default function VendorTeam() {
   const { account } = useSession();
   const team = useLoad((signal) => request<VendorMember[]>('GET', '/api/vendor/team', { signal }), []);
   const [invite, setInvite] = useState({ role: 'vendor_operator' as VendorRole, username: '', name: '', password: temporaryPassword() });
-  const [secret, setSecret] = useState<{ title: string; username: string; password: string } | null>(null);
+  const navigate = useNavigate();
+  /** One card per person, until it is put away: the next person must not push out a password nobody has noted yet. */
+  const [secrets, setSecrets] = useState<{ title: string; username: string; password: string }[]>([]);
+  const secretPlace = useRef<HTMLDivElement>(null);
+  const addSecret = (card: { title: string; username: string; password: string }) => setSecrets((list) => [card, ...list.filter((c) => c.username !== card.username)]);
+  // On a phone the card would otherwise appear above the part that is in view.
+  useEffect(() => {
+    if (secrets.length) secretPlace.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [secrets]);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const add = useAction();
   const act = useAction();
@@ -44,8 +53,8 @@ export default function VendorTeam() {
     );
     if (!created) return;
     team.setData((list) => [...(list ?? []), created]);
-    setSecret({ title: `Sign-in details for ${created.name || created.username}`, username: created.username, password: invite.password });
-    setInvite({ ...invite, username: '', name: '', password: temporaryPassword() });
+    addSecret({ title: `Sign-in details for ${created.name || created.username}`, username: created.username, password: invite.password });
+    setInvite({ role: 'vendor_operator', username: '', name: '', password: temporaryPassword() });
   }
 
   function closeDialog() {
@@ -75,14 +84,16 @@ export default function VendorTeam() {
       return;
     }
     if (result) replace(result);
-    if (kind === 'reset') setSecret({ title: `New temporary password for ${member.username}`, username: member.username, password });
+    if (kind === 'reset') addSecret({ title: `New temporary password for ${member.username}`, username: member.username, password });
     toast(kind === 'suspend' ? `Suspended ${member.username}` : kind === 'reactivate' ? `${member.username} can sign in again` : `Password reset for ${member.username}`);
   }
 
   function itemsFor(m: VendorMember): MenuItem[] {
     const self = isSelf(m);
     return [
-      { label: 'Reset password', onSelect: () => setDialog({ kind: 'reset', member: m }) },
+      self
+        ? { label: 'Change my password', onSelect: () => navigate('/change-password') }
+        : { label: 'Reset password', onSelect: () => setDialog({ kind: 'reset', member: m }) },
       m.status === 'suspended'
         ? { label: 'Let them sign in again', onSelect: () => setDialog({ kind: 'reactivate', member: m }) }
         : { label: 'Suspend', disabled: self, note: self ? "You can't suspend yourself" : undefined, onSelect: () => setDialog({ kind: 'suspend', member: m }) },
@@ -107,7 +118,13 @@ export default function VendorTeam() {
       <PageHead title="Team" description="Add the people at your company who work on label jobs. Operators report rejected and voided labels; admins do everything else." />
       <div className="grid split">
         <div className="stack">
-          {secret ? <SecretCard title={secret.title} username={secret.username} password={secret.password} onDone={() => setSecret(null)} /> : null}
+          {secrets.length > 0 ? (
+            <div ref={secretPlace} className="stack">
+              {secrets.map((c) => (
+                <SecretCard key={c.username} title={c.title} username={c.username} password={c.password} onDone={() => setSecrets((list) => list.filter((x) => x !== c))} />
+              ))}
+            </div>
+          ) : null}
           <section className="panel scroll" aria-labelledby="vteam-title">
             <header>
               <h3 id="vteam-title">People at your company</h3>
@@ -116,7 +133,7 @@ export default function VendorTeam() {
             {team.loading && !team.data ? <Loading /> : null}
             {team.data && members.length === 0 ? <Empty>Nobody yet.</Empty> : null}
             {members.length > 0 ? (
-              <table>
+              <table className="cards">
                 <thead>
                   <tr>
                     <th>Person</th>
@@ -167,7 +184,7 @@ export default function VendorTeam() {
             <input id="vinv-user" autoCapitalize="none" spellCheck={false} value={invite.username} onChange={(e) => setInvite({ ...invite, username: e.target.value })} />
           </div>
           <div className="field">
-            <label htmlFor="vinv-name">Name</label>
+            <label htmlFor="vinv-name">Name (optional)</label>
             <input id="vinv-name" maxLength={120} value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} />
           </div>
           <div className="field">

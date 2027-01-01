@@ -1,4 +1,5 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../../App';
@@ -56,5 +57,36 @@ describe('Scans: label page checks', () => {
     expect(within(panel).getByText('Registered')).toBeInTheDocument();
     expect(within(panel).getByText('Shopper said no')).toBeInTheDocument();
     expect(screen.getByText(/not counted in the results above/)).toBeInTheDocument();
+  });
+});
+
+describe('Scans: one scan', () => {
+  it('opens a scan, goes to the next one, and closes it again', async () => {
+    const scan = (id: number) => ({
+      id, created_at: '2026-12-16T10:00:00', pattern_id: id, serial: `FS-0000${id}`, product: 'Face Serum', verdict: 'AUTHENTIC', confidence: 0.9,
+      location: null, location_status: 'declined', scores: { moire: 1, color: 1, correlation: 1, gradient: 1 }, photo_url: null, retake_requested: false, label_status: 'active',
+    });
+    engine({
+      'GET /api/auth/me': admin,
+      'GET /api/brand/scans': { total: 2, scans: [scan(1), scan(2)] },
+      'GET /api/brand/scans/1': scan(1),
+      'GET /api/brand/scans/2': scan(2),
+      'GET /api/brand/qr-checks': { total: 0, checks: [] },
+    });
+    render(
+      <MemoryRouter initialEntries={['/brand/scans?scan=1']}>
+        <SessionProvider>
+          <ToastProvider>
+            <App />
+          </ToastProvider>
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Scan #1' })).toBeInTheDocument();
+    await userEvent.click((await screen.findByText('FS-00002')).closest('tr') as HTMLElement);
+    const card = await screen.findByRole('region', { name: 'Scan #2' });
+    await userEvent.click(within(card).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Scan #2' })).not.toBeInTheDocument());
+    expect(screen.getByText('FS-00002')).toBeInTheDocument();
   });
 });

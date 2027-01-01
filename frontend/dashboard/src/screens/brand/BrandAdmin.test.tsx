@@ -74,7 +74,7 @@ describe('Brand team', () => {
     expect(await screen.findByText('kim@aurelia.test')).toBeInTheDocument();
     expect(screen.getByText('Suspended')).toBeInTheDocument();
     expect(screen.getByText('No authenticator yet')).toBeInTheDocument();
-    expect(screen.getByText("Hasn't signed in yet")).toBeInTheDocument();
+    expect(screen.getByText('Has a temporary password')).toBeInTheDocument();
   });
 
   it('suspends someone only after a confirmation, then shows them as suspended', async () => {
@@ -142,18 +142,18 @@ describe('Brand team', () => {
 describe('Brand activity', () => {
   it('describes events in plain words and pages back', async () => {
     const page = (events: unknown[], next: number | null) => ({ events, next_before: next });
-    const ev = (seq: number, action: string, actor: string) => ({ seq, at: '2026-09-06T10:00:00', actor, role: 'brand_admin', action, target: `account:${seq}` });
+    const ev = (seq: number, action: string, actor: string, names: Record<string, string> = {}) => ({ seq, at: '2026-09-06T10:00:00', actor, role: 'brand_admin', action, target: `account:${seq}`, names });
     const fetchMock = mockEngine({
       ...signedIn(),
       'GET /api/brand/activity': (url: URL) =>
-        url.searchParams.get('before_seq') ? page([ev(1, 'team.add', 'boss@aurelia.test')], null) : page([ev(3, 'team.suspend', 'boss@aurelia.test'), ev(2, 'engagement.create', 'Platform admin')], 2),
+        url.searchParams.get('before_seq') ? page([ev(1, 'team.add', 'boss@aurelia.test', { 'account:1': 'Nia' })], null) : page([ev(3, 'team.suspend', 'boss@aurelia.test', { 'account:3': 'Kim' }), ev(2, 'engagement.create', 'Platform admin', { 'vendor:4': 'PrintWorks' })], 2),
     });
     renderAt('/brand/activity');
     const user = userEvent.setup();
-    expect(await screen.findByText('Suspended a team member')).toBeInTheDocument();
-    expect(screen.getByText('Started working with a printing vendor')).toBeInTheDocument();
+    expect(await screen.findByText('Suspended Kim')).toBeInTheDocument();
+    expect(screen.getByText('Started working with PrintWorks')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show older' }));
-    expect(await screen.findByText('Added a team member')).toBeInTheDocument();
+    expect(await screen.findByText('Added Nia to the team')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show older' })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('before_seq=2'))).toBe(true);
   });
@@ -162,7 +162,7 @@ describe('Brand activity', () => {
     sessionStorage.setItem('userdashboard.token', 'test-session');
     mockEngine({ 'GET /api/auth/me': { id: 9, username: 'kim', role: 'brand_member', brand_id: 2, permissions: ['scans'] } });
     renderAt('/brand/activity');
-    expect(await screen.findByRole('heading', { name: /No access to the activity log/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Only a brand admin can open the activity log' })).toBeInTheDocument();
   });
 });
 
@@ -217,6 +217,7 @@ describe('Getting started checklist', () => {
     mockEngine({
       ...signedIn(),
       'GET /api/brand/overview': emptyOverview,
+      'GET /api/brand/artwork': [],
       'GET /api/brand/products': [],
       'GET /api/brand/vendors': [],
       'GET /api/brand/print-jobs': [],
@@ -224,7 +225,7 @@ describe('Getting started checklist', () => {
     });
     renderAt('/brand/overview');
     expect(await screen.findByText('Getting started')).toBeInTheDocument();
-    expect(screen.getByText('3 steps left')).toBeInTheDocument();
+    expect(screen.getByText('4 steps left')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Choose a vendor' })).toHaveAttribute('href', '/brand/vendors');
   });
 

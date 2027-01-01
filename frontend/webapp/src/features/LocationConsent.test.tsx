@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useLocationConsent } from '../hooks/useLocationConsent';
 import { forgetLocationAnswer, locationForScan, locationSettled } from '../lib/location';
 import { LocationConsent } from './LocationConsent';
@@ -47,7 +47,7 @@ describe('the location question on the scan screen', () => {
   it('explains first, and goes on to scan once the shopper allows', async () => {
     const prompts = stub('prompt', ['success']);
     render(<Scan />);
-    expect(await screen.findByRole('heading', { name: 'Turn on location to check this product' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Share your location?' })).toBeInTheDocument();
     expect(screen.getByText('12 months, then removed')).toBeInTheDocument();
     expect(prompts()).toBe(0);
     await userEvent.click(screen.getByRole('button', { name: 'Allow location' }));
@@ -59,12 +59,16 @@ describe('the location question on the scan screen', () => {
     render(<Scan />);
     await userEvent.click(await screen.findByRole('button', { name: 'Allow location' }));
 
-    expect(await screen.findByRole('heading', { name: 'Location is switched off for this page' })).toBeInTheDocument();
-    expect(screen.getByText(/Android \(Chrome\):/)).toBeInTheDocument();
-    expect(screen.getByText(/iPhone \(Safari\):/)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Location is off for this page' })).toBeInTheDocument();
+    expect(screen.getByText('You can check your product without it.')).toBeInTheDocument();
+    // The steps of the device in hand only: this test browser is a computer.
+    expect(screen.getByText(/Click the small icon next to the address/)).toBeInTheDocument();
+    expect(screen.queryByText(/Privacy & Security/)).toBeNull();
+    // Asking again shows nothing once the browser was told no, so going on comes first.
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Continue without location', 'Try again']);
 
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByRole('heading', { name: 'Location is switched off for this page' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Location is off for this page' })).toBeInTheDocument();
     expect(prompts()).toBe(2);
 
     await userEvent.click(screen.getByRole('button', { name: 'Continue without location' }));
@@ -74,7 +78,7 @@ describe('the location question on the scan screen', () => {
   it('goes straight to the help screen when the browser has already blocked location', async () => {
     const prompts = stub('denied', ['denied']);
     render(<Scan />);
-    expect(await screen.findByRole('heading', { name: 'Location is switched off for this page' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Location is off for this page' })).toBeInTheDocument();
     expect(prompts()).toBe(0);
   });
 
@@ -108,7 +112,33 @@ describe('the location question on the scan screen', () => {
     second.unmount();
     forgetLocationAnswer('skipped'); // the scan has its answer
     render(<Scan />);
-    expect(await screen.findByRole('heading', { name: 'Location is switched off for this page' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Location is off for this page' })).toBeInTheDocument();
+  });
+
+  it('lets the shopper go on while the question is open, and a later answer does not bring the page back', async () => {
+    let allow: PositionCallback = () => undefined;
+    stub('prompt', ['success']);
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: { getCurrentPosition: (ok: PositionCallback) => { allow = ok; } },
+    });
+    render(<Scan />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Allow location' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Continue without location' }));
+    expect(await screen.findByText('scanning without location')).toBeInTheDocument();
+
+    await act(async () => allow({ coords: { latitude: 22.7, longitude: 75.8, accuracy: 9 } } as GeolocationPosition));
+    expect(screen.getByText('scanning without location')).toBeInTheDocument();
+    await expect(locationForScan()).resolves.toEqual({ status: 'declined' });
+  });
+
+  it('shows iPhone steps on an iPhone, and only those', async () => {
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X)');
+    stub('denied', ['denied']);
+    render(<Scan />);
+    expect(await screen.findByText(/In Safari, tap/)).toBeInTheDocument();
+    expect(screen.queryByText(/next to the address at the top/)).toBeNull();
+    agent.mockRestore();
   });
 
   it('says a slow phone was slow, not that the shopper refused', async () => {

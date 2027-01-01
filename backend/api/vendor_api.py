@@ -13,10 +13,12 @@ from typing import Literal, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+import activity
 import audit
 import authz
 import mfa
 from api.brand_api import require_brand_admin
+from api.godmode_api import clean_name
 from auth import create_account, current_account
 from database import get_db, get_next_id
 
@@ -47,7 +49,7 @@ def list_vendors():
     out = []
     for vendor in sorted(db.vendors.find({}, {"_id": 0}), key=lambda v: v["created_at"]):
         out.append({**_row(vendor),
-                    "admins": db.accounts.count_documents({"vendor_id": vendor["id"], "role": "vendor_admin"}),
+                    "admins": db.accounts.count_documents({"vendor_id": vendor["id"], "role": "vendor_admin", "status": {"$ne": "suspended"}}),
                     "operators": db.accounts.count_documents({"vendor_id": vendor["id"], "role": "vendor_operator"}),
                     "brands": db.engagements.count_documents({"vendor_id": vendor["id"], "status": "active"}),
                     "presses": db.presses.count_documents({"vendor_id": vendor["id"]}),
@@ -59,14 +61,15 @@ def list_vendors():
 def create_vendor(body: VendorBody, request: Request):
     mfa.require_step_up(request)
     db = get_db()
-    if any(v["name"].lower() == body.name.lower() for v in db.vendors.find({}, {"_id": 0, "name": 1})):
+    name = clean_name(body.name)
+    if any(clean_name(v["name"]).lower() == name.lower() for v in db.vendors.find({}, {"_id": 0, "name": 1})):
         raise HTTPException(409, "A vendor with that name already exists")
-    vendor = {"id": get_next_id("vendors"), "name": body.name, "status": "active", "created_at": datetime.utcnow()}
+    vendor = {"id": get_next_id("vendors"), "name": name, "status": "active", "created_at": datetime.utcnow()}
     admin = create_account(username=body.admin_username, password=body.admin_password, role="vendor_admin",
-                           brand_id=None, vendor_id=vendor["id"], name=body.admin_name, company=body.name,
+                           brand_id=None, vendor_id=vendor["id"], name=body.admin_name, company=name,
                            created_by="godmode")
     db.vendors.insert_one(dict(vendor))
-    audit.record(request, "vendor.create", f"vendor:{vendor['id']}", after={"name": body.name, "admin": admin["username"]})
+    audit.record(request, "vendor.create", f"vendor:{vendor['id']}", after={"name": name, "admin": admin["username"]})
     return {"vendor": _row(vendor), "admin": admin}
 
 
@@ -104,11 +107,11 @@ def decide_press(press_id: int, body: PressDecision, request: Request):
 def reset_mfa(aid: int, request: Request):
     """For a lost phone: removes the account's authenticator and signs it out; it enrols again."""
     mfa.require_step_up(request)
-    account = get_db().accounts.find_one({"id": aid}, {"_id": 0, "username": 1})
+    account = get_db().accounts.find_one({"id": aid}, {"_id": 0, "id": 1, "username": 1, "brand_id": 1, "vendor_id": 1})
     if not account:
         raise HTTPException(404, "Account not found")
     mfa.reset(aid)
-    audit.record(request, "auth.mfa.reset", f"account:{aid}", after={"username": account["username"]})
+    audit.record(request, "auth.mfa.reset", audit.account_target(account), after={"username": account["username"]})
     return {"ok": True}
 
 
@@ -208,7 +211,7 @@ class PressBody(BaseModel):
 @router.get("/api/vendor/presses")
 def vendor_presses(request: Request):
     account = authz.require_vendor(request, "job:read")
-    return [_row(p) for p in sorted(get_db().presses.find({"vendor_id": account["vendor_id"]}, {"_id": 0}),
+    return [_row(p) for p in sorted(get_db().presses.find({"vendor_id": account["vendor_id"]}, {"_id": 0, "decided_by": 0}),
                                     key=lambda p: p["created_at"], reverse=True)]
 
 
@@ -312,22 +315,37 @@ def vendor_activity(request: Request, limit: int = Query(50, ge=1, le=200), pref
     account = authz.require_vendor(request, "team:manage")
     db = get_db()
     brand_names = {b["id"]: b["name"] for b in db.brands.find({}, {"_id": 0, "id": 1, "name": 1})}
+    # Names of its own people only: see _display_actor.
+    team = activity.people(list(db.accounts.find({"vendor_id": account["vendor_id"]}, {"_id": 0, "username": 1, "name": 1})))
     events = audit.search(limit=limit, vendor_id=account["vendor_id"], action_prefix=prefix or None, actor=actor or None,
-                          before_seq=before_seq)
+                          usernames=activity.usernames_called(actor or "", team), before_seq=before_seq)
+    names = activity.names_for(events)
     rows = [{"seq": e["seq"], "at": e["at"], "actor": _display_actor(e.get("actor") or {}, brand_names),
+             "actor_name": team.get((e.get("actor") or {}).get("username")),
              "role": (e.get("actor") or {}).get("role"), "action": e["action"], "target": e.get("target"),
-             "before": e.get("before"), "after": e.get("after")} for e in events]
+             "names": activity.targets_of(e, names),
+             # What a brand or the platform had before is theirs (a job's earlier vendor, for one).
+             "before": e.get("before") if (e.get("actor") or {}).get("vendor_id") == account["vendor_id"] else None,
+             "after": e.get("after")} for e in events]
     return {"events": rows, "next_before": rows[-1]["seq"] if len(rows) == limit else None}
 
 
 @router.post("/api/vendor/presses/{press_id}/resubmit")
 def resubmit_press(press_id: int, request: Request, body: Optional[PressBody] = None):
-    """Send a rejected press for approval again, optionally with corrected details."""
+    """Send a rejected press for approval again, optionally with corrected details, or correct one that is
+    still waiting. An approved press stays as it was approved."""
     account = authz.require_vendor(request, "press:manage")
     db = get_db()
     press = db.presses.find_one({"id": press_id, "vendor_id": account["vendor_id"]}, {"_id": 0})
     if not press:
         raise HTTPException(404, "Press not found")
+    if press["status"] == "pending" and body is not None:
+        details = body.model_dump()
+        if not db.presses.update_one({"id": press_id, "status": "pending"}, {"$set": details}).matched_count:
+            raise HTTPException(409, "This press was decided on just now. Reload to see the answer.")
+        audit.record(request, "press.correct", f"press:{press_id}/vendor:{press['vendor_id']}",
+                     before={k: press.get(k) for k in details}, after=details)
+        return _row({**press, **details})
     if press["status"] != "rejected":
         raise HTTPException(409, "Only a press that was not approved can be sent again")
     changes = {"status": "pending", "decision_note": None, "decided_at": None, "decided_by": None,

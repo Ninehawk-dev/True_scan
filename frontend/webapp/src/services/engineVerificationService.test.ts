@@ -83,8 +83,8 @@ describe('engine verification service', () => {
     const answers = [() => { throw new TypeError('Failed to fetch'); }, () => json({}, 500), () => json(VERIFY)];
     const { service, fetchImpl } = setup(() => answers.shift()!());
     noteCapture('path=app');
-    await expect(service.verifyImage(new Blob(['jpeg']))).rejects.toThrow(/reach the verification service/);
-    await expect(service.verifyImage(new Blob(['jpeg']))).rejects.toThrow(/had a problem/);
+    await expect(service.verifyImage(new Blob(['jpeg']))).rejects.toThrow(/No internet connection/);
+    await expect(service.verifyImage(new Blob(['jpeg']))).rejects.toThrow(/wrong on our side/);
     await service.verifyImage(new Blob(['jpeg']));
     expect(fetchImpl.mock.calls.map(([, init]) => (init?.body as FormData).get('notes'))).toEqual(['path=app', 'path=app', 'path=app']);
   });
@@ -198,7 +198,7 @@ describe('engine verification service', () => {
     const offline = setup(() => {
       throw new TypeError('Failed to fetch');
     });
-    await expect(offline.service.verifyImage(new Blob())).rejects.toThrow(/reach the verification service/);
+    await expect(offline.service.verifyImage(new Blob())).rejects.toThrow(/No internet connection/);
   });
 
   it('gives up on a verification that hangs, with a clear message', async () => {
@@ -211,7 +211,7 @@ describe('engine verification service', () => {
           }),
       );
       const service = createEngineVerificationService({ baseUrl: BASE, history: memoryHistory(), fetchImpl });
-      const pending = expect(service.verifyImage(new Blob())).rejects.toThrow('The check is taking too long');
+      const pending = expect(service.verifyImage(new Blob())).rejects.toThrow('This is taking too long');
       await vi.advanceTimersByTimeAsync(VERIFY_TIMEOUT_MS);
       await pending;
     } finally {
@@ -242,7 +242,7 @@ describe('engine verification service', () => {
         : json({ ok: true });
     });
 
-    expect(await service.submitReport({ code: 'SN-4', issueType: 'Looks fake', store: 'Shop' })).toEqual({ ref: 'TS-RP-00001' });
+    expect(await service.submitReport({ code: 'SN-4', issueType: 'Looks fake', store: 'Shop' })).toEqual({ ref: 'TS-RP-00001', photosKept: 0 });
     expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({ code: 'SN-4', issue_type: 'Looks fake', store: 'Shop' });
 
     const warranty = { productId: '4', name: 'Asha', email: 'asha@example.com', purchaseDate: '2026-09-01' };
@@ -251,6 +251,27 @@ describe('engine verification service', () => {
     await expect(service.registerWarranty({ ...warranty, purchaseDate: '2026-12-01' })).rejects.toThrow(
       "purchase_date can't be in the future",
     );
+  });
+
+  it('sends the product in words and the photos with a report, and says how many photos arrived', async () => {
+    const { service, fetchImpl } = setup(() => json({ ref: 'TS-RP-00002', photos: 1, to_brand: false }));
+    const photos = [new File(['one'], 'a.jpg', { type: 'image/jpeg' }), new File(['two'], 'b.png', { type: 'image/png' })];
+    const sent = await service.submitReport({ product: 'Blue syrup, Acme', issueType: 'Other', photos });
+    expect(sent).toEqual({ ref: 'TS-RP-00002', photosKept: 1, toBrand: false });
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body))).toEqual({
+      product: 'Blue syrup, Acme',
+      issue_type: 'Other',
+      photos: [`data:image/jpeg;base64,${btoa('one')}`, `data:image/png;base64,${btoa('two')}`],
+    });
+  });
+
+  it('gives each answer the id and time of its own history row', async () => {
+    const { service, history } = setup(() => json(VERIFY));
+    const first = await service.verifyImage(new Blob(['jpeg']));
+    const second = await service.verifyImage(new Blob(['jpeg']));
+    expect(first.scannedAt).toBe('2026-09-13T10:00:00.000Z');
+    expect(first.scanId).not.toBe(second.scanId);
+    expect(history.read().map((row) => row.id)).toEqual([second.scanId, first.scanId]);
   });
 
   it('refuses typed codes: SecureCode labels are checked from photos', async () => {

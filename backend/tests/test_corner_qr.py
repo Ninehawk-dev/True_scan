@@ -153,3 +153,24 @@ def test_the_proof_shows_the_label_type_that_will_print(world, monkeypatch):
     assert proof(staff, brand_id=brand, label_format="NH-C1").status_code == 200 and colour == [1]
     assert proof(admin, label_format="NH-C1").status_code == 403
     assert proof(admin).status_code == 200 and colour == [1]
+
+
+def test_a_qr_drawn_again_is_the_same_qr():
+    """The QR is worked out once for a run; the second label must carry exactly what the first one does."""
+    from pypdf import PdfReader
+    from reportlab.pdfgen import canvas
+
+    def page(draw):
+        out = io.BytesIO()
+        c = canvas.Canvas(out, pagesize=(200, 200))
+        draw(c)
+        c.save()
+        return PdfReader(io.BytesIO(out.getvalue())).pages[0].get_contents().get_data()
+
+    for draw in (lambda c: artwork.draw_qr_text(c, "https://example.test/a", 10, 10, 18),
+                 lambda c: artwork.draw_corner_qr(c, 10, 10, 7.5)):
+        artwork._qr_drawing.cache_clear()
+        artwork._corner_rows.cache_clear()
+        assert page(draw) == page(draw)
+    assert page(lambda c: artwork.draw_qr_text(c, "https://example.test/a", 10, 10, 18)) != page(
+        lambda c: artwork.draw_qr_text(c, "https://example.test/b", 10, 10, 18))

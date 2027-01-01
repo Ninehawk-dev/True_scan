@@ -1,36 +1,40 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { RegMark } from '../components/ui';
+import Field, { FormError, showFirstProblem } from '../components/Field';
+import PasswordInput from '../components/PasswordInput';
+import { RegMark, useToast } from '../components/ui';
 import { errorText, request } from '../lib/api';
 import { useSession } from '../lib/session';
 
 export default function ChangePassword() {
   const { account, refresh, signOut } = useSession();
   const navigate = useNavigate();
+  const toast = useToast();
   const forced = Boolean(account?.must_change_password);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const problem =
-    next.length > 0 && next.length < 10
-      ? 'Use at least 10 characters.'
-      : confirm.length > 0 && confirm !== next
-        ? "The two new passwords don't match."
-        : next.length > 0 && next === current
-          ? 'Choose a password different from the current one.'
-          : null;
+  const problems = {
+    current: current ? null : `Type your ${forced ? 'temporary' : 'current'} password.`,
+    next: next.length < 10 ? 'Use at least 10 characters.' : next === current ? 'Choose a password different from the current one.' : null,
+    confirm: confirm === next ? null : "The two new passwords don't match.",
+  };
 
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (problem || !current || !next || next !== confirm) return;
+    if (busy) return;
+    setTried(true);
+    if (problems.current || problems.next || problems.confirm) return showFirstProblem(event.currentTarget);
     setBusy(true);
     setError(null);
     try {
       await request('POST', '/api/auth/password', { body: { current_password: current, new_password: next } });
       await refresh();
+      toast('Your password was changed');
       navigate('/', { replace: true });
     } catch (err) {
       setError(errorText(err));
@@ -68,31 +72,20 @@ export default function ChangePassword() {
           <p className="muted small" style={{ marginTop: 4 }}>
             {forced
               ? 'Your account was set up with a temporary password. Replace it before using the dashboard.'
-              : 'Signing in elsewhere keeps working until those sessions expire.'}
+              : 'It is used from your next sign-in.'}
           </p>
         </div>
-        {error ? (
-          <div className="notice error" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <div className="field">
-          <label htmlFor="pw-current">{forced ? 'Temporary password' : 'Current password'}</label>
-          <input id="pw-current" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
-        </div>
-        <div className="field">
-          <label htmlFor="pw-new">New password</label>
-          <input id="pw-new" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} aria-describedby="pw-hint" />
-          <span id="pw-hint" className="hint">
-            At least 10 characters.
-          </span>
-        </div>
-        <div className="field">
-          <label htmlFor="pw-confirm">Repeat new password</label>
-          <input id="pw-confirm" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        </div>
-        {problem ? <p className="small" style={{ color: 'var(--bad)' }}>{problem}</p> : null}
-        <button type="submit" className="btn primary block" disabled={busy || Boolean(problem) || !current || !next || next !== confirm}>
+        <FormError message={error} />
+        <Field id="pw-current" label={forced ? 'Temporary password' : 'Current password'} error={tried && problems.current}>
+          <PasswordInput autoFocus autoComplete="current-password" value={current} onChange={setCurrent} />
+        </Field>
+        <Field id="pw-new" label="New password" hint="At least 10 characters." error={tried && problems.next}>
+          <PasswordInput autoComplete="new-password" value={next} onChange={setNext} />
+        </Field>
+        <Field id="pw-confirm" label="Repeat new password" error={tried && problems.confirm}>
+          <PasswordInput autoComplete="new-password" value={confirm} onChange={setConfirm} />
+        </Field>
+        <button type="submit" className="btn primary block" disabled={busy}>
           {busy ? 'Saving…' : 'Save password'}
         </button>
         {forced ? (

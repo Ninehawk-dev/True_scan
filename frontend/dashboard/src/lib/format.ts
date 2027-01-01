@@ -46,6 +46,11 @@ export function formatNumber(n: number | null | undefined): string {
   return n === null || n === undefined ? '—' : n.toLocaleString('en-IN');
 }
 
+/** "1 label", "1,250 labels". */
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${formatNumber(n)} ${n === 1 ? one : many}`;
+}
+
 export function formatPercent(part: number, whole: number): string {
   return whole ? `${Math.round((part / whole) * 100)}%` : '—';
 }
@@ -94,18 +99,30 @@ export function verdictLabel(verdict: string | null | undefined): string {
   return 'Could not verify';
 }
 
+/** The label itself read like a copy: the shopper was told "Copy suspected" (LABEL_REASONS on the server). */
+const COPY_REASONS = ['colours_missing', 'colours_unreadable', 'print_mismatch', 'print_pale'];
+
+/** The result of a scan in the words the shopper read. */
+export function resultLabel(scan: { verdict?: string | null; reason?: string | null }): string {
+  if (scan.verdict !== 'AUTHENTIC' && scan.reason && COPY_REASONS.includes(scan.reason)) return 'Copy suspected';
+  return verdictLabel(scan.verdict);
+}
+
+// What happened, never how a copy is found: these words also leave the house in the CSV.
 const REASONS: Record<string, string> = {
-  label_not_found: 'Label not found in the photos',
+  ...Object.fromEntries(COPY_REASONS.map((r) => [r, 'The print looks like a copy'])),
+  label_not_found: 'No label found in the photo',
   no_clear_photo: 'No clear photo after 3 tries',
-  photo_video: 'Video frame, not a photo: asked for a photo from the phone camera',
-  colours_missing: 'Colours missing (as on a black-and-white copy)',
-  colours_unreadable: 'Colours unreadable',
-  print_mismatch: 'Print did not match the record',
-  print_pale: 'Print shows signs of a colour copy (weak red, pale pattern or green)',
+  photo_video: 'Video picture: asked for a photo from the phone camera',
+  photo_dark: 'Photo too dark',
+  photo_glare: 'Glare on the photo',
+  photo_far: 'Phone too far away',
+  photo_soft: 'Photo not sharp',
+  grids_unclear: 'Label not clear in the photo',
   codes_differ: 'QR and SecureCode from two different labels',
-  not_issued: 'Code never issued',
-  withdrawn: 'Code withdrawn',
-  not_active: 'Code not active yet',
+  not_issued: 'This code was never issued',
+  withdrawn: 'The code is withdrawn',
+  not_active: 'The code is not active yet',
 };
 
 /** The server's reason code for a scan that wasn't confirmed, in words; null when there is none. */
@@ -138,4 +155,11 @@ export function temporaryPassword(length = 16): string {
   const bytes = new Uint32Array(length);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+/** What the shopper picked as the problem: "Looks copied". */
+export function issueLabel(issue: string | null): string {
+  if (!issue) return '—';
+  const text = issue.replace(/[_-]+/g, ' ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }

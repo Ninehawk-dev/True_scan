@@ -1,18 +1,33 @@
 import { CheckCircle2 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { Chip, Empty, ErrorNote, Loading, PageHead } from '../../components/ui';
 import { request } from '../../lib/api';
 import { formatNumber, formatShortDateTime } from '../../lib/format';
 import { useLoad } from '../../lib/hooks';
-import type { Signals as SignalsData } from '../../lib/types';
+import type { BrandSummary, Report, Signals as SignalsData } from '../../lib/types';
 import { JobsTable, useOpenBrand } from './parts';
+import UnplacedReports from './UnplacedReports';
 
-/** What looks wrong across all brands: copied-looking labels, not-registered scans, labels nobody accounted for. */
+/** What looks wrong across all brands: copied-looking labels, reports no brand can see, not-registered scans, labels nobody accounted for. */
 export default function Signals() {
   const signals = useLoad((signal) => request<SignalsData>('GET', '/api/godmode/signals', { signal }), []);
   const open = useOpenBrand();
   const data = signals.data;
-  const quiet = data && data.flagged.length === 0 && data.unaccounted.length === 0;
+  const reports = useLoad((signal) => request<Report[]>('GET', '/api/godmode/reports', { signal }), []);
+  const brands = useLoad((signal) => request<BrandSummary[]>('GET', '/api/godmode/brands', { signal }), []);
+  const openReports = reports.data?.filter((r) => r.status !== 'closed').length;
+  const quiet = data && data.flagged.length === 0 && data.unaccounted.length === 0 && openReports === 0;
+
+  // The overview links to the reports here.
+  const toReports = useLocation().hash === '#reports';
+  const reportsPanel = useRef<HTMLElement>(null);
+  const ready = Boolean((data || signals.error) && (reports.data || reports.error));
+  useEffect(() => {
+    if (!ready || !toReports) return;
+    reportsPanel.current?.scrollIntoView?.({ block: 'start' });
+    reportsPanel.current?.focus({ preventScroll: true });
+  }, [ready, toReports]);
 
   return (
     <>
@@ -26,7 +41,7 @@ export default function Signals() {
         <div className="stack">
           {quiet ? (
             <p className="allclear">
-              <CheckCircle2 size={18} /> Nothing looks wrong right now. No flagged labels and no unaccounted print jobs.
+              <CheckCircle2 size={18} /> Nothing looks wrong right now. No flagged labels, no unaccounted print jobs and no open reports.
             </p>
           ) : null}
 
@@ -68,7 +83,7 @@ export default function Signals() {
                       <td className="num">{formatNumber(a.failed)}</td>
                       <td>{formatShortDateTime(a.last_seen)}</td>
                       <td>
-                        <button type="button" className="btn small" onClick={() => void open({ id: a.brand_id, name: a.brand_name }, '/brand/alerts')}>
+                        <button type="button" className="btn small" onClick={() => void open({ id: a.brand_id, name: a.brand_name }, `/brand/alerts?label=${a.pattern_id}`)}>
                           Review
                         </button>
                       </td>
@@ -77,6 +92,17 @@ export default function Signals() {
                 </tbody>
               </table>
             )}
+          </section>
+
+          <section className="panel scroll" id="reports" ref={reportsPanel} tabIndex={-1} aria-labelledby="reports-title">
+            <header>
+              <h3 id="reports-title">Shopper reports with no known brand</h3>
+              <span className="muted">The code was not known, so no brand sees these until you pass them on</span>
+            </header>
+            {reports.error ? <ErrorNote message={reports.error} onRetry={reports.reload} /> : null}
+            {reports.loading && !reports.data ? <Loading /> : null}
+            {reports.data?.length === 0 ? <Empty>No report is waiting for a brand.</Empty> : null}
+            {reports.data?.length ? <UnplacedReports reports={reports.data} brands={brands.data ?? []} onChange={(update) => reports.setData((list) => update(list ?? []))} /> : null}
           </section>
 
           <section className="panel scroll" aria-labelledby="by-brand-title">
@@ -97,9 +123,9 @@ export default function Signals() {
                 </thead>
                 <tbody>
                   {data.by_brand.map((r) => (
-                    <tr key={r.brand_id}>
+                    <tr key={r.brand_id ?? 'none'}>
                       <td>
-                        <Link to={`/godmode/brands/${r.brand_id}`}>{r.brand_name ?? `Brand ${r.brand_id}`}</Link>
+                        {r.brand_id === null ? 'Codes we don\'t know' : <Link to={`/godmode/brands/${r.brand_id}`}>{r.brand_name ?? `Brand ${r.brand_id}`}</Link>}
                       </td>
                       <td className="small">
                         {formatNumber(r.d7.counterfeit)} not registered · {formatNumber(r.d7.suspicious)} not confirmed <span className="muted">of {formatNumber(r.d7.total)} scans</span>

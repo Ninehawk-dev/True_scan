@@ -62,12 +62,20 @@ export function PressQueue({ vendorId, onDecided }: { vendorId?: number; onDecid
           <tbody>
             {rows.map((p) => (
               <tr key={p.id}>
-                <td>
+                <td className="wrap">
                   <b>{p.name}</b>
                   <div className="small muted">{[p.dpi ? `${p.dpi} dpi` : null, p.substrate].filter(Boolean).join(' · ')}</div>
                   {p.notes ? <div className="small muted">{p.notes}</div> : null}
+                  {p.status === 'rejected' && p.decision_note ? <div className="small muted">You wrote: {p.decision_note}</div> : null}
+                  {p.status === 'pending' && p.previous_decision_note ? (
+                    <div className="small muted">
+                      Sent again{p.resubmitted_at ? ` ${formatDate(p.resubmitted_at)}` : ''}. Last time: {p.previous_decision_note}
+                    </div>
+                  ) : null}
                 </td>
-                <td>{p.vendor_name ?? '—'}</td>
+                <td>
+                  <Link to={`/godmode/vendors/${p.vendor_id}`}>{p.vendor_name ?? '—'}</Link>
+                </td>
                 <td>{TECHNOLOGY_LABELS[p.technology] ?? p.technology}</td>
                 <td>
                   <Chip tone={PRESS_STATUS[p.status]?.tone ?? 'neutral'}>{PRESS_STATUS[p.status]?.label ?? p.status}</Chip>
@@ -98,7 +106,7 @@ export function PressQueue({ vendorId, onDecided }: { vendorId?: number; onDecid
           confirmLabel="Don't approve"
           danger
           busy={action.busy}
-          reason={{ label: 'Why? The vendor will see this.', required: true, hint: 'For example: "Send the press model and a recent print sample."' }}
+          reason={{ label: 'Why? The vendor will see this.', required: true, maxLength: 300, hint: 'For example: "Send the press model and a recent print sample."' }}
           onCancel={() => setRejecting(null)}
           onConfirm={(note) => {
             void action.run(async () => {
@@ -114,6 +122,7 @@ export function PressQueue({ vendorId, onDecided }: { vendorId?: number; onDecid
 }
 
 export default function Vendors() {
+  const toast = useToast();
   const vendors = useLoad((signal) => request<Vendor[]>('GET', '/api/godmode/vendors', { signal }), []);
   const navigate = useNavigate();
   const [form, setForm] = useState({ name: '', admin_username: '', admin_name: '', admin_password: temporaryPassword() });
@@ -136,6 +145,7 @@ export default function Vendors() {
     setSecret({ title: `Sign-in details for ${created.vendor.name}'s admin`, username: created.admin.username, password: form.admin_password });
     setForm({ name: '', admin_username: '', admin_name: '', admin_password: temporaryPassword() });
     vendors.reload();
+    toast(`Created ${created.vendor.name}`);
   }
 
   const rows = vendors.data ?? [];
@@ -172,7 +182,7 @@ export default function Vendors() {
                           <b>{v.name}</b>
                         </Link>{' '}
                         {v.status === 'suspended' ? <OrgStatusChip status="suspended" /> : null}
-                        {v.admins === 0 ? <Chip tone="warn">no admin</Chip> : null}
+                        {v.admins === 0 ? <Chip tone="warn">no active admin</Chip> : null}
                       </td>
                       <td className="small">
                         {v.admins} admin{v.admins === 1 ? '' : 's'} · {v.operators} operator{v.operators === 1 ? '' : 's'}
@@ -187,7 +197,8 @@ export default function Vendors() {
               </table>
             ) : null}
           </section>
-          <form className="panel grid" style={{ gap: 12 }} onSubmit={submit} aria-labelledby="new-vendor-title">
+          {/* The next vendor's password must not stand beside the one that is being passed on. */}
+          <form hidden={Boolean(secret)} className="panel grid" style={{ gap: 12, display: secret ? 'none' : undefined }} onSubmit={submit} aria-labelledby="new-vendor-title">
             <h3 id="new-vendor-title">Add a printing vendor</h3>
             <div className="field">
               <label htmlFor="vendor-name">Company name</label>

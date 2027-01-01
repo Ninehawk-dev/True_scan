@@ -170,13 +170,61 @@ def test_overview_lists_what_needs_a_decision(world, db):
     gm = world.account("godmode")
     r = world.client.get("/api/godmode/overview", headers=gm).json()
     keys = {i["key"] for i in r["attention"]}
-    assert {"presses", "orphans"} <= keys
+    assert {"presses", f"orphans:brands/{brand}", f"orphans:vendors/{vendor}"} <= keys
+    vendor_item = next(i for i in r["attention"] if i["key"] == f"orphans:vendors/{vendor}")
+    assert vendor_item["title"] == "PrintCo has no active admin" and vendor_item["to"] == f"/godmode/vendors/{vendor}?tab=team"
     assert r["totals"]["brands"] == 1 and r["totals"]["vendors"] == 1 and r["pending_presses"] == 1
     assert len(r["series"]) == 30
     audit.record(None, "team.add", "account:1", actor={"id": 1, "username": "x", "role": "brand_admin"})
     assert "audit" not in keys
     assert db.audit_events.update_one({"seq": 1}, {"$set": {"action": "tampered"}}).matched_count == 1
     assert "audit" in {i["key"] for i in world.client.get("/api/godmode/overview", headers=gm).json()["attention"]}
+
+
+def test_overview_names_late_jobs_and_serious_alerts_and_keeps_authenticators_apart(world, db):
+    brand = world.brand("Acme")
+    admin = world.account("brand_admin", brand_id=brand, username="boss")
+    world.job(admin, world.artwork(brand), quantity=10)
+    gm = world.account("godmode")
+
+    def look():
+        r = world.client.get("/api/godmode/overview", headers=gm).json()
+        return r, {i["key"]: i for i in r["attention"]}
+
+    r, items = look()
+    assert not {"late", "flagged", "mfa"} & set(items)
+    assert [n["key"] for n in r["notes"]] == ["mfa"]                      # known, but nothing to do
+    assert r["latest"][0]["action"] == "printjob.create" and r["latest"][0]["names"]
+
+    db.print_jobs.update_one({"brand_id": brand}, {"$set": {"due_on": "2026-01-02"}})
+    pid = db.patterns.find_one({"brand_id": brand})["id"]
+    for i in range(3):
+        db.verifications.insert_one({"id": 10 + i, "brand_id": brand, "pattern_id": pid, "verdict": "COUNTERFEIT",
+                                     "created_at": datetime.utcnow() - timedelta(hours=i)})
+    _, items = look()
+    assert items["late"]["to"] == "/godmode/print-jobs?attention=1" and "Acme" in items["late"]["detail"]
+    assert items["flagged"]["title"].startswith("1 label")
+
+    # A brand's own job is never closed: with every label declared it is finished, not late.
+    db.patterns.update_many({"brand_id": brand}, {"$set": {"outcome": "printed_ok"}})
+    _, items = look()
+    assert "late" not in items
+
+
+def test_people_of_a_suspended_organisation_are_shown_as_shut_out(world):
+    brand = world.brand("Acme")
+    world.account("brand_admin", brand_id=brand, username="boss")
+    gm, c = world.account("godmode"), world.client
+    c.patch(f"/api/godmode/brands/{brand}", headers=gm, json={"status": "suspended"})
+    row = next(a for a in c.get("/api/godmode/accounts", headers=gm).json() if a["username"] == "boss")
+    assert row["status"] == "active" and row["org_status"] == "suspended"
+
+
+def test_names_that_only_differ_in_spaces_are_the_same_name(world):
+    gm, c = world.account("godmode"), world.client
+    body = {"name": "Sunrise  Snacks", "admin_username": "sun.rise", "admin_password": "a-long-password-1"}
+    assert c.post("/api/godmode/brands", headers=gm, json=body).json()["brand"]["name"] == "Sunrise Snacks"
+    assert c.post("/api/godmode/brands", headers=gm, json={**body, "name": "sunrise   snacks", "admin_username": "other"}).status_code == 409
 
 
 def test_all_print_jobs_can_be_filtered_across_brands(world):
@@ -225,6 +273,7 @@ def test_the_activity_log_can_be_filtered_and_paged(world):
     assert {e["action"] for e in get(prefix="team.")["events"]} == {"team.add"}
     assert [e["actor"]["username"] for e in get(actor="ROOT")["events"]] == ["root"]
     assert {e["action"] for e in get(brand_id=brand_b)["events"]} == {"engagement.create"}
+    assert get(brand_id=brand_b)["events"][0]["names"] == {f"brand:{brand_b}": "Beta"}
     assert [e["action"] for e in get(vendor_id=3)["events"]] == ["engagement.create"]
     first = get(limit=3)
     assert len(first["events"]) == 3 and first["next_before"] == first["events"][-1]["seq"]

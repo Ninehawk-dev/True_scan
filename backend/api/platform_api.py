@@ -20,13 +20,14 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
+import activity
 import audit
 import codes
 import config
 import jobqueue
 import mfa
 from api.brand_api import compute_alerts
-from api.godmode_api import count_by, guard_last_admin
+from api.godmode_api import clean_name, count_by, guard_last_admin
 from auth import PERMISSIONS, create_account, end_sessions_of
 from database import get_db
 import database
@@ -51,7 +52,9 @@ def _account_row(a: dict) -> dict:
 def _job_row(job: dict, brand_names: dict, vendor_names: dict) -> dict:
     counts = None if job.get("legacy") else codes.job_counts(job["id"])
     due = _iso(job.get("due_on"))
-    overdue = bool(due) and job.get("status") != "closed" and str(due)[:10] < datetime.utcnow().date().isoformat()
+    # A brand that prints for itself never closes its job: once every label is declared it isn't late any more.
+    working = bool(job.get("vendor_id")) or bool(counts and counts["pending"])
+    overdue = bool(due) and job.get("status") != "closed" and working and str(due)[:10] < datetime.utcnow().date().isoformat()
     return {"id": job["id"], "name": job["name"], "brand_id": job["brand_id"], "brand_name": brand_names.get(job["brand_id"]),
             "vendor_id": job.get("vendor_id"), "vendor_name": vendor_names.get(job.get("vendor_id")),
             "status": job.get("status", "draft"), "legacy": bool(job.get("legacy")), "quantity": job["quantity"],
@@ -66,7 +69,7 @@ def _names():
 
 
 def _unique_name(collection, name: str, own_id: int) -> None:
-    if any(o["id"] != own_id and o["name"].lower() == name.lower() for o in collection.find({}, {"_id": 0, "id": 1, "name": 1})):
+    if any(o["id"] != own_id and clean_name(o["name"]).lower() == name.lower() for o in collection.find({}, {"_id": 0, "id": 1, "name": 1})):
         raise HTTPException(409, "That name is already taken")
 
 
@@ -119,9 +122,10 @@ class OrgPatch(BaseModel):
 
 def _patch_org(request: Request, kind: str, collection, doc: dict, body: OrgPatch, account_key: str) -> dict:
     changes: dict = {}
-    if body.name is not None and body.name != doc["name"]:
-        _unique_name(collection, body.name, doc["id"])
-        changes["name"] = body.name
+    name = clean_name(body.name) if body.name is not None else None
+    if name is not None and name != doc["name"]:
+        _unique_name(collection, name, doc["id"])
+        changes["name"] = name
     if body.status is not None and body.status != _status(doc):
         mfa.require_step_up(request)
         changes["status"] = body.status
@@ -226,7 +230,7 @@ def suspend_account(aid: int, request: Request):
     guard_last_admin(target)
     get_db().accounts.update_one({"id": aid}, {"$set": {"status": "suspended", "suspended_at": datetime.utcnow()}})
     end_sessions_of(aid)
-    audit.record(request, "account.suspend", f"account:{aid}", before={"status": "active"}, after={"username": target["username"], "status": "suspended"})
+    audit.record(request, "account.suspend", audit.account_target(target), before={"status": "active"}, after={"username": target["username"], "status": "suspended"})
     return {"ok": True, "status": "suspended"}
 
 
@@ -235,7 +239,7 @@ def reactivate_account(aid: int, request: Request):
     mfa.require_step_up(request)
     target = _account(aid)
     get_db().accounts.update_one({"id": aid}, {"$set": {"status": "active"}, "$unset": {"suspended_at": ""}})
-    audit.record(request, "account.reactivate", f"account:{aid}", before={"status": _status(target)}, after={"username": target["username"], "status": "active"})
+    audit.record(request, "account.reactivate", audit.account_target(target), before={"status": _status(target)}, after={"username": target["username"], "status": "active"})
     return {"ok": True, "status": "active"}
 
 
@@ -251,7 +255,7 @@ def reset_password(aid: int, body: ResetPasswordBody, request: Request):
     target = _account(aid)
     get_db().accounts.update_one({"id": aid}, {"$set": {"password_hash": hash_password(body.temp_password), "must_change_password": True}})
     end_sessions_of(aid)
-    audit.record(request, "account.password.reset", f"account:{aid}", after={"username": target["username"]})
+    audit.record(request, "account.password.reset", audit.account_target(target), after={"username": target["username"]})
     return {"ok": True}
 
 
@@ -314,7 +318,9 @@ def signals():
         for alert in compute_alerts(bid):
             if alert["status"] != "closed":
                 flagged.append({**alert, "brand_id": bid, "brand_name": name})
-    flagged.sort(key=lambda a: (a["severity"] != "high", a["last_seen"]))
+    # The serious ones first, and the latest first among them, so a cut list never loses this morning's.
+    flagged.sort(key=lambda a: a["last_seen"], reverse=True)
+    flagged.sort(key=lambda a: a["severity"] != "high")
     d7, d30 = _verdict_counts(now - timedelta(days=7)), _verdict_counts(now - timedelta(days=30))
     by_brand = [{"brand_id": bid, "brand_name": brand_names.get(bid), "d7": d7.get(bid, {"total": 0, "counterfeit": 0, "suspicious": 0}),
                  "d30": d30[bid]} for bid in d30]
@@ -333,6 +339,19 @@ def _item(key, tone, title, detail, to):
 
 def _plural(n: int, one: str, many: Optional[str] = None) -> str:
     return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def _latest_changes(count: int = 5) -> list[dict]:
+    """The newest things people did. Sign-ins and platform visits are left out: they would fill the list."""
+    events = [e for e in audit.recent(60) if not e["action"].startswith(("auth.", "godmode.", "audit."))][:count]
+    names = activity.names_for(events)
+    return [{**e, "names": activity.targets_of(e, names)} for e in events]
+
+
+def _late_jobs(brand_names: dict, vendor_names: dict) -> list[dict]:
+    rows = [_job_row(j, brand_names, vendor_names)
+            for j in get_db().print_jobs.find({"status": {"$ne": "closed"}, "due_on": {"$ne": None}}, {"_id": 0})]
+    return sorted((r for r in rows if r["overdue"]), key=lambda r: str(r["due_on"]))
 
 
 @router.get("/api/godmode/overview")
@@ -355,21 +374,39 @@ def overview():
                            "A vendor cannot accept print jobs until its press is approved.", "/godmode/presses"))
     brand_admins = count_by(db.accounts, "$brand_id", {"role": "brand_admin", "status": {"$ne": "suspended"}})
     vendor_admins = count_by(db.accounts, "$vendor_id", {"role": "vendor_admin", "status": {"$ne": "suspended"}})
-    orphans = [n for i, n in brand_names.items() if not brand_admins.get(i)]
-    orphans_v = [n for i, n in vendor_names.items() if not vendor_admins.get(i)]
-    if orphans or orphans_v:
-        items.append(_item("orphans", "warn", f"{_plural(len(orphans) + len(orphans_v), 'organisation')} with no active admin",
-                           "Nobody can sign in to manage them: " + ", ".join((orphans + orphans_v)[:3]) + ". Open the record to add one.",
-                           "/godmode/brands"))
+    orphans = [(n, f"brands/{i}") for i, n in brand_names.items() if not brand_admins.get(i)]
+    orphans += [(n, f"vendors/{i}") for i, n in vendor_names.items() if not vendor_admins.get(i)]
+    for name, record in orphans[:5]:      # one line each, so the button leads to the right record
+        items.append(_item(f"orphans:{record}", "warn", f"{name} has no active admin", "Nobody can sign in to manage it.",
+                           f"/godmode/{record}?tab=team"))
+    if len(orphans) > 5:
+        items.append(_item("orphans", "warn", f"{_plural(len(orphans) - 5, 'more organisation')} with no active admin",
+                           "Look for “no active admin” in the lists of brands and printing vendors.", "/godmode/brands"))
+    late = _late_jobs(brand_names, vendor_names)
+    if late:
+        first = ", ".join(f"{j['name']} ({j['brand_name'] or 'brand'})" for j in late[:3])
+        items.append(_item("late", "warn", f"{_plural(len(late), 'print job')} past the due date",
+                           f"Not finished yet: {first}{' and more' if len(late) > 3 else ''}.", "/godmode/print-jobs?attention=1"))
+    unseen = sum(a["severity"] == "high" and a["status"] == "new" for bid in brand_names for a in compute_alerts(bid))
+    if unseen:
+        items.append(_item("flagged", "bad", f"{_plural(unseen, 'label')} with a serious alert nobody has looked at",
+                           "It may have been copied. The brand decides what to do; check that they have seen it." if unseen == 1
+                           else "They may have been copied. The brand decides what to do; check that they have seen them.", "/godmode/signals"))
+    unplaced = db.reports.count_documents({"brand_id": None, "status": "new"})
+    if unplaced:
+        items.append(_item("reports", "warn", f"{_plural(unplaced, 'shopper report')} with no known brand",
+                           "The shopper's code isn't one of ours, so no brand can see it. Read it, and pass it on if you know the brand.",
+                           "/godmode/signals#reports"))
     no_mfa = db.accounts.count_documents({"role": {"$in": ["brand_admin", "vendor_admin"]}, "totp_enrolled": {"$ne": True},
                                           "status": {"$ne": "suspended"}})
-    if no_mfa:
-        items.append(_item("mfa", "warn", f"{_plural(no_mfa, 'admin')} without an authenticator",
-                           "They are asked to set one up at their next sign-in. Nothing to do unless they are stuck.", "/godmode/people"))
+    notes = []
+    if no_mfa:      # worth knowing, but nothing for staff to do
+        notes.append(_item("mfa", "warn", f"{_plural(no_mfa, 'admin')} without an authenticator",
+                           "They are asked to set one up at their next sign-in. Nothing to do unless they are stuck.", "/godmode/people?state=no-mfa"))
     attention_jobs = db.print_jobs.count_documents({"status": "closed", "needs_attention": True})
     if attention_jobs:
         items.append(_item("unaccounted", "bad", f"{_plural(attention_jobs, 'closed job')} with unaccounted labels",
-                           "Those labels were switched off at close. Check with the vendor.", "/godmode/signals"))
+                           "Those labels were switched off at close. Check with the vendor.", "/godmode/print-jobs?attention=1"))
     dead = jobqueue.counts().get("dead", 0)
     if dead:
         items.append(_item("dead", "bad", f"{_plural(dead, 'background task')} failed for good",
@@ -382,11 +419,13 @@ def overview():
     return {
         "totals": {"brands": len(brand_names), "vendors": len(vendor_names), "labels": db.patterns.count_documents({}),
                    "scans_30d": len(scans), "qr_checks_30d": db.qr_scans.count_documents({"created_at": {"$gte": since}}),
-                   "people": db.accounts.count_documents({}),
+                   "people": db.accounts.count_documents({"brand_id": {"$ne": None}}),
                    "brands_suspended": db.brands.count_documents({"status": "suspended"}),
                    "vendors_suspended": db.vendors.count_documents({"status": "suspended"})},
         "series": [{"date": d, **c} for d, c in sorted(days.items())],
         "attention": items,
+        "notes": notes,
+        "latest": _latest_changes(),
         "pending_presses": pending,
     }
 
@@ -405,7 +444,8 @@ def read_audit(limit: int = Query(100, ge=1, le=500), prefix: Optional[str] = Qu
                since: Optional[str] = Query(None, max_length=40), until: Optional[str] = Query(None, max_length=40),
                before_seq: Optional[int] = Query(None, ge=1)):
     events = audit.search(limit=limit, **_filters(prefix, actor, target, brand_id, vendor_id, since, until, before_seq))
-    return {"events": events, "chain": audit.verify_chain(),
+    names = activity.names_for(events)
+    return {"events": [{**e, "names": activity.targets_of(e, names)} for e in events], "chain": audit.verify_chain(),
             "next_before": events[-1]["seq"] if len(events) == limit else None}
 
 

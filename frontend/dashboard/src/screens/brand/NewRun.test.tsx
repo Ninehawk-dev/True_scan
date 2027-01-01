@@ -66,19 +66,19 @@ afterEach(() => {
   setToken(null);
 });
 
-describe('New label run', () => {
+describe('New print job', () => {
   it('starts a repeat run at the batch, with the product, quantity and serials carried over', async () => {
     engine();
     renderAt('/brand/bulk/new?product=Face%20Serum');
 
     expect(await screen.findByRole('heading', { name: /2\. This batch/ })).toBeInTheDocument();
-    expect(screen.getByLabelText('Batch number (required)')).toHaveValue('');
+    expect(screen.getByLabelText('Batch number')).toHaveValue('');
     expect(screen.getByLabelText('How many labels?')).toHaveValue(200);
     expect(screen.getByText('FS-00043 → FS-00242')).toBeInTheDocument();
 
     // The expiry follows the manufactured date by the last batch's shelf life.
-    fireEvent.change(screen.getByLabelText('Manufactured (required)'), { target: { value: '2026-03-01' } });
-    expect(screen.getByLabelText('Expiry (required)')).toHaveValue('2028-02-29');
+    fireEvent.change(screen.getByLabelText('Manufactured'), { target: { value: '2026-03-01' } });
+    expect(screen.getByLabelText('Expiry')).toHaveValue('2028-02-29');
   });
 
   it('says which detail is missing, next to its field', async () => {
@@ -90,7 +90,7 @@ describe('New label run', () => {
     expect(await screen.findByText('Enter the product name.')).toBeInTheDocument();
     expect(screen.getByText('Enter the description.')).toBeInTheDocument();
     expect(screen.queryByText(/Fill in every product detail/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Product name (required)')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Product name')).toHaveAttribute('aria-invalid', 'true');
   });
 
   it("shows the server's problems for the serial numbers and offers the next free number", async () => {
@@ -105,8 +105,8 @@ describe('New label run', () => {
     const user = userEvent.setup();
 
     await screen.findByRole('heading', { name: /2\. This batch/ });
-    await user.type(screen.getByLabelText('Batch number (required)'), 'B2');
-    fireEvent.change(screen.getByLabelText('Manufactured (required)'), { target: { value: '2026-03-01' } });
+    await user.type(screen.getByLabelText('Batch number'), 'B2');
+    fireEvent.change(screen.getByLabelText('Manufactured'), { target: { value: '2026-03-01' } });
     await user.click(screen.getByRole('button', { name: 'Next: artwork and print' }));
 
     expect(await screen.findByText(/3 of these serials already exist/)).toBeInTheDocument();
@@ -119,7 +119,7 @@ describe('New label run', () => {
   });
 });
 
-describe('The label type of a run', () => {
+describe('The label type of a print job', () => {
   const staff: Account = { id: 0, username: 'godmode', name: 'Godmode', role: 'godmode', brand_id: null, permissions: [] };
   // Saved with a QR of its own, as every artwork made before the corner QR was.
   const artwork = {
@@ -130,32 +130,33 @@ describe('The label type of a run', () => {
     papers: { A4: [210, 297] },
   } as unknown as ArtworkConfig;
 
-  function start(account: Account) {
+  function start(account: Account, more: Record<string, Handler | unknown> = {}) {
     const sent: { placement?: Placement; label_format?: string } = {};
     if (account.role === 'godmode') sessionStorage.setItem('userdashboard.viewBrand', JSON.stringify({ id: 3, name: 'Test brand' }));
     engine({
       'GET /api/auth/me': account,
       'GET /api/brand/artwork': [artwork],
       'POST /api/brand/print-jobs/check': { ok: true, problems: [], warnings: [], next_serial_start: 43 },
-      'PATCH /api/brand/artwork/6': (_url: URL, init: RequestInit) => {
-        sent.placement = (JSON.parse(String(init.body)) as { placement: Placement }).placement;
-        return { ...artwork, placement: sent.placement };
-      },
       'POST /api/brand/print-jobs': (_url: URL, init: RequestInit) => {
-        const body = JSON.parse(String(init.body)) as { label_format: string };
+        const body = JSON.parse(String(init.body)) as { label_format: string; placement: Placement };
         sent.label_format = body.label_format;
+        sent.placement = body.placement;
         return { id: 9, name: 'Run', quantity: 200, product: lastRun.product, first_serial: 'FS-00043', last_serial: 'FS-00242', files: [], vendor_name: null };
       },
+      ...more,
     });
     renderAt('/brand/bulk/new?product=Face%20Serum');
     return sent;
   }
 
-  async function toArtwork(user: ReturnType<typeof userEvent.setup>) {
-    fireEvent.change(await screen.findByLabelText('Batch number (required)'), { target: { value: 'B2' } });
-    fireEvent.change(screen.getByLabelText('Manufactured (required)'), { target: { value: '2026-03-01' } });
+  async function toArtwork(user: ReturnType<typeof userEvent.setup>, change = true) {
+    fireEvent.change(await screen.findByLabelText('Batch number'), { target: { value: 'B2' } });
+    fireEvent.change(screen.getByLabelText('Manufactured'), { target: { value: '2026-03-01' } });
     await user.click(screen.getByRole('button', { name: 'Next: artwork and print' }));
     await user.selectOptions(await screen.findByLabelText('Artwork you uploaded before'), '6');
+    // Artwork used before opens folded, with its place in words.
+    const open = await screen.findByRole('button', { name: 'Change position, QR or sheet' });
+    if (change) await user.click(open);
   }
 
   it('is colour for platform staff, with the small QR in the corner, without opening Advanced', async () => {
@@ -189,10 +190,22 @@ describe('The label type of a run', () => {
     await user.selectOptions(screen.getByLabelText('Label type'), 'classic');
     await user.click(screen.getByRole('button', { name: 'Next: artwork and print' }));
     expect(await screen.findByLabelText('QR size (mm)')).toHaveValue(14);
-    expect(screen.queryByLabelText('Where the QR goes')).not.toBeInTheDocument();
+    // The small QR in the corner is only for the colour label.
+    expect(screen.getByLabelText('Where the QR goes')).toHaveValue('own');
+    expect(screen.queryByRole('option', { name: /SecureCode's corner/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create 200 labels' }));
     await waitFor(() => expect(sent.label_format).toBe('classic'));
     expect(sent.placement?.qr?.joined ?? null).toBeNull();
+  });
+
+  it('warns about a test QR address without opening the fields', async () => {
+    start(admin, { 'GET /api/brand/run-defaults': { products: [], defaults: lastRun, next_serial_start: 43, qr_address_is_test: true } });
+    const user = userEvent.setup();
+    await screen.findByRole('heading', { name: /2\. This batch/ });
+    await toArtwork(user, false);
+    expect(screen.getByText(/Don't print these for sale/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change position, QR or sheet' }));
+    expect(screen.getAllByText(/Don't print these for sale/)).toHaveLength(1);
   });
 
   it('stays classic for a brand, which is not shown the choice', async () => {
@@ -201,7 +214,9 @@ describe('The label type of a run', () => {
     await screen.findByRole('heading', { name: /2\. This batch/ });
     expect(screen.queryByLabelText('Label type')).not.toBeInTheDocument();
     await toArtwork(user);
-    expect(screen.queryByLabelText('Where the QR goes')).not.toBeInTheDocument();
+    // The small QR in the corner is only for the colour label.
+    expect(screen.getByLabelText('Where the QR goes')).toHaveValue('own');
+    expect(screen.queryByRole('option', { name: /SecureCode's corner/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create 200 labels' }));
     await waitFor(() => expect(sent.label_format).toBe('classic'));
     expect(sent.placement?.qr).toEqual({ x_mm: 22, y_mm: 6, size_mm: 14 });
