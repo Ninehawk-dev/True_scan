@@ -115,12 +115,13 @@ def same_photo_again(session_id: Optional[str], photo_hash: Optional[str],
     return None
 
 
-def since_label_change(attempts: list[scan_decision.Attempt], pattern_id: int) -> list[scan_decision.Attempt]:
+def since_label_change(attempts: list[scan_decision.Attempt], pattern_id: Optional[int]) -> list[scan_decision.Attempt]:
     """The earlier photos that belong to the scan of this label: those after the last photo that
     named a different one. A shopper who points the phone at another label has started another
     scan, even though the phone kept its session id. Without this, a doubt about one label was held
     against the next (22 Dec 12:11: a copy of one label, then a different label, judged as one scan),
-    and the earlier label's tries used up the new label's three."""
+    and the earlier label's tries used up the new label's three. `pattern_id` is None for a photo that
+    shows a label nobody could name, but not the one named before."""
     for i in range(len(attempts) - 1, -1, -1):
         other = attempts[i].pattern_id
         if other is not None and other != pattern_id:

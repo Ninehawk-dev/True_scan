@@ -1,7 +1,7 @@
 """
 PhoneCDP Production Web Application
 """
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Query, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse, RedirectResponse
 from starlette.background import BackgroundTask
@@ -20,6 +20,7 @@ import tempfile
 import uuid
 from datetime import date, datetime
 
+import audit
 import config
 import dm_color_config
 import cdp_engine
@@ -204,7 +205,7 @@ def list_patterns():
 
 
 @app.post("/api/patterns/generate")
-def create_pattern(data: PatternCreate):
+def create_pattern(data: PatternCreate, request: Request = None):
     db = get_db()
     result = generate_pattern(
         output_dir=config.PATTERNS_DIR, seed=data.seed,
@@ -237,6 +238,8 @@ def create_pattern(data: PatternCreate):
         "created_at": datetime.utcnow(),
     }
     db.patterns.insert_one(doc)
+    if request is not None:
+        audit.record(request, "label.create", f"brand:{brand_id}/pattern:{pid}", after={"serials": data.serial_number})
 
     # Clean up local file
     try:
@@ -252,6 +255,13 @@ def create_pattern(data: PatternCreate):
         "image_url": cloud["secure_url"],
         "product": doc["product"],
     }
+
+
+def _note_label_file(request: Optional[Request], p: dict, kind: str) -> None:
+    """Put a label file taken from the lab on record. The brand's own route (brand_api.label_file) calls these
+    makers without a request and keeps its own record."""
+    if request is not None:
+        audit.record(request, "label.download", f"brand:{p.get('brand_id')}/pattern:{p['id']}", after={"file": kind})
 
 
 def _classic_only(p: dict) -> None:
@@ -299,7 +309,7 @@ def get_pattern(pid: int):
 
 
 @app.get("/api/patterns/{pid}/download")
-def download_pattern(pid: int):
+def download_pattern(pid: int, request: Request = None):
     db = get_db()
     p = db.patterns.find_one({"id": pid})
     if not p:
@@ -310,6 +320,7 @@ def download_pattern(pid: int):
     tmp.close()
     download_from_cloudinary(pattern_image_url(p), tmp.name)
     filename = p.get("filename", f"{p['serial_number']}.png")
+    _note_label_file(request, p, "pattern-png")
     return _send_once(tmp.name, media_type="image/png", filename=filename)
 
 
@@ -317,6 +328,7 @@ def download_pattern(pid: int):
 def download_pattern_pdf(
     pid: int,
     size_mm: float = Query(..., description="Pattern size in mm"),
+    request: Request = None,
 ):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -365,6 +377,7 @@ def download_pattern_pdf(
         pass
 
     pdf_filename = f"{p['serial_number']}_{size_mm}mm.pdf"
+    _note_label_file(request, p, "pattern-pdf")
     return _send_once(tmp_pdf.name, media_type="application/pdf",
                         filename=pdf_filename)
 
@@ -373,6 +386,7 @@ def download_pattern_pdf(
 def download_pattern_label_pdf(
     pid: int,
     size_mm: float = Query(..., description="Pattern size in mm"),
+    request: Request = None,
 ):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
@@ -501,6 +515,7 @@ def download_pattern_label_pdf(
         pass
 
     pdf_filename = f"{p['serial_number']}_label_{size_mm}mm.pdf"
+    _note_label_file(request, p, "label-pdf")
     return _send_once(tmp_pdf.name, media_type="application/pdf",
                         filename=pdf_filename)
 
@@ -796,6 +811,7 @@ def _render_label_png_file(p: dict, size_px: int = 512, pdf_mode: bool = False):
 def download_pattern_label_png(
     pid: int,
     size_px: int = Query(512, description="Pattern size in pixels"),
+    request: Request = None,
 ):
     db = get_db()
     p = db.patterns.find_one({"id": pid})
@@ -805,6 +821,7 @@ def download_pattern_label_png(
     _classic_only(p)
     out_path = _render_label_png_file(p, size_px)
     png_filename = f"{p['serial_number']}_label.png"
+    _note_label_file(request, p, "label-png")
     return _send_once(out_path, media_type="image/png",
                         filename=png_filename)
 
@@ -813,6 +830,7 @@ def download_pattern_label_png(
 def download_pattern_auth_block_png(
     pid: int,
     size_px: int = Query(512, description="Pattern size in pixels"),
+    request: Request = None,
 ):
     """Secure pattern + both DataMatrix codes only, without the label design.
 
@@ -841,6 +859,7 @@ def download_pattern_auth_block_png(
         pass
     if pat_bgr is None:
         raise HTTPException(500, "Failed to load pattern image")
+    _note_label_file(request, p, "pattern-matrix-png")
     if matrix_keys.is_matrix(p):
         import matrix_label
         block = matrix_label.render_auth_block(*matrix_keys.grids(codes.seed_of(p), p["matrix_key_version"]),
@@ -884,6 +903,7 @@ def download_pattern_auth_block_png(
 def download_pattern_auth_block_pdf(
     pid: int,
     size_mm: float = Query(..., description="Pattern size in mm"),
+    request: Request = None,
 ):
     """Secure pattern + both DataMatrix codes only, as a PDF without the label.
 
@@ -906,6 +926,7 @@ def download_pattern_auth_block_pdf(
     tmp_img = tempfile.NamedTemporaryFile(suffix=".png", delete=False, dir=config.DATA_DIR)
     tmp_img.close()
     download_from_cloudinary(pattern_image_url(p), tmp_img.name)
+    _note_label_file(request, p, "pattern-matrix-pdf")
 
     if matrix_keys.is_matrix(p):
         import artwork
@@ -1013,7 +1034,7 @@ def preview_pattern(pid: int):
 
 
 @app.delete("/api/patterns/{pid}")
-def delete_pattern(pid: int):
+def delete_pattern(pid: int, request: Request):
     db = get_db()
     p = db.patterns.find_one({"id": pid})
     if not p:
@@ -1031,6 +1052,7 @@ def delete_pattern(pid: int):
 
     db.verifications.delete_many({"pattern_id": pid})
     db.patterns.delete_one({"id": pid})
+    audit.record(request, "label.delete", f"brand:{p.get('brand_id')}/pattern:{pid}", before={"serials": p.get("serial_number")})
     return {"message": "Deleted"}
 
 
@@ -1109,6 +1131,17 @@ def _keep_capture(captured: UploadFile, tag: str = "") -> tuple[str, str, str]:
             pass
         raise HTTPException(413, "That photo is too large. Take a new one with the camera.")
     return name, path, digest.hexdigest()
+
+
+def _shows_label(result: dict, label: Optional[dict]) -> Optional[bool]:
+    """Whether a photo that could not be decoded shows this label, from the cells it did read; None when the
+    photo or the label can't tell."""
+    if label is None or not result.get("read_cells") or not matrix_keys.is_matrix(label):
+        return None
+    try:
+        return matrix_keys.shows_label(result["read_cells"], codes.seed_of(label), label["matrix_key_version"])
+    except (RuntimeError, ValueError, KeyError):        # a key that is no longer configured
+        return None
 
 
 def _plain_note(value) -> str:
@@ -1250,6 +1283,15 @@ async def run_verify(
         # against the earlier, real label, with that label's product shown under it.
         earlier = scan_attempts.last_pattern_id(history)
         p = db.patterns.find_one({"id": earlier}) if earlier is not None else None
+        same = _shows_label(result, p)
+        if same is False:
+            # Its cells are another label's: a scan of its own, and nothing seen on the first label counts.
+            history = scan_attempts.since_label_change(history, None)
+            p = None
+        elif same is None and attempt.kind == "label":
+            # "Looks like a copy", but of which label nobody can say: an original was marked as copied for
+            # an unread copy of another label photographed after it.
+            p = None
     attempt.pattern_id = p["id"] if p else None
     prior_scans = (db.verifications.count_documents({"pattern_id": p["id"], "retake_requested": {"$ne": True}})
                    if p else 0)

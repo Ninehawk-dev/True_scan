@@ -20,6 +20,13 @@ describe('activityText', () => {
     expect(activityText(event('vendor.create', { names: { 'vendor:4': 'PrintWorks' } }), 'vendor')).toBe('Platform admin opened your account');
   });
 
+  it('says who made, downloaded or deleted a single label', () => {
+    const names = { 'pattern:5': 'AC0005' };
+    expect(activityText(event('label.create', { names, after: { serials: 'AC0005' } }), 'brand')).toBe('Made the label AC0005');
+    expect(activityText(event('label.download', { names, after: { file: 'label-pdf' } }), 'brand')).toBe('Downloaded a print file of AC0005');
+    expect(activityText(event('label.delete', { before: { serials: 'AC0005' } }), 'brand')).toBe('Deleted the label AC0005');
+  });
+
   it('still reads as words when nothing but the action is known', () => {
     expect(activityText(event('printjob.close'), 'brand')).toBe('Closed a print job');
     expect(activityText(event('something.brand_new'), 'brand')).toBe('Something brand new');

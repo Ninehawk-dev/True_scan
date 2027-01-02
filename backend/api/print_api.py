@@ -289,21 +289,25 @@ def artwork_file(cid: int, request: Request, brand_id: Optional[int] = Query(Non
     return _send_once(_artwork_to_temp(doc), media_type="application/pdf", filename=doc["filename"])
 
 
+def _sample_code(label_format: str) -> dict:
+    """A throwaway code nobody was issued, for a picture of what a label looks like."""
+    colour = ({"label_format": matrix_keys.FORMAT, "matrix_key_version": matrix_keys.current_version()}
+              if label_format == matrix_keys.FORMAT else {})
+    return {"seed": secrets.randbelow(2 ** 31), "serial_number": "PROOF", "pattern_size": 512, "block_size": 16,
+            "token": PROOF_TOKEN, "proof": True, **colour}
+
+
 def _proof(doc: dict, label_format: str = matrix_keys.CLASSIC) -> FileResponse:
     """A one-unit print file with a throwaway sample code, so placement can be checked before printing."""
     artwork = _artwork_to_temp(doc)
     try:
         sheet = {**sheet_defaults(), **(doc.get("sheet") or {})}
-        colour = ({"label_format": matrix_keys.FORMAT, "matrix_key_version": matrix_keys.current_version()}
-                  if label_format == matrix_keys.FORMAT else {})
-        sample = lambda: {"seed": secrets.randbelow(2 ** 31), "serial_number": "PROOF", "pattern_size": 512, "block_size": 16,
-                          "token": PROOF_TOKEN, "proof": True, **colour}
         if sheet.get("enabled"):
             page = doc["pages"][doc["placement"].get("page", 0)]
             count = max(sheet_layout(sheet, page, doc["placement"])["per_sheet"], 1)
-            out = build_sheet_pdf(artwork, doc["placement"], sheet, [sample() for _ in range(count)])
+            out = build_sheet_pdf(artwork, doc["placement"], sheet, [_sample_code(label_format) for _ in range(count)])
         else:
-            out = build_print_pdf(artwork, doc["placement"], [sample()])
+            out = build_print_pdf(artwork, doc["placement"], [_sample_code(label_format)])
     finally:
         os.remove(artwork)
     return _send_once(out, media_type="application/pdf", filename=f"proof-{re.sub(r'[^A-Za-z0-9-]+', '-', doc['name'])}.pdf")
@@ -739,8 +743,9 @@ def _stamp_pdf(path: str, job: dict, first: str, last: str) -> None:
 
 
 def _print_file(job: dict, index: int, account: dict, request: Optional[Request] = None, preview: bool = False) -> FileResponse:
-    """The print-ready PDF for one file of a job. `preview` builds only the first sheet, so the
-    dashboard can show what a run looks like without waiting for every unit.
+    """The print-ready PDF for one file of a job. `preview` builds only the first sheet, with sample codes, so the
+    dashboard can show what a run looks like without waiting for every unit. It used to carry the job's own working
+    codes, for any file of the job, with nothing logged.
 
     A real download (not a preview) marks the file's codes RELEASED and the job in progress, and is
     logged in the job and in the audit trail."""
@@ -755,9 +760,10 @@ def _print_file(job: dict, index: int, account: dict, request: Optional[Request]
     if preview:
         page = doc["pages"][doc["placement"].get("page", 0)]
         per_sheet = sheet_layout(sheet, page, doc["placement"])["per_sheet"] if sheet.get("enabled") else 1
-        ids = ids[:max(per_sheet, 1)]
-    by_id = {p["id"]: p for p in db.patterns.find({"id": {"$in": ids}}, {"_id": 0})}
-    patterns = [codes.reveal(by_id[pid]) for pid in ids if pid in by_id]
+        patterns = [_sample_code(job.get("label_format") or matrix_keys.CLASSIC) for _ in ids[:max(per_sheet, 1)]]
+    else:
+        by_id = {p["id"]: p for p in db.patterns.find({"id": {"$in": ids}}, {"_id": 0})}
+        patterns = [codes.reveal(by_id[pid]) for pid in ids if pid in by_id]
     artwork = _artwork_to_temp(doc)
     try:
         out = (build_sheet_pdf(artwork, doc["placement"], sheet, patterns) if sheet.get("enabled")
@@ -768,7 +774,7 @@ def _print_file(job: dict, index: int, account: dict, request: Optional[Request]
         os.remove(artwork)
     name = re.sub(r"[^A-Za-z0-9-]+", "-", job["name"]).strip("-") or "print-job"
     if preview:
-        # A preview is not a print run: it isn't logged as one, and it releases nothing.
+        # A preview is not a print run: it holds no working code, so it isn't logged and releases nothing.
         return _send_once(out, media_type="application/pdf", filename=f"preview_{name}.pdf")
     first, last = patterns[0]["serial_number"], patterns[-1]["serial_number"]
     _stamp_pdf(out, job, first, last)

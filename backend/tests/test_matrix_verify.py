@@ -67,6 +67,19 @@ def test_a_black_and_white_copy_stops_at_the_grids(world, db, tmp_path):
     assert result["seed_recovered"] is None and result["verdict"] != "AUTHENTIC"
 
 
+def test_an_undecodable_photo_still_says_which_cells_it_read(world, db, tmp_path, monkeypatch):
+    import matrix_code
+    row, other = _run(world, db, quantity=2)
+
+    def too_many_wrong(*_args, **_kwargs):
+        raise matrix_code.MatrixReadError("uncorrectable", "too many wrong bytes")
+    monkeypatch.setattr(matrix_code, "decode_grids", too_many_wrong)
+    result = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    assert result["matrix"]["status"] == "uncorrectable" and "read_cells" not in result["matrix"]
+    shows = lambda label: matrix_keys.shows_label(result["read_cells"], codes.seed_of(label), label["matrix_key_version"])
+    assert shows(row) is True and shows(other) is False
+
+
 def test_grids_that_do_not_match_the_stored_seed_name_no_code(world, db, tmp_path):
     row = _run(world, db)[0]
     db.patterns.update_one({"id": row["id"]}, {"$set": {"matrix_seed_hash": "not-this-one"}})

@@ -199,6 +199,76 @@ def test_an_unissued_code_is_not_stored_against_the_label_an_earlier_photo_named
     assert db.verifications.find_one({"id": body["id"]})["pattern_id"] is None
 
 
+# A photo that can't be decoded, after a photo that named a label: whose is it?
+
+def _cells(row, right=1.0, read=130):
+    """What an undecodable photo of this label shows: `read` cells read, this share of them right."""
+    import matrix_keys
+    shown = [{-1: "R", 0: "G", 1: "B"}[value] for grid in matrix_keys.grids(codes.seed_of(row), row["matrix_key_version"])
+             for line in grid for value in line]
+    return "".join("?" if i >= read else c if (i * 0.6180339887) % 1 < right else {"R": "G", "G": "B", "B": "R"}[c]
+                   for i, c in enumerate(shown))
+
+
+def _unread_copy(cells):
+    result = _weak(0.06)
+    result["matrix"].update(pilot_mismatch=4, unread=60)
+    return dict(result, read_cells=cells)
+
+
+def test_an_unread_copy_of_a_second_label_is_not_held_against_the_first(world, db):
+    """28 Dec 12:51: a photo of one label was stored against the label photographed before it. Here label 1 is an
+    original; the copy is of label 2."""
+    one, two = _run(world, db, quantity=2)
+    _post(world, [_scored(codes.seed_of(one))], session="sess_earlier_buyer")
+    copy = _unread_copy(_cells(two, 0.9))
+    soft, first, second = _post(world, [_soft(codes.seed_of(one)), copy, copy])
+    assert soft.json()["try"] == 1
+    assert first.json()["retake_requested"] is True and first.json()["try"] == 1       # a scan of its own
+    body = second.json()
+    assert (body["state"], body["reason"]) == (scan_result.NOT_CONFIRMED, "colours_unreadable")
+    assert body["pattern_id"] is None and body["product"] is None and body["pattern_serial"] is None
+    assert db.verifications.find_one({"id": body["id"]})["pattern_id"] is None
+    assert db.patterns.find_one({"id": one["id"]})["status"] == codes.IN_MARKET        # the original stays clean
+
+
+def test_a_doubt_about_one_label_is_not_repeated_by_an_unread_photo_of_another(world, db):
+    one, two = _run(world, db, quantity=2)
+    weak = _scored(codes.seed_of(one))
+    weak["matrix"].update(unread=37, pilot_mismatch=1, chroma_separation=0.07)
+    doubt, other = _post(world, [weak, _unread_copy(_cells(two, 0.9))])
+    assert doubt.json()["reason"] == other.json()["reason"] == "colours_unreadable"
+    assert other.json()["retake_requested"] is True                     # it used to end as "Copy suspected" here
+
+
+def test_an_unread_copy_of_the_same_label_is_still_stored_against_it(world, db):
+    row = _run(world, db)[0]
+    _, answer = _post(world, [_soft(codes.seed_of(row)), _unread_copy(_cells(row, 0.7))])
+    (final,) = _post(world, [_unread_copy(_cells(row, 0.7))])
+    body = final.json()
+    assert answer.json()["retake_requested"] is True
+    assert body["reason"] == "colours_unreadable" and body["pattern_id"] == row["id"]
+    stored = db.verifications.find_one({"id": body["id"]})
+    assert "read_cells" not in stored and "read_cells" not in stored["matrix"] and "read_cells" not in str(body)
+
+
+def test_a_copy_answer_names_no_label_when_the_photo_cannot_tell_which(world, db):
+    row = _run(world, db)[0]
+    _, grey = _post(world, [_soft(codes.seed_of(row)), _grey(0.02)])              # black and white: no cells to compare
+    assert grey.json()["reason"] == "colours_missing" and grey.json()["pattern_id"] is None
+    # A poor photo makes no claim about a label: it still belongs to the scan of the label named before.
+    *_, last = _post(world, [_soft(codes.seed_of(row)), NO_LABEL, NO_LABEL], session="sess_poor_photos_1")
+    assert last.json()["reason"] == "no_clear_photo" and last.json()["pattern_id"] == row["id"]
+
+
+@pytest.mark.parametrize("right, read, same", [(1.0, 192, True), (0.66, 150, True), (0.5, 150, False), (0.33, 190, False), (1.0, 30, None)])
+def test_the_cells_of_an_unread_photo_say_whether_it_shows_this_label(world, db, right, read, same):
+    import matrix_keys
+    row = _run(world, db)[0]
+    assert matrix_keys.shows_label(_cells(row, right, read), codes.seed_of(row), row["matrix_key_version"]) is same
+    assert matrix_keys.shows_label(None, codes.seed_of(row), row["matrix_key_version"]) is None
+
+
 def test_soft_photos_of_a_real_label_end_as_could_not_verify_never_as_a_copy(world, db):
     row = _run(world, db)[0]
     seed = codes.seed_of(row)

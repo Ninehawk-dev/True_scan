@@ -21,6 +21,12 @@ def _copy(seed):
     return result
 
 
+def _copies(world, seed, name):
+    """Two scans of copies of one label, each answered "Copy suspected"."""
+    for n in range(2):
+        _post(world, [_copy(seed), _copy(seed)], session=f"sess_copy_{name}_{n}")
+
+
 def _label(world, db):
     row = _run(world, db)[0]
     admin = world.account("brand_admin", brand_id=row["brand_id"], username="boss")
@@ -38,11 +44,43 @@ def _scan(db, row, state, reason=None, at=None, location=None):
                                  "created_at": at or datetime.utcnow()})
 
 
-def test_a_label_answered_registered_and_copy_suspected_is_flagged(world, db):
+def test_one_copy_answer_tells_the_brand_but_warns_no_shopper(world, db):
+    """One wrong answer, or one photocopy, marked a good label: every later buyer of the original was warned and
+    got no offer, until the brand cleared it."""
+    row, seed, admin = _label(world, db)
+    _post(world, [_scored(seed)], session="sess_original_0001")
+    _, copy = _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000001")
+    assert copy.json()["reason"] == "colours_unreadable" and copy.json()["flagged"] is False
+    assert _status(db, row) == codes.IN_MARKET
+    (later,) = _post(world, [_scored(seed)], session="sess_original_0002")
+    assert later.json()["state"] == scan_result.REGISTERED and later.json()["flagged"] is False
+
+    alert = _alert(world, admin, row)
+    assert alert["reasons"] == ["Copy suspected on one scan, Registered on another"]
+    assert (alert["severity"], alert["status"], alert["label_status"], alert["failed"]) == ("medium", "new", "active", 1)
+    # A second copy, whenever it comes, is no longer chance: shoppers are warned from then on.
+    db.verifications.update_many({}, {"$set": {"created_at": datetime.utcnow() - timedelta(days=90)}})
+    _, second = _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000002")
+    assert second.json()["flagged"] is True and _status(db, row) == codes.FLAGGED
+    assert _alert(world, admin, row)["reasons"] == ["Copy suspected on 2 scans and Registered on another"]
+
+
+def test_one_copy_answer_before_a_cleared_flag_is_not_brought_up_again(world, db):
+    row, _, admin = _label(world, db)
+    _scan(db, row, scan_result.REGISTERED, at=datetime.utcnow() - timedelta(days=2))
+    db.verifications.update_many({}, {"$set": {"verdict": "AUTHENTIC"}})
+    _scan(db, row, scan_result.NOT_CONFIRMED, "print_pale", at=datetime.utcnow() - timedelta(days=1))
+    assert _alert(world, admin, row)["severity"] == "medium"
+    db.patterns.update_one({"id": row["id"]}, {"$set": {"flag_cleared_at": datetime.utcnow()}})
+    assert _alert(world, admin, row) is None
+
+
+def test_a_label_answered_registered_and_twice_copy_suspected_is_flagged(world, db):
     row, seed, _ = _label(world, db)
     (original,) = _post(world, [_scored(seed)], session="sess_original_0001")
     assert original.json()["state"] == scan_result.REGISTERED and original.json()["flagged"] is False
 
+    _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000000")
     first, second = _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000001")
     assert first.json()["retake_requested"] is True
     copy = second.json()
@@ -62,7 +100,7 @@ def test_a_label_answered_registered_and_copy_suspected_is_flagged(world, db):
 def test_clearing_a_flag_forgets_the_scans_before_it(world, db):
     row, seed, admin = _label(world, db)
     _post(world, [_scored(seed)], session="sess_original_0001")
-    _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000001")
+    _copies(world, seed, "before")
     assert _status(db, row) == codes.FLAGGED
 
     done = world.client.post(f"/api/brand/labels/{row['id']}/action", headers=admin, json={"action": "clear_flag"})
@@ -71,8 +109,10 @@ def test_clearing_a_flag_forgets_the_scans_before_it(world, db):
     (again,) = _post(world, [_scored(seed)], session="sess_original_0002")
     assert again.json()["flagged"] is False and _status(db, row) == codes.IN_MARKET
 
-    # A new copy after the clear flags it again.
+    # New copies after the clear flag it again: the ones before it are not counted.
     _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000002")
+    assert _status(db, row) == codes.IN_MARKET
+    _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000003")
     assert _status(db, row) == codes.FLAGGED
 
 
@@ -188,19 +228,26 @@ def test_scans_refused_because_of_a_block_raise_no_alert_of_their_own(world, db)
     assert _alert(world, admin, row) is None
 
 
-def test_a_label_switched_off_at_the_printer_that_is_scanned_again_and_again_is_an_alert(world, db):
-    row, _, admin = _label(world, db)
+def test_a_label_switched_off_at_the_printer_is_an_alert_from_its_first_scan(world, db):
+    """It should never have left the printer. The brand heard nothing until the third scan within a day."""
+    row, seed, admin = _label(world, db)
     db.patterns.update_one({"id": row["id"]}, {"$set": {"status": codes.REJECTED}})
-    for _ in range(3):
+    assert _alert(world, admin, row) is None                            # switched off, and nobody scanned it
+    (scan,) = _post(world, [_scored(seed)], session="sess_switched_off1")
+    assert scan.json()["state"] == scan_result.WITHDRAWN
+    alert = _alert(world, admin, row)
+    assert alert["reasons"] == ["Scanned although it is switched off"] and alert["severity"] == "high"
+    assert alert["failed"] == 1 and alert["status"] == "new" and alert["label_status"] == "withdrawn"
+    for _ in range(2):
         _scan(db, row, scan_result.WITHDRAWN, "withdrawn")
     alert = _alert(world, admin, row)
-    assert alert["failed"] == 3 and alert["status"] == "new" and alert["label_status"] == "withdrawn"
+    assert alert["failed"] == 3 and alert["reasons"] == ["Scanned although it is switched off, 3 times"]
 
 
 def test_the_flag_in_the_audit_log_names_its_brand(world, db):
     row, seed, _ = _label(world, db)
     _post(world, [_scored(seed)], session="sess_original_0001")
-    _post(world, [_copy(seed), _copy(seed)], session="sess_copy_00000001")
+    _copies(world, seed, "named")
     flag = next(e for e in audit.recent(20) if e["action"] == "label.flag")
     assert flag["target"] == f"brand:{row['brand_id']}/pattern:{row['id']}"
 

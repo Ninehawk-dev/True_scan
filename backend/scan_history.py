@@ -1,7 +1,7 @@
 """What one label's scans, taken together, say about copies of it, and what then happens to the label.
 
 A single scan judges one photo. A copy that scans well, or a label copied many times, shows only
-across scans: the same label answered Registered on one pack and Copy suspected on another, copies
+across scans: the same label answered Registered on one pack and Copy suspected on others, copies
 of it turning up again and again, or the same label checked in two places too far apart to be one
 pack. When one of those rules fires after a scan, the label is set to FLAGGED:
 
@@ -9,6 +9,10 @@ pack. When one of those rules fires after a scan, the label is set to FLAGGED:
     other scans of this label looked like copies, and no offer;
   - the brand sees it under Alerts, and can Block it (shoppers are then told it was withdrawn) or
     Clear the flag (scans before that moment no longer count towards a new flag).
+
+One copy-suspected answer on a label that also registers does not flag it: a single wrong answer, or
+one photocopy, marked a good label and warned every later buyer of the original. The brand alone is
+told of it, under Alerts (one_copy_answer); the second one flags the label.
 
 Only answers count here, never retakes, and only reasons that point at the label (scan_decision
 LABEL_REASONS), so a shopper's dark or shaky photos never flag a label. All limits are below.
@@ -23,6 +27,8 @@ import scan_decision
 import scan_result
 from database import get_db
 
+# This many copy-suspected answers, ever, flag a label that has also been answered Registered.
+COPIES_BESIDE_ORIGINAL = 2
 # This many copy-suspected answers for one label within COPIES_HOURS flags it.
 COPIES_IN_WINDOW = 3
 COPIES_HOURS = 24
@@ -57,8 +63,8 @@ def reasons_for(pattern_id: int, since: Optional[datetime] = None) -> list[str]:
     reasons = []
 
     copies = [s for s in scans if _copy_suspected(s)]
-    if copies and any(s.get("state") == scan_result.REGISTERED for s in scans):
-        reasons.append("Answered Registered on one scan and Copy suspected on another")
+    if len(copies) >= COPIES_BESIDE_ORIGINAL and any(s.get("state") == scan_result.REGISTERED for s in scans):
+        reasons.append(f"Copy suspected on {len(copies)} scans and Registered on another")
 
     most, start = 0, 0
     for end, scan in enumerate(copies):

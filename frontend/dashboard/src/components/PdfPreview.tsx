@@ -1,7 +1,7 @@
 import type { PDFDocumentLoadingTask } from 'pdfjs-dist';
 import { useEffect, useRef, useState } from 'react';
 
-/** Renders page 1 of a PDF the engine built, so the preview is the real print file. */
+/** Renders page 1 of a PDF the engine built the way it builds a print file, so the preview shows what will print. */
 export default function PdfPreview({ bytes, label, maxWidth = 460 }: { bytes: ArrayBuffer | null; label: string; maxWidth?: number }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');

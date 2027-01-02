@@ -3,7 +3,8 @@ import { useAction } from '../lib/hooks';
 import { FormError } from './Field';
 import PdfPreview from './PdfPreview';
 
-/** The first sheet of a job, as it will come out of the printer. Built only when someone wants to see it. */
+/** The first sheet of a job, laid out as it will come out of the printer, with sample codes in place of the job's own.
+ *  Built only when someone wants to see it. */
 export default function FirstSheet({ load, open = false }: { load(): Promise<ArrayBuffer>; open?: boolean }) {
   const [bytes, setBytes] = useState<ArrayBuffer | null>(null);
   const build = useAction();
@@ -35,7 +36,7 @@ export default function FirstSheet({ load, open = false }: { load(): Promise<Arr
         )}
       </div>
       <FormError message={build.error} />
-      {bytes ? <PdfPreview bytes={bytes} label="First sheet of the print files. This picture is not for printing" maxWidth={420} /> : null}
+      {bytes ? <PdfPreview bytes={bytes} label="The first sheet with sample codes. This picture is not for printing" maxWidth={420} /> : null}
     </div>
   );
 }

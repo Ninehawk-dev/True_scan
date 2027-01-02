@@ -105,6 +105,8 @@ FAILED_SCANS_24H = 3       # this many "could not verify" scans within 24 h flag
 GEO_KM, GEO_HOURS = scan_history.GEO_KM, scan_history.GEO_HOURS  # or two located scans this far apart within this time
 
 ALERT_STATUSES = ("new", "investigating", "closed")
+# Answers that are no mismatch: the photo was too poor to judge, or the label is out of use and the shopper was told so.
+_SAYS_NOTHING_OF_THE_LABEL = (*scan_decision.PHOTO_REASONS, scan_decision.NO_CLEAR_PHOTO, scan_decision.WITHDRAWN)
 
 
 def _label_status(pattern: dict) -> str:
@@ -126,6 +128,15 @@ def _recalled(brand_id: int, labels) -> set[int]:
     from api.recall_api import _covers                     # recall_api needs this module, so not at the top
     live = [r["scope"] for r in get_db().recalls.find({"brand_id": brand_id, "status": "active"}, {"_id": 0, "scope": 1})]
     return {p["id"] for p in labels if any(_covers(scope, p) for scope in live)} if live else set()
+
+
+def _one_copy_answer(pattern: dict, scans: list[dict]) -> bool:
+    """Whether a label in use was answered Registered, and Copy suspected exactly once, since its flag was last
+    cleared. Too little to warn shoppers (scan_history flags it at the second one), but the brand should know."""
+    since = pattern.get("flag_cleared_at")
+    counted = [s for s in scans if since is None or s["created_at"] > since]
+    return (_label_status(pattern) == "active" and any(_genuine(s) for s in counted)
+            and sum(_looks_copied(s) for s in counted) == 1)
 
 
 def _about_the_label(scan: dict) -> bool:
@@ -165,16 +176,26 @@ def compute_alerts(brand_id: int) -> list[dict]:
         # Scans refused because the brand blocked the label say nothing new about it. A label switched off at the
         # printer is another matter: somebody is scanning one that should never have left.
         switched_off = _label_status(pattern) == "withdrawn"
+        refused = [s for s in scans if switched_off and s.get("reason") == scan_decision.WITHDRAWN]
+        # A dark or shaky photo matched nothing because nothing could be seen: three of them are no alarm.
+        mismatched = [s for s in scans if not _genuine(s) and s.get("reason") not in _SAYS_NOTHING_OF_THE_LABEL]
         failed = [s for s in scans if not _genuine(s)
                   and (switched_off or s.get("reason") != scan_decision.WITHDRAWN)]
+        if refused:
+            # The first one already says it: the brand heard nothing until the third scan in a day.
+            reasons.append("Scanned although it is switched off" + (f", {len(refused)} times" if len(refused) > 1 else ""))
+            severity = "high"
         most, start = 0, 0
-        for end, scan in enumerate(failed):
-            while scan["created_at"] - failed[start]["created_at"] > timedelta(hours=24):
+        for end, scan in enumerate(mismatched):
+            while scan["created_at"] - mismatched[start]["created_at"] > timedelta(hours=24):
                 start += 1
             most = max(most, end - start + 1)
         if most >= FAILED_SCANS_24H:
             reasons.append(f"{most} scans did not match within 24 h")
             severity = "high"
+        if _one_copy_answer(pattern, scans):
+            reasons.append("Copy suspected on one scan, Registered on another")
+            severity = severity or "medium"
 
         located = [s for s in scans if s.get("location")]
         spread = max((_km(a["location"], b["location"]) for i, a in enumerate(located) for b in located[i + 1:]), default=None)
@@ -531,7 +552,9 @@ def create_label(request: Request, body: dict = Body(...), brand_id: Optional[in
     # for print jobs). Written in other capitals it is still the same serial to a person.
     if codes.find_by_serial(serial, {"_id": 1}):
         raise HTTPException(409, f"Serial {serial} already exists. Choose another.")
-    return create(data)
+    made = create(data)
+    audit.record(request, "label.create", f"brand:{scope}/pattern:{made['id']}", after={"serials": made["serial_number"]})
+    return made
 
 
 _FILES = {
@@ -551,7 +574,10 @@ def label_file(pid: int, kind: str, request: Request, brand_id: Optional[int] = 
         raise HTTPException(404, "Unknown file type")
     if not get_db().patterns.find_one({"id": pid, "brand_id": scope}):
         raise HTTPException(404, "Label not found")
-    return _FILES[kind](pid, size_mm)
+    file = _FILES[kind](pid, size_mm)
+    # A label file is a working code: who took it is on record before it leaves, as for a print job's files.
+    audit.record(request, "label.download", f"brand:{scope}/pattern:{pid}", after={"file": kind})
+    return file
 
 
 # ── Warranties ────────────────────────────────────────────────────────────

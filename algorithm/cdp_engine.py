@@ -16,9 +16,11 @@ _crop_logger = logging.getLogger("batch_runner")
 
 import zxingcpp
 
+from photo_file import read_photo
+
 # Stored on every new code (backend/codes.py engine_version) so a label can be traced to the engine
 # that made it. Change it whenever pattern generation or reading changes.
-ENGINE_VERSION = "2026.12-1"
+ENGINE_VERSION = "2027.01-1"
 
 # ── CDP Discrimination Flags ─────────────────────────────────────────────
 # Toggle each flag independently to test contribution of each change.
@@ -3481,11 +3483,21 @@ def regenerate_reference(seed, block_size=BLOCK_SIZE, pattern_size=None, mod_dep
     return pattern_rgb, reference_gray
 
 
-def _matrix_answer(status, ts, uploads_dir, info, aligned=None, detection=None, retake=False):
+def _cells_as_read(read):
+    """Every cell of both grids as the photo showed it, top grid first, row by row: R, G, B, or ? for unread.
+    None when no grids were read."""
+    if read is None:
+        return None
+    names = {-1: "R", 0: "G", 1: "B", None: "?"}
+    return "".join(names[cell] for grid in (read.m1, read.m2) for row in grid for cell in row)
+
+
+def _matrix_answer(status, ts, uploads_dir, info, aligned=None, detection=None, retake=False, cells=None):
     """An early answer for a colour-matrix photo that stops before the pattern is scored.
 
     Grids unreadable -> a retake; colours missing or the grids not matching any issued label ->
-    not registered / not confirmed (decided by the server from matrix.status). Never a match."""
+    not registered / not confirmed (decided by the server from matrix.status). Never a match.
+    `cells` (_cells_as_read) lets the server tell whether the photo shows a label it already knows."""
     aligned_filename = None
     if aligned is not None:
         aligned_filename = f"aligned_{ts}.png"
@@ -3500,6 +3512,7 @@ def _matrix_answer(status, ts, uploads_dir, info, aligned=None, detection=None, 
         "dm_diagnostic":      {},
         "label_format":       "NH-C1",
         "matrix":             dict(info, status=status),
+        "read_cells":         cells,
         "roi_filename":       None,
         "reference_filename": None,
         "aligned_filename":   aligned_filename,
@@ -3541,7 +3554,8 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         # Grids that are there but unreadable ask for another photo; they never go to the classic
         # Data Matrix reader, which can't read them and would only spend minutes trying.
         return {"answer": _matrix_answer(exc.reason, ts, uploads_dir, dict(exc.info, detail=exc.detail),
-                                         retake=exc.reason == "grids_unreadable")}
+                                         retake=exc.reason == "grids_unreadable",
+                                         cells=_cells_as_read(getattr(exc, "read", None)))}
 
     info = {"px_per_cell": round(read.px_per_cell, 2), "weak": len(read.weak), "unread": read.unread,
             "pilot_mismatch": read.pilot_mismatch, "corner_error": round(read.corner_error, 3),
@@ -3564,7 +3578,7 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         return {"answer": _matrix_answer("align_failed", ts, uploads_dir, info, detection=detection, retake=True)}
 
     def stop(status, retake=False):
-        return {"answer": _matrix_answer(status, ts, uploads_dir, info, aligned, detection, retake)}
+        return {"answer": _matrix_answer(status, ts, uploads_dir, info, aligned, detection, retake, _cells_as_read(read))}
 
     try:
         decoded = matrix_code.decode_grids(read.m1, read.m2, MATRIX_KEY_LOOKUP, read.weak)
@@ -3690,7 +3704,7 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
 
     # Load image
     print(f"[VERIFY] Loading: {captured_path}")
-    captured_bgr = cv2.imread(captured_path)
+    captured_bgr = read_photo(captured_path)        # in the photo's own colours (see photo_file)
     if captured_bgr is None:
         return {
             "verdict":       "UNABLE_TO_VERIFY",

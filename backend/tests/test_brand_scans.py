@@ -63,6 +63,17 @@ def test_an_alert_names_the_batch_and_the_serious_and_latest_come_first(world, d
     assert alerts[0]["batch_no"] == "B1" and alerts[0]["reasons"] == ["3 scans did not match within 24 h"]
 
 
+def test_poor_photos_are_no_alarm(world, db, brand, admin):
+    label = _label(db, brand, "A1")
+    for reason in ("no_clear_photo", "label_not_found", "photo_dark", "no_clear_photo"):
+        _fail(db, brand, label, reason=reason)
+    assert _alerts(world, admin) == []
+    # A label scanned before it was declared printed is no poor photo: three in a day still are.
+    for _ in range(3):
+        _fail(db, brand, label, reason="not_active")
+    assert _alerts(world, admin)[0]["reasons"] == ["3 scans did not match within 24 h"]
+
+
 def test_the_same_distance_is_said_once(world, db, brand, admin):
     now = datetime.utcnow()
     label = _label(db, brand, "A1", status=codes.FLAGGED, flag_reasons=["Scanned 1,150 km apart within 2 h", "Some other sign"])

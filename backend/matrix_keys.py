@@ -69,6 +69,29 @@ def grids(label_id: int, version: int):
     return matrix_code.encode_grids(label_id, version, k)
 
 
+# Whether a photo whose grids can't be decoded shows a given label: the share of the cells it did read that are as
+# that label was issued. On the 24 kept photos that don't decode (2 Jan) the right label fitted 0.63-1.00 and the
+# best wrong one at most 0.52; among a million made-up labels chance reached 0.54.
+SAME_LABEL_SHARE = 0.58
+MIN_CELLS_READ = 40
+
+
+def shows_label(cells: Optional[str], label_id: int, version: int) -> Optional[bool]:
+    """Whether the cells a photo showed (cdp_engine._cells_as_read) are this label's; None when too few were read
+    to say. It only settles which label an unread photo is stored against, never whether a label passes."""
+    if not cells or len(cells) != 2 * matrix_code.ROWS * matrix_code.COLS:
+        return None
+    names = {"R": -1, "G": 0, "B": 1}
+    read = right = 0
+    for g, grid in enumerate(grids(label_id, version)):
+        for r, c in matrix_code.DATA_CELLS:                    # the reference cells are the same on every label
+            seen = names.get(cells[(g * matrix_code.ROWS + r) * matrix_code.COLS + c])
+            if seen is not None:
+                read += 1
+                right += seen == grid[r][c]
+    return None if read < MIN_CELLS_READ else right / read >= SAME_LABEL_SHARE
+
+
 def seed_for(label_id: int, version: int) -> bytes:
     """The label's 32-byte matrix seed."""
     m1, m2 = grids(label_id, version)
