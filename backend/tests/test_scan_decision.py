@@ -279,6 +279,40 @@ def test_focus_never_helps_a_photo_pass_and_a_blurred_misread_is_not_an_unknown_
     assert sd.assess(_engine("COUNTERFEIT", 0.0, unknown, seed=None)).kind == "no_code"
 
 
+# ── A label too small in the photo ───────────────────────────────────────────
+
+# 2 Jan 14:39-14:40, photos of a whole sheet of labels: each was answered "Copy suspected" on its first photo.
+FAR_TODAY = [
+    {"status": "uncorrectable", "px_per_cell": 9.24, "chroma_separation": 0.1, "unread": 36, "pilot_mismatch": 2, "border_edge": 0.349,
+     "pm_copy_tint": 0.021, "pm_copy_red": 29.98, "pm_copy_green": 0.8921},          # BN7-037, an original
+    {"status": "colour_missing", "px_per_cell": 7.82, "chroma_separation": 0.018, "unread": 75, "pilot_mismatch": 7, "border_edge": 0.316},
+    {"status": "colour_missing", "px_per_cell": 6.58, "chroma_separation": 0.015, "unread": 70, "pilot_mismatch": 7, "border_edge": 0.49},
+    {"status": "grids_unreadable", "px_per_cell": 4.62, "chroma_separation": 0.096, "unread": 44, "pilot_mismatch": 4, "border_edge": 0.372,
+     "pm_copy_tint": 0.0397, "pm_copy_red": 25.48, "pm_copy_green": 0.7871}]
+
+
+@pytest.mark.parametrize("matrix", FAR_TODAY)
+def test_a_label_too_far_away_to_decode_is_asked_closer_and_never_called_a_copy(matrix):
+    a = _doubt(matrix)
+    assert (a.kind, a.reason, a.measures["px_per_cell"]) == ("photo", sd.PHOTO_FAR, matrix["px_per_cell"])
+    assert not sd.decide(a, None, []).final
+    ended = sd.decide(a, None, [a, a])
+    assert ended.final and ended.state == scan_result.NOT_CONFIRMED and ended.reason == sd.NO_CLEAR_PHOTO
+    # The same print from close enough is judged as before.
+    near = _doubt({**matrix, "px_per_cell": 10.4})
+    assert near.kind == "label" and sd.decide(near, None, []).final
+
+
+def test_distance_is_asked_only_of_a_label_that_did_not_decode():
+    assert _doubt({**COPY_26_DEC, **SURE, "px_per_cell": 9.0}).reason == sd.PRINT_PALE       # the engine's own line decides here
+    far = {"px_per_cell": 7.0, "chroma_separation": 0.2}
+    assert _doubt({**far, "status": "grids_unreadable"}).reason == sd.PHOTO_FAR              # "move closer" rather than "not clear"
+    assert _doubt({**far, "status": "bad_tag"}).reason == sd.PHOTO_FAR                       # a misread, not an unknown code
+    assert _doubt({**far, "status": "unknown_id"}).kind == "no_code"                         # it decoded: a fact
+    assert _doubt({**far, "status": "grids_unreadable", "border_edge": 0.9}).reason == sd.PHOTO_FAR
+    assert _doubt({"status": "colour_missing", "chroma_separation": 0.02}).reason == sd.COLOURS_MISSING      # size not measured
+
+
 # ── A frame of the live video ────────────────────────────────────────────────
 
 # Originals on an iPhone's video, live on 26 Dec: 18:25:44 (decoded) and 18:18:41 (not decoded).

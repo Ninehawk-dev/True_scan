@@ -21,7 +21,7 @@ its earlier tries):
      of the same photo agrees (surely_copied); otherwise they wait for a second photo: one photo's
      light, or the phone's own processing, can make an original read like a colour copy.
      An out-of-focus photo says nothing about the print: whatever it looks like, it asks for another
-     photo (SOFT_EDGE).
+     photo (SOFT_EDGE). Neither does one in which the label is too small to decode (FAR_CELL_PX).
      A frame of the live video is not a photo: it can never lead to one of these colour answers,
      only to a request for a real photo (PHOTO_VIDEO).
   4. After a label problem, a later pass counts only if it is clearly good, so one lucky photo of a
@@ -116,6 +116,12 @@ KEY_MIN_FIT = 0.60
 # (copies), the other saved live photos at most 0.80. It reads no colour, so a pale print doesn't raise it.
 # Provisional, like the limits above.
 SOFT_EDGE = 0.80
+# Too far away: camera pixels per grid cell. In a small label the colours run into each other and read weak or not at
+# all, as a copy's do. A label that decodes is already asked for a closer photo below 11 px (the engine's is_too_far);
+# one that doesn't was never asked how large it was: on 2 Jan four photos of a whole sheet, 4.6-9.2 px a cell, were
+# answered "Copy suspected" at once, and an original of them registered from close by 12 s later. The 47 stored copies
+# that don't decode have 10.4 px or more, so none of them gets another answer. Provisional, like the limits above.
+FAR_CELL_PX = 10.0
 # How the phone took the photo, from its own note (scan_attempts.capture_path). "frame" is a frame of
 # the live video, which iPhone browsers give instead of a photo.
 VIDEO_FRAME = "frame"
@@ -243,7 +249,12 @@ def assess(result: dict, score_verdict: Optional[str] = None, capture_path: Opti
     video frame is a photo problem. The path is the phone's word, but it can't help a copy pass:
     `decide` still asks a clearly good photo of such a scan."""
     attempt = _sort(result, score_verdict)
-    if attempt.kind == "label" or (attempt.kind == "no_code" and attempt.measures.get("grid_status") in _DECODE_NO_CODE):
+    misread = attempt.kind == "no_code" and attempt.measures.get("grid_status") in _DECODE_NO_CODE
+    if attempt.measures.get("grid_status") not in (None, "ok") and (attempt.kind == "label" or misread or attempt.reason == GRIDS_UNCLEAR):
+        cell = _number(attempt.measures.get("px_per_cell"))
+        if cell is not None and cell < FAR_CELL_PX:
+            return replace(attempt, kind="photo", reason=PHOTO_FAR)
+    if attempt.kind == "label" or misread:
         edge = _number(attempt.measures.get("border_edge"))
         if edge is not None and edge >= SOFT_EDGE:
             return replace(attempt, kind="photo", reason=PHOTO_SOFT)
