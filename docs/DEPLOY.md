@@ -10,7 +10,7 @@ It holds no secrets. Keys, passwords and database addresses live only in
 |---|---|
 | Source for the last deploy | `/opt/truescan/src` |
 | Environment (secrets) | `/opt/truescan/.env` |
-| Persistent data (Docker volume) | `/opt/truescan/data` (includes `private_files/`, artwork PDFs, never served directly) |
+| Persistent data (Docker volume) | `/opt/truescan/data` (includes `private_files/`, never served directly: artwork PDFs, report photos, and in `retakes/` the scan photos that were sent back for another one, removed after 90 days) |
 | Dashboard files | `/var/www/truescan` |
 | Shopper app files | `/var/www/truescan-shop` (served under `/shop/`) |
 | nginx site | `/etc/nginx/sites-available/truescan` |

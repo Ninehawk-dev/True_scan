@@ -1270,8 +1270,10 @@ async def run_verify(
     if not decision.final:
         # A poor photo, or a first doubt about the label: not a scan yet. Nothing is recorded as a
         # scan, no code changes status, and the shopper is asked for another photo, told why.
-        scan_attempts.record(session_id=session_id, decision=decision, outcome="retake",
-                             label_format=label_format, elapsed_ms=elapsed_ms, note=note, photo_hash=photo_hash)
+        attempt_id = scan_attempts.record(session_id=session_id, decision=decision, outcome="retake",
+                                          label_format=label_format, elapsed_ms=elapsed_ms, note=note,
+                                          photo_hash=photo_hash)
+        scan_attempts.keep_photo(attempt_id, cap_path)
         drop_capture()
         answer = {"retake_requested": True, "retake_reasons": result.get("retake_reasons") or [],
                   "reason": decision.reason}

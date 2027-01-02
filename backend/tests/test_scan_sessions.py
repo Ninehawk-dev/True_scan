@@ -1,4 +1,5 @@
 """/api/verify with the phone's scan session: several photos of one scan, one answer, one reason."""
+import io
 import itertools
 import os
 from datetime import datetime, timedelta
@@ -365,6 +366,112 @@ def test_old_attempts_are_removed_by_the_worker(world, db):
     _post(world, [_grey()], session="another_session_1")
     assert worker.HANDLERS["scans.clear_old_attempts"]({}) == {"removed": 1}
     assert db.scan_attempts.count_documents({}) == 1
+
+
+# ── The picture of a photo that was sent back ────────────────────────────────
+
+def _phone_jpeg(turn=6):
+    """A photo as a phone writes it: rotated by a flag, with a colour profile, the place it was taken, and
+    a second picture after the first."""
+    import numpy as np
+    from PIL import Image
+    picture = Image.fromarray(np.random.default_rng(1).integers(0, 255, (48, 64, 3), np.uint8))
+    exif = Image.Exif()
+    exif[0x0112] = turn
+    exif[0x010F] = "PhoneMaker"
+    exif.get_ifd(0x8825)[2] = (19.0, 4.0, 30.0)
+    out = io.BytesIO()
+    picture.save(out, "JPEG", quality=90, exif=exif, icc_profile=b"a display profile", comment=b"at home")
+    return out.getvalue() + b"\xff\xd8second picture, its own place\xff\xd9"
+
+
+def _stored(row):
+    with open(scan_attempts.private_file_path(row["photo"]), "rb") as f:
+        return f.read()
+
+
+def test_the_picture_of_a_photo_that_was_sent_back_is_kept_privately(world, db, monkeypatch):
+    """2 Jan: 20 of 72 live photos were gone, all of them photos the shopper was asked to take again."""
+    monkeypatch.setattr(scan_attempts, "MIN_FREE_BYTES", 0)
+    row = _run(world, db)[0]
+    (asked,) = _post(world, [_weak()], photo=_phone_jpeg())
+    (answered,) = _post(world, [_scored(codes.seed_of(row))], photo=_phone_jpeg(1))
+    assert asked.json() == {"retake_requested": True, "retake_reasons": [], "reason": "colours_unreadable",
+                            "try": 1, "max_tries": 3}                     # the shopper's answer is unchanged
+    assert answered.json()["state"] == scan_result.REGISTERED
+    kept, final = list(db.scan_attempts.find({}).sort("id", 1))
+    name = f"retakes/retake_{kept['id']}.jpg"
+    assert kept["photo"] == f"local-private://{name}" and _stored(kept) and "photo" not in final
+    assert os.listdir(config.UPLOADS_DIR) == []                           # nothing left in the working folder
+    for url in (f"/local-cdn/{name}", f"/{name}", f"/private_files/{name}", f"/local-cdn/../private_files/{name}"):
+        assert world.client.get(url).content != _stored(kept), url
+
+
+@pytest.mark.parametrize("turn", [1, 6])
+def test_a_kept_picture_measures_the_same_and_says_nothing_about_the_place(tmp_path, turn):
+    import cv2
+    import numpy as np
+    from PIL import Image
+    sent = _phone_jpeg(turn)
+    plain, ext = scan_attempts.plain_photo(sent)
+    assert ext == ".jpg"
+    for name, data in (("sent.jpg", sent), ("plain.jpg", plain)):
+        (tmp_path / name).write_bytes(data)
+    # The engine opens photos with cv2: the same pixels, turned the same way.
+    assert np.array_equal(cv2.imread(str(tmp_path / "sent.jpg")), cv2.imread(str(tmp_path / "plain.jpg")))
+    with Image.open(io.BytesIO(plain)) as photo:
+        assert photo.info["icc_profile"] == b"a display profile"
+        assert photo.getexif().get(0x0112, 1) == turn and not photo.getexif().get_ifd(0x8825)
+    for told in (b"PhoneMaker", b"at home", b"its own place"):
+        assert told in sent and told not in plain
+
+
+def test_a_picture_that_is_not_a_jpeg_is_kept_without_its_details():
+    from PIL import Image, PngImagePlugin
+    note = PngImagePlugin.PngInfo()
+    note.add_text("Location", "at home")
+    out = io.BytesIO()
+    Image.new("RGB", (8, 6), (200, 30, 40)).save(out, "PNG", pnginfo=note)
+    plain, ext = scan_attempts.plain_photo(out.getvalue())
+    assert ext == ".png" and b"at home" in out.getvalue() and b"at home" not in plain
+    with Image.open(io.BytesIO(plain)) as photo:
+        assert photo.size == (8, 6) and photo.getpixel((3, 3)) == (200, 30, 40)
+
+
+@pytest.mark.parametrize("trouble", ["full disk", "not a picture", "cut short"])
+def test_a_picture_that_cannot_be_kept_never_changes_the_answer(world, db, monkeypatch, trouble):
+    monkeypatch.setattr(scan_attempts, "MIN_FREE_BYTES", 2 ** 62 if trouble == "full disk" else 0)
+    whole = _phone_jpeg()
+    sent = {"full disk": whole, "not a picture": b"no picture at all", "cut short": whole[:900]}[trouble]
+    (asked,) = _post(world, [_weak()], photo=sent)
+    assert asked.status_code == 200 and asked.json()["reason"] == "colours_unreadable"
+    assert "photo" not in db.scan_attempts.find_one({})
+    assert not os.path.exists(os.path.join(config.DATA_DIR, "private_files", "retakes"))
+    assert os.listdir(config.UPLOADS_DIR) == []
+
+
+def test_kept_pictures_are_removed_with_their_rows(world, db, monkeypatch):
+    monkeypatch.setattr(scan_attempts, "MIN_FREE_BYTES", 0)
+    for session in ("session_old_1", "session_old_2", "session_old_3", "session_new_1"):
+        _post(world, [_weak()], session=session, photo=_phone_jpeg())
+    db.scan_attempts.update_many({"session_id": {"$ne": "session_new_1"}}, {
+        "$set": {"created_at": datetime.utcnow() - timedelta(days=scan_attempts.KEEP_DAYS + 1)}})
+    first, second, third, recent = [scan_attempts.private_file_path(r["photo"])
+                                    for r in db.scan_attempts.find({}).sort("id", 1)]
+    os.remove(second)                                                     # already gone: its row still goes
+    real = os.remove
+
+    def busy(path):
+        if path == third:
+            raise PermissionError("in use")
+        real(path)
+
+    with mock.patch.object(scan_attempts.os, "remove", side_effect=busy):
+        assert worker.HANDLERS["scans.clear_old_attempts"]({}) == {"removed": 2}
+    assert not os.path.exists(first) and os.path.exists(third) and os.path.exists(recent)
+    assert worker.HANDLERS["scans.clear_old_attempts"]({}) == {"removed": 1}      # the next run tries again
+    assert not os.path.exists(third) and os.path.exists(recent)
+    assert [r["session_id"] for r in db.scan_attempts.find({})] == ["session_new_1"]
 
 
 # ── The classic reader switch ────────────────────────────────────────────────

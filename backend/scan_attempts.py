@@ -2,21 +2,32 @@
 
 Until now only final answers were stored, so nothing showed how often a shopper was sent back for
 another photo, or why. Each row holds the session it belonged to, its try number, what it was sorted
-as (scan_decision), the measures the engine took and how long the check took. No photo, no
-location and no seed are kept (a retake keeps a hash of its file, to recognise the same file sent
-again). Rows are removed after KEEP_DAYS by the worker.
+as (scan_decision), the measures the engine took and how long the check took. No location and no
+seed are kept. A photo that was sent back for another one also keeps a hash of its file, to recognise
+the same file sent again, and the picture itself (keep_photo): without it nobody could look at why an
+original was asked for again. Rows and their pictures are removed after KEEP_DAYS by the worker.
 
 The session id is a random string the phone makes for one scan. It only links the photos of that
 scan; it is not tied to a person or a device.
 """
+import io
+import logging
+import os
 import re
+import shutil
 from datetime import datetime, timedelta
 from typing import Optional
 
+import config
 import scan_decision
-from database import get_db, get_next_id
+from database import get_db, get_next_id, keep_private_file, private_file_path
+
+logger = logging.getLogger("uvicorn.error")
 
 KEEP_DAYS = 90
+# Anyone can send photos, so the pictures of retakes stop being kept long before they could fill the disk
+# that the print files, the answered scans and the next deploy also need. The numbers are always kept.
+MIN_FREE_BYTES = 3 * 1024 ** 3
 # Photos of one scan more than this far apart are treated as separate scans.
 SESSION_WINDOW = timedelta(minutes=15)
 _SESSION = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
@@ -154,7 +165,85 @@ def record(*, session_id: Optional[str], decision: Optional[scan_decision.Decisi
     return doc["id"]
 
 
+_ORIENTATION = 0x0112
+_JFIF, _ADOBE, _COMMENT, _SCAN_DATA = 0xE0, 0xEE, 0xFE, 0xDA
+
+
+def plain_photo(data: bytes) -> tuple[bytes, str]:
+    """The same picture without what the camera wrote beside it: the place, the phone, a small preview, a
+    motion clip. Returns (bytes, file extension).
+
+    A JPEG's own picture data is copied as it is, never compressed again, so the engine measures the same
+    numbers on the kept file. Its colour profile and its rotation stay: both change how it is read."""
+    from PIL import Image, ImageOps
+    with Image.open(io.BytesIO(data)) as photo:
+        if data[:2] != b"\xff\xd8":
+            clean = ImageOps.exif_transpose(photo).convert("RGB")
+            clean.info = {}
+            out = io.BytesIO()
+            clean.save(out, "PNG", icc_profile=photo.info.get("icc_profile"))
+            return out.getvalue(), ".png"
+        turn = photo.getexif().get(_ORIENTATION)
+
+    parts, i = [], 2
+    while True:
+        if i + 4 > len(data) or data[i] != 0xFF:
+            raise ValueError("not a complete JPEG")
+        marker = data[i + 1]
+        if marker == 0xFF:          # padding between two parts
+            i += 1
+            continue
+        if marker == _SCAN_DATA:
+            break
+        part = data[i:i + 2 + int.from_bytes(data[i + 2:i + 4], "big")]
+        is_detail = 0xE0 <= marker <= 0xEF or marker == _COMMENT
+        if not is_detail or marker in (_JFIF, _ADOBE) or part[4:16] == b"ICC_PROFILE\0":
+            parts.append(part)
+        i += len(part)
+    if turn in range(2, 9):
+        exif = Image.Exif()
+        exif[_ORIENTATION] = turn
+        body = exif.tobytes()
+        parts.insert(1 if parts and parts[0][1] == _JFIF else 0, b"\xff\xe1" + (len(body) + 2).to_bytes(2, "big") + body)
+    # Inside the picture data this pair of bytes only ever means "end". What a phone adds after it (a second
+    # picture, a motion clip) carries its own details.
+    end = data.find(b"\xff\xd9", i)
+    if end < 0:
+        raise ValueError("not a complete JPEG")
+    return b"\xff\xd8" + b"".join(parts) + data[i:end + 2], ".jpg"
+
+
+def keep_photo(attempt_id: int, path: str) -> Optional[str]:
+    """Keep the picture of a photo that was sent back, on this server's own disk, never served. Returns its
+    address, or None when it could not be kept: that is logged and never changes the answer."""
+    rows = get_db().scan_attempts
+    try:
+        if shutil.disk_usage(config.DATA_DIR).free < MIN_FREE_BYTES:
+            raise OSError("not enough free disk space for the pictures of retakes")
+        with open(path, "rb") as f:
+            data, ext = plain_photo(f.read())
+        with open(path, "wb") as f:       # the capture is dropped right after this
+            f.write(data)
+        kept = keep_private_file(path, "retakes", f"retake_{attempt_id}{ext}")["secure_url"]
+    except Exception as exc:   # an odd file from some phone must never cost the shopper the answer
+        logger.warning("Picture of scan photo %s not kept: %s", attempt_id, exc)
+        return None
+    rows.update_one({"id": attempt_id}, {"$set": {"photo": kept}})
+    return kept
+
+
 def clear_old(now: Optional[datetime] = None) -> int:
-    """Remove photos older than KEEP_DAYS. Returns how many were removed."""
-    cutoff = (now or datetime.utcnow()) - timedelta(days=KEEP_DAYS)
-    return get_db().scan_attempts.delete_many({"created_at": {"$lt": cutoff}}).deleted_count
+    """Remove photos older than KEEP_DAYS, with their pictures. Returns how many were removed. A row whose
+    picture can't be deleted stays, so the next run tries again."""
+    rows = get_db().scan_attempts
+    old = {"created_at": {"$lt": (now or datetime.utcnow()) - timedelta(days=KEEP_DAYS)}}
+    stuck = []
+    for row in rows.find({**old, "photo": {"$ne": None}}, {"_id": 0, "id": 1, "photo": 1}):
+        try:
+            os.remove(private_file_path(row["photo"]))
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            logger.warning("Picture of scan photo %s not removed: %s", row["id"], exc)
+            stuck.append(row["id"])
+    return rows.delete_many({**old, "id": {"$nin": stuck}}).deleted_count
