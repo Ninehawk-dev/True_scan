@@ -1,6 +1,7 @@
 /**
- * The phone's own camera, opened straight from a tap: for a phone whose browser can't take a real photo in
- * the page (an iPhone before iOS 18.4), or where the live scanner didn't work. A page may open the camera only inside a tap, never by itself, so every "Verify" button does it.
+ * The phone's own camera, opened straight from a tap: for an Android phone whose browser can't take a real photo
+ * in the page, or where the live scanner didn't work. An iPhone always scans live (lib/capturePath.ts). A page may
+ * open the camera only inside a tap, never by itself, so every "Verify" button does it.
  *
  * The file input lives outside the pages: the tap can be on one page and the photo arrive on the next.
  */

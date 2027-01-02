@@ -42,12 +42,13 @@ async function checkPhone(): Promise<{ canScan: boolean; lines: string[] }> {
     // The lens focuses and the light settles before the photo, as when scanning.
     await new Promise((resolve) => setTimeout(resolve, 1000));
     const startedAt = performance.now();
-    const photo = await takeStill(track);
+    let why = '';
+    const photo = await takeStill(track, undefined, (reason) => (why = reason));
     const seconds = ((performance.now() - startedAt) / 1000).toFixed(1);
-    if (!photo) return { canScan: false, lines: [...lines, `Photo: none came back in ${seconds} s`] };
+    if (!photo) return { canScan: false, lines: [...lines, `Photo: none came back in ${seconds} s (${why})`] };
     lines.push(`Photo: ${await pictureSize(photo)}, ${Math.round(photo.size / 1024)} KB, in ${seconds} s`);
-    if (await isRealPhoto(photo, track)) return { canScan: true, lines };
-    return { canScan: false, lines: [...lines, 'That is no larger than the video, so its colours are not reliable'] };
+    if (await isRealPhoto(photo)) return { canScan: true, lines };
+    return { canScan: false, lines: [...lines, 'That is too small to read a label from'] };
   } catch (error) {
     return { canScan: false, lines: [...lines, `Camera: did not open (${error instanceof DOMException ? error.name : 'unknown'})`] };
   } finally {

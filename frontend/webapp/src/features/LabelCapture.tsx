@@ -8,11 +8,14 @@ import {
   applyControl,
   cameraControls,
   canFocus,
+  canTakeStill,
+  countStill,
   currentZoom,
   isRealPhoto,
   lensNumber,
   openBackCamera,
   setTorch,
+  stillWorthAsking,
   takeStill,
   type LiveProblem,
 } from '../lib/capturePath';
@@ -30,9 +33,9 @@ import { ScanReticle } from './ScanReticle';
 
 // The live scanner, for phones whose browser can take a real photo (lib/capturePath.ts, `captureMode`).
 // A box shows that the SecureCode is found, one line says what to change, and when the size, the light and
-// the focus are right (lib/aimGate.ts) the photo is taken. What is sent is the camera's own still photo,
-// never a video frame. When this phone can't give one, the screen hands over to the phone's own camera
-// (onUnavailable).
+// the focus are right (lib/aimGate.ts) the photo is taken. What is sent is the camera's own still photo.
+// When this phone can't give one, the screen hands over to the phone's own camera (onUnavailable); an iPhone
+// stays here and sends the live picture of that same moment, noted as a video frame.
 //
 // The picture on the screen is enlarged, the camera's is not: a small label looks as large as if the phone
 // were held close, while it stays where the lens can focus.
@@ -60,11 +63,11 @@ const DETECT_EVERY_MS = 200;
 const CLASSIC_CHECK_EVERY = 3;
 /** After a tap on the camera button, wait at most this long for the shake to settle. */
 const SETTLE_MS = 1500;
-/** A still is cut wider than the frame by this much: its field of view may differ a little from the video's. */
+/** What is sent is cut wider than the frame by this much: a still's field of view may differ a little from the video's. */
 const STILL_ROOM = 1.25;
 const ANALYSIS_PX = 180;
 const DECODE_PX = 640;
-/** This share of the picture's short side is searched and measured (the focus floor was read on it). */
+/** This share of a 16:9 picture's short side is searched and measured (the focus floor was read on it). */
 const CROP_SHARE = 0.864;
 /** The aim gate counts a cell's size in a video this wide; other streams are converted. */
 const STREAM_LONG_PX = 1920;
@@ -130,19 +133,29 @@ interface View {
   enlarge: number;
   /** Canvas px to px of a STREAM_LONG_PX video. */
   toStreamPx: number;
-  /** Side of the searched square, in video px. */
+  /** Side of the searched square, in video px, and as a share of the preview's side. */
   cropPx: number;
+  cropShare: number;
+}
+
+/**
+ * Side of the searched square, in video px. A 4:3 video (an iPhone's) shows more across than a 16:9 one, not
+ * more along: the same part of the scene is searched in both, so a cell is as many px of the copy searched.
+ */
+function searchedSide(long: number, short: number): number {
+  return Math.min(short, (long * 9) / 16) * CROP_SHARE;
 }
 
 function viewOf(video: HTMLVideoElement): View {
   const long = Math.max(video.videoWidth, video.videoHeight) || STREAM_LONG_PX;
   const short = Math.min(video.videoWidth, video.videoHeight) || long;
-  const cropPx = short * CROP_SHARE;
+  const cropPx = searchedSide(long, short);
   const labelPx = LABEL_PX * (long / STREAM_LONG_PX);
   return {
     enlarge: Math.min(Math.max((LABEL_SHARE * short) / labelPx, 1), MAX_ENLARGE),
     toStreamPx: (cropPx / DECODE_PX) * (STREAM_LONG_PX / long),
     cropPx,
+    cropShare: cropPx / short,
   };
 }
 
@@ -170,7 +183,7 @@ async function assessFrame(image: ImageData, view: View, frame: FrameReading, ch
   const { data } = image;
   const found = locateColourLabel(data, DECODE_PX, view.cropPx);
   const moving = frame.motion > QUALITY.motionMax;
-  const onScreen = (box: Box) => mapBox(box, (value) => toStagePercent(value, DECODE_PX, CROP_SHARE, view.enlarge));
+  const onScreen = (box: Box) => mapBox(box, (value) => toStagePercent(value, DECODE_PX, view.cropShare, view.enlarge));
   const inView = (box: Box) => Math.min(box.x0, box.y0) >= EDGE && Math.max(box.x1, box.y1) <= 100 - EDGE;
 
   const colour = (): FrameAssessment => {
@@ -252,10 +265,20 @@ function readFrame(ctx: CanvasRenderingContext2D, previous: Float32Array | null,
   };
 }
 
-/** The middle square of video that is searched (the picture is square and uses object-cover). */
-function cropUnderReticle(video: HTMLVideoElement) {
-  const side = Math.min(video.videoWidth, video.videoHeight) * CROP_SHARE;
-  return { sx: (video.videoWidth - side) / 2, sy: (video.videoHeight - side) / 2, side };
+/** The middle square of video that is searched, or a wider one (the picture is square and uses object-cover). */
+function cropUnderReticle(video: HTMLVideoElement, room = 1) {
+  const { videoWidth: width, videoHeight: height } = video;
+  const short = Math.min(width, height);
+  const side = Math.min(searchedSide(Math.max(width, height), short) * room, short);
+  return { sx: (width - side) / 2, sy: (height - side) / 2, side };
+}
+
+/** The live picture as it is now, cut like a still. */
+function liveFrame(video: HTMLVideoElement): HTMLCanvasElement | null {
+  const { sx, sy, side } = cropUnderReticle(video, STILL_ROOM);
+  const { canvas, ctx } = makeCanvas(Math.round(side));
+  ctx?.drawImage(video, sx, sy, side, side, 0, 0, canvas.width, canvas.height);
+  return ctx ? canvas : null;
 }
 
 /**
@@ -267,7 +290,7 @@ function reticleInStill(video: HTMLVideoElement): (width: number, height: number
   const videoShort = Math.min(video.videoWidth, video.videoHeight);
   return (width, height) => {
     const scale = Math.max(width, height) / videoLong;
-    const side = Math.min(videoShort * CROP_SHARE * STILL_ROOM * scale, width, height);
+    const side = Math.min(searchedSide(videoLong, videoShort) * STILL_ROOM * scale, width, height);
     return { sx: (width - side) / 2, sy: (height - side) / 2, side };
   };
 }
@@ -417,6 +440,7 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
       const seen = colourRef.current && performance.now() - colourRef.current.at <= COLOUR_FRESH_MS ? colourRef.current : null;
       const colourSeen = seen !== null;
       let note = `path=still ${manual ? 'tap' : 'auto'} phone=${iphone ? 'ios' : 'android'}${lens === null ? '' : ` lens=${lens}`} gate=${state}`;
+      if (iphone) note += ` video=${video.videoWidth}x${video.videoHeight}`;
       if (heldTapsRef.current > 0) note += ` held=${heldTapsRef.current}`;
       heldTapsRef.current = 0;
       if (seen) note += ` cell=${seen.look.cellPx.toFixed(1)} sharp=${seen.look.sharpness.toFixed(2)} light=${Math.round(seen.brightness)}`;
@@ -441,11 +465,19 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
       // A tap shakes the phone and a change of light makes the lens focus again: the photo waits for both.
       if (manual || tuneCtx) await settle(video, colourSeen);
 
+      // An iPhone may give no photo, and its video can stand still after one that failed: the picture of this
+      // moment, right and in focus, is kept until the photo is here.
+      const spare = iphone ? liveFrame(video) : null;
       // The camera's own still photo, cut to what was under the frame if no colour label is found.
-      const taken = await takeStill(track);
-      const still = taken && (await isRealPhoto(taken, track)) ? taken : null;
+      let why = canTakeStill() ? 'given_up' : 'not_offered';
+      const asked = stillWorthAsking();
+      const taken = asked ? await takeStill(track, undefined, (reason) => (why = reason)) : null;
+      const still = taken && (await isRealPhoto(taken)) ? taken : null;
+      if (taken && !still) why = 'small';
       // The shopper left the screen while the photo was being taken: it must not pull them back.
       if (!streamRef.current) return;
+      // A photo lost because the page was hidden says nothing about the phone.
+      if (iphone && asked && (still || !wentAwayRef.current)) countStill(still !== null);
       let prepared: PreparedPhoto | null = null;
       if (still) {
         setStatus({ kind: 'checking' });
@@ -464,7 +496,14 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
           }
         }
         if (!streamRef.current) return;
+      } else if (spare && !wentAwayRef.current) {
+        noteCapture(note.replace('path=still', `path=frame still=none(${why})`));
+        setStatus({ kind: 'checking' });
+        prepared = await prepareLabelPhoto(spare, { otherwise: 'whole' });
+        if (!streamRef.current) return;
       }
+      // Safari keeps a canvas's memory until it is made small.
+      if (spare) spare.width = spare.height = 0;
       // The torch the bracket chose was for this photo only: the shopper's own setting is back.
       if (usedTorch !== userTorch) void setTorch(track, userTorch);
       if (prepared) send(prepared);

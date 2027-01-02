@@ -1,5 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cameraControls, captureMode, isRealPhoto, lensNumber, preferPhoneCamera, STILL_WIDTH, stillWidth, takeStill } from './capturePath';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  cameraControls,
+  captureMode,
+  countStill,
+  isRealPhoto,
+  lensNumber,
+  openBackCamera,
+  preferPhoneCamera,
+  STILL_WIDTH,
+  stillWidth,
+  stillWorthAsking,
+  takeStill,
+} from './capturePath';
 
 const track = (capabilities: Record<string, unknown> = {}) =>
   ({ getCapabilities: () => capabilities }) as unknown as MediaStreamTrack;
@@ -29,11 +41,13 @@ describe('one way of taking the photo per phone', () => {
     expect(captureMode()).toBe('live');
   });
 
-  it('is the same rule on an iPhone: live from the Safari that can take a photo in the page', () => {
+  // The owner, 2 Jan 2027: the live scanner on an iPhone, never its camera.
+  it('is always live on an iPhone, whatever its browser offers and whatever failed before', () => {
     vi.stubGlobal('navigator', IPHONE);
     vi.stubGlobal('ImageCapture', undefined);
-    expect(captureMode()).toBe('camera');
+    expect(captureMode()).toBe('live');
     stubGrabber(() => Promise.resolve(new Blob(['x'])));
+    preferPhoneCamera();
     expect(captureMode()).toBe('live');
   });
 
@@ -111,15 +125,61 @@ describe('taking the photo in the page', () => {
 });
 
 describe('a photo from an iPhone', () => {
-  const video = { getSettings: () => ({ width: 1080, height: 1920 }) } as unknown as MediaStreamTrack;
+  const videoOf = (width: number, height: number) => ({ getSettings: () => ({ width, height }) }) as unknown as MediaStreamTrack;
   const photoOf = (width: number, height: number) => vi.stubGlobal('createImageBitmap', () => Promise.resolve({ width, height, close: () => undefined }));
+  beforeEach(() => vi.stubGlobal('navigator', IPHONE));
 
-  it('counts only when it is larger than the video', async () => {
-    vi.stubGlobal('navigator', IPHONE);
+  it('counts only when it has enough px for a label, even if it is as large as the video', async () => {
     photoOf(4032, 3024);
-    expect(await isRealPhoto(new Blob(['x']), video)).toBe(true);
+    expect(await isRealPhoto(new Blob(['x']))).toBe(true);
     photoOf(1920, 1080);
-    expect(await isRealPhoto(new Blob(['x']), video)).toBe(false);
+    expect(await isRealPhoto(new Blob(['x']))).toBe(false);
+  });
+
+  it('comes from a video of its own size, so that the camera never changes its mode for it', async () => {
+    const getUserMedia = vi.fn(() => Promise.resolve({ getVideoTracks: () => [], getTracks: () => [] }));
+    vi.stubGlobal('navigator', { ...IPHONE, mediaDevices: { getUserMedia } });
+    await openBackCamera();
+    expect(getUserMedia).toHaveBeenCalledWith({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 } },
+      audio: false,
+    });
+
+    const takePhoto = vi.fn((_asked?: object) => Promise.resolve(new Blob(['x'])));
+    stubGrabber(takePhoto);
+    await takeStill(videoOf(2160, 3840));
+    expect(takePhoto).toHaveBeenLastCalledWith({ imageWidth: 3840, imageHeight: 2160 });
+    // A phone that gave only a small video is asked for the large photo all the same.
+    await takeStill(videoOf(1080, 1920));
+    expect(takePhoto).toHaveBeenLastCalledWith({ imageWidth: 4032, imageHeight: 3024 });
+  });
+
+  it('is asked for once more without a size when the first is refused, and the reason is told', async () => {
+    const takePhoto = vi.fn((_asked?: object) => Promise.reject(new DOMException('no', 'InvalidStateError')));
+    stubGrabber(takePhoto);
+    const why = vi.fn();
+    expect(await takeStill(videoOf(3024, 4032), undefined, why)).toBeNull();
+    expect(takePhoto.mock.calls).toEqual([[{ imageWidth: 4032, imageHeight: 3024 }], []]);
+    expect(why).toHaveBeenCalledExactlyOnceWith('InvalidStateError');
+
+    vi.useFakeTimers();
+    stubGrabber(() => new Promise<Blob>(() => undefined));
+    const stuck = takeStill(videoOf(3024, 4032), undefined, why);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await stuck).toBeNull();
+    expect(why).toHaveBeenLastCalledWith('timeout');
+  });
+
+  it('is not waited for any more in this visit once it failed twice, until one comes', () => {
+    stubGrabber(() => Promise.resolve(new Blob(['x'])));
+    countStill(false);
+    expect(stillWorthAsking()).toBe(true);
+    countStill(false);
+    expect(stillWorthAsking()).toBe(false);
+    countStill(true);
+    expect(stillWorthAsking()).toBe(true);
+    vi.stubGlobal('ImageCapture', undefined);
+    expect(stillWorthAsking()).toBe(false);
   });
 });
 

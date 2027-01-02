@@ -63,8 +63,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   getUserMedia.mockClear();
-  takePhoto.mockClear();
+  takePhoto.mockReset().mockImplementation(() => Promise.resolve(new Blob(['still'], { type: 'image/jpeg' })));
   takeCaptureNote();
+  sessionStorage.clear();
 });
 
 const useCamera = () => vi.stubGlobal('ImageCapture', class { takePhoto = takePhoto; });
@@ -246,7 +247,6 @@ describe('when the live scanner cannot work on this phone', () => {
     expect(await screen.findByText(/couldn't take the photo/, undefined, { timeout: 6000 })).toBeInTheDocument();
     expect(liveView()).toBeNull();
     expect(track.stop).toHaveBeenCalled();
-    takePhoto.mockImplementation(() => Promise.resolve(new Blob(['still'], { type: 'image/jpeg' })));
   }, 10_000);
 
   it('tries the live scanner again next time when another app only held the camera', async () => {
@@ -320,22 +320,63 @@ describe('an iPhone', () => {
     expect(takeCaptureNote()).toMatch(/phone=ios/);
   });
 
-  it('becomes the phone camera screen when the photo is only a video picture, and sends nothing', async () => {
-    const small = { ...track, getSettings: () => ({ width: 1080, height: 1920 }) };
-    getUserMedia.mockImplementationOnce(() => Promise.resolve({ getVideoTracks: () => [small], getTracks: () => [small] }));
-    vi.stubGlobal('createImageBitmap', () => Promise.resolve({ width: 1920, height: 1080, close: () => undefined }));
-    const onCapture = vi.fn();
-    render(<LabelPhoto onCapture={onCapture} />);
-    expect(await screen.findByText(/couldn't take the photo/, undefined, { timeout: 4500 })).toBeInTheDocument();
-    expect(liveView()).toBeNull();
-    expect(openCameraButton()).toBeEnabled();
-    expect(onCapture).not.toHaveBeenCalled();
+  // 28 Dec and 2 Jan: the live scanner opened on the owner's iPhone, its photo never came, and the page went over
+  // to the phone's camera. The owner wants the live scanner and nothing else there.
+  describe('that gives no photo sends the live picture of the same moment', () => {
+    const sendsTheLivePicture = async (note: RegExp) => {
+      vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(new Blob(['live'], { type: 'image/jpeg' })));
+      const onCapture = vi.fn();
+      render(<LabelPhoto onCapture={onCapture} />);
+      await waitFor(() => expect(onCapture).toHaveBeenCalledOnce(), { timeout: 9000 });
+      expect(await (onCapture.mock.calls[0]?.[0] as Blob).text()).toBe('live');
+      expect(takeCaptureNote()).toMatch(note);
+      expect(openCameraButton()).toBeNull();
+      expect(captureMode()).toBe('live');
+    };
+    beforeEach(() => {
+      vi.spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get').mockReturnValue(3024);
+      vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(4032);
+      // A cell in the larger video has more px: 7.5 of a 1920 px wide one.
+      seen.cellPx = 7.5 * (4032 / 1920);
+    });
+
+    it('because it refuses', async () => {
+      takePhoto.mockImplementation(() => Promise.reject(new DOMException('no', 'UnknownError')));
+      await sendsTheLivePicture(/^path=frame still=none\(UnknownError\) auto phone=ios gate=ready video=3024x4032 cell=7\.5/);
+    }, 12_000);
+
+    it('because nothing comes back', async () => {
+      takePhoto.mockImplementation(() => new Promise<Blob>(() => undefined));
+      await sendsTheLivePicture(/^path=frame still=none\(timeout\)/);
+    }, 12_000);
+
+    it('because the photo is a small one', async () => {
+      takePhoto.mockImplementation(() => Promise.resolve(new Blob(['still'])));
+      vi.stubGlobal('createImageBitmap', () => Promise.resolve({ width: 1920, height: 1080, close: () => undefined }));
+      await sendsTheLivePicture(/^path=frame still=none\(small\)/);
+    }, 12_000);
+
+    it('because its Safari is older than iOS 18.4', async () => {
+      vi.stubGlobal('ImageCapture', undefined);
+      await sendsTheLivePicture(/^path=frame still=none\(not_offered\)/);
+      expect(takePhoto).not.toHaveBeenCalled();
+    }, 12_000);
   });
 
-  it("uses the phone's own camera when the browser gives only video", () => {
-    vi.stubGlobal('ImageCapture', undefined);
+  it('says how to allow the camera when it is blocked, and never opens its own', async () => {
+    vi.stubGlobal('navigator', { ...IPHONE, mediaDevices: { getUserMedia: () => Promise.reject(new DOMException('no', 'NotAllowedError')) } });
     render(<LabelPhoto onCapture={vi.fn()} />);
-    expect(liveView()).toBeNull();
-    expect(openCameraButton()).toBeEnabled();
+    expect(await screen.findByRole('heading', { name: 'The camera is blocked for this page' })).toBeInTheDocument();
+    expect(screen.getByText(/Website Settings/)).toBeInTheDocument();
+    expect(openCameraButton()).toBeNull();
+  });
+
+  it('starts the scanner again when another app had the camera', async () => {
+    getUserMedia.mockImplementationOnce(() => Promise.reject(new DOMException('busy', 'NotReadableError')));
+    render(<LabelPhoto onCapture={vi.fn()} />);
+    expect(await screen.findByRole('heading', { name: "The camera didn't start" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(liveView()).toBeInTheDocument();
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
   });
 });

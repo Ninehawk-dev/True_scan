@@ -37,7 +37,7 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-describe("the phone's own camera on an iPhone", () => {
+describe("the phone's own camera", () => {
   it('knows iPhones and iPads from Macs and Android phones', () => {
     onPhone(IPHONE);
     expect(isIPhone()).toBe(true);
@@ -50,7 +50,7 @@ describe("the phone's own camera on an iPhone", () => {
   });
 
   it('opens on the tap and sends the photo, noted as the camera app', async () => {
-    onPhone(IPHONE);
+    onPhone(ANDROID);
     const onCapture = vi.fn();
     render(<PhoneCamera onCapture={onCapture} />);
     await userEvent.click(screen.getByRole('button', { name: 'Open the camera' }));
@@ -61,7 +61,7 @@ describe("the phone's own camera on an iPhone", () => {
   });
 
   it('says what to change when the photo cannot be used, and lets it be taken again', async () => {
-    onPhone(IPHONE);
+    onPhone(ANDROID);
     vi.spyOn(labelCrop, 'prepareLabelPhoto').mockResolvedValue({ kind: 'retake', hint: 'Glare on the label' });
     const onCapture = vi.fn();
     render(<PhoneCamera onCapture={onCapture} />);
@@ -77,8 +77,8 @@ describe('starting a scan from the home page', () => {
   const service = () =>
     createEngineVerificationService({ baseUrl: 'https://engine.test', history: memoryHistory(), fetchImpl: vi.fn(() => new Promise<Response>(() => undefined)) });
 
-  it('opens the camera of an older iPhone with one tap and never starts a live scanner', async () => {
-    onPhone(IPHONE);
+  it('opens the camera of an Android phone that only gives video with one tap, and never starts a live scanner', async () => {
+    onPhone(ANDROID);
     vi.stubGlobal('ImageCapture', undefined);
     const { router } = renderApp('/', service());
     await userEvent.click(await screen.findByRole('button', { name: /Verify a product/ }));
@@ -91,10 +91,14 @@ describe('starting a scan from the home page', () => {
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
-  it.each([['Android', ANDROID], ['an iPhone that can take a photo in the page', IPHONE]])('starts the live scanner on %s', async (_phone, userAgent) => {
+  it.each([
+    ['Android', ANDROID, class {}],
+    ['an iPhone', IPHONE, class {}],
+    ['an older iPhone', IPHONE, undefined],
+  ])('starts the live scanner on %s', async (_phone, userAgent, grabber) => {
     onPhone(userAgent);
     vi.stubGlobal('isSecureContext', true);
-    vi.stubGlobal('ImageCapture', class {});
+    vi.stubGlobal('ImageCapture', grabber);
     const { router } = renderApp('/', service());
     await userEvent.click(await screen.findByRole('button', { name: /Verify a product/ }));
     expect(opened).not.toHaveBeenCalled();
@@ -102,9 +106,9 @@ describe('starting a scan from the home page', () => {
   });
 });
 
-describe('what the iPhone screen says', () => {
+describe('what its screen says', () => {
   it('shows what to change in place of the general tips', () => {
-    onPhone(IPHONE);
+    onPhone(ANDROID);
     render(<PhoneCamera onCapture={vi.fn()} retake={{ advice: 'There is glare on the label.', tryNo: 2, maxTries: 3 }} />);
     expect(screen.getByText('Photo 3 of 3')).toBeInTheDocument();
     expect(screen.getByText('There is glare on the label.')).toBeInTheDocument();
@@ -112,7 +116,7 @@ describe('what the iPhone screen says', () => {
   });
 
   it('asks again for a photo lost because the phone closed the page behind the camera', async () => {
-    onPhone(IPHONE);
+    onPhone(ANDROID);
     sessionStorage.setItem('scanner.cameraOpen', String(Date.now()));
     vi.resetModules(); // a page just loaded: it has opened no camera itself
     const { PhoneCamera: Reloaded } = await import('./PhoneCamera');
@@ -122,7 +126,7 @@ describe('what the iPhone screen says', () => {
   });
 
   it('says nothing about a lost photo once the camera was closed the normal way', async () => {
-    onPhone(IPHONE);
+    onPhone(ANDROID);
     vi.resetModules();
     const { openPhoneCamera } = await import('../lib/phoneCamera');
     openPhoneCamera();
@@ -134,7 +138,7 @@ describe('what the iPhone screen says', () => {
 });
 
 it('keeps a photo taken before the scan page was ready, and uses it once', async () => {
-  onPhone(IPHONE);
+  onPhone(ANDROID);
   const { openPhoneCamera } = await import('../lib/phoneCamera');
   openPhoneCamera();
   takePhoto();
