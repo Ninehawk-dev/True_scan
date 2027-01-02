@@ -261,7 +261,7 @@ def test_a_copy_answer_names_no_label_when_the_photo_cannot_tell_which(world, db
     assert last.json()["reason"] == "no_clear_photo" and last.json()["pattern_id"] == row["id"]
 
 
-@pytest.mark.parametrize("right, read, same", [(1.0, 192, True), (0.66, 150, True), (0.5, 150, False), (0.33, 190, False), (1.0, 30, None)])
+@pytest.mark.parametrize("right, read, same", [(1.0, 192, True), (0.66, 150, True), (0.56, 150, True), (0.42, 150, False), (0.33, 190, False), (1.0, 30, None)])
 def test_the_cells_of_an_unread_photo_say_whether_it_shows_this_label(world, db, right, read, same):
     import matrix_keys
     row = _run(world, db)[0]

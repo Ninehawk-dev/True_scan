@@ -70,9 +70,11 @@ def grids(label_id: int, version: int):
 
 
 # Whether a photo whose grids can't be decoded shows a given label: the share of the cells it did read that are as
-# that label was issued. On the 24 kept photos that don't decode (2 Jan) the right label fitted 0.63-1.00 and the
-# best wrong one at most 0.52; among a million made-up labels chance reached 0.54.
-SAME_LABEL_SHARE = 0.58
+# that label was issued. Chance gives a third. Measured on the 88 stored photos that don't decode, against all 162
+# issued labels (2 Jan): where the label is known another way it fitted 0.63-1.00; the poorest copies still fitted one
+# label at 0.51-0.57, with every other label at 0.46 or less. A wrong label reached 0.50 once in 14,000 comparisons, and
+# only one label is compared here. Photos of test labels that were never issued fitted none (at most 0.50).
+SAME_LABEL_SHARE = 0.50
 MIN_CELLS_READ = 40
 
 
