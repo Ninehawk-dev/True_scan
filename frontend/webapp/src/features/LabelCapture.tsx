@@ -1,6 +1,6 @@
 import { Camera, Flashlight, FlashlightOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AIM_HINT, FOCUS_FLOOR, NEW_GATE, nextGate, type Gate, type Look } from '../lib/aimGate';
+import { AIM_HINT, FOCUS_FLOOR, NEW_GATE, nextGate, tapTooFar, type Gate, type Look } from '../lib/aimGate';
 import { followBox, NO_BOX } from '../lib/boxTrack';
 import { DARK, runBracket, TORCH_SETTLE_MS, type BracketCamera, type Reading } from '../lib/bracket';
 import { noteCapture } from '../lib/captureNote';
@@ -352,6 +352,8 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
   /** The colour label as last seen in the live view. */
   const colourRef = useRef<{ at: number; look: Extract<Look, { kind: 'colour' }>; brightness: number } | null>(null);
   const gateRef = useRef<Gate>(NEW_GATE);
+  /** Taps answered with "Move closer" since the last photo, for the note that goes with it. */
+  const heldTapsRef = useRef(0);
   /** Goes back to aiming, with something to say first when the photo just taken was no use. */
   const resumeRef = useRef<(notice?: string) => void>(() => undefined);
   const onCaptureRef = useRef(onCapture);
@@ -361,6 +363,8 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
   const [hint, setHint] = useState(AIM_HINT.searching);
   const [box, setBox] = useState<Box | null>(null);
   const [ready, setReady] = useState(false);
+  /** The button was tapped while the label was too small: say so in large letters. */
+  const [askedCloser, setAskedCloser] = useState(false);
   const [enlarge, setEnlarge] = useState(1);
   const [torchAvailable, setTorchAvailable] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
@@ -413,6 +417,8 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
       const seen = colourRef.current && performance.now() - colourRef.current.at <= COLOUR_FRESH_MS ? colourRef.current : null;
       const colourSeen = seen !== null;
       let note = `path=still ${manual ? 'tap' : 'auto'} phone=${iphone ? 'ios' : 'android'}${lens === null ? '' : ` lens=${lens}`} gate=${state}`;
+      if (heldTapsRef.current > 0) note += ` held=${heldTapsRef.current}`;
+      heldTapsRef.current = 0;
       if (seen) note += ` cell=${seen.look.cellPx.toFixed(1)} sharp=${seen.look.sharpness.toFixed(2)} light=${Math.round(seen.brightness)}`;
 
       // A dark colour label: try the torch on the live video, keep the better light, then take one photo
@@ -517,6 +523,7 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
               // React skips the render when nothing changed.
               setBox(track.box);
               setReady(gate.state === 'ready');
+              if (gate.state !== 'too_far') setAskedCloser(false);
               setHint(at < noticeUntil && gate.state !== 'ready' ? notice : AIM_HINT[gate.state]);
               if (gate.fire && at >= noticeUntil && at - startedAt >= warmUpMs) void capture(false);
             })
@@ -537,6 +544,7 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
       previous = null;
       setBox(null);
       setReady(false);
+      setAskedCloser(false);
       aimingRef.current = true;
       setStatus({ kind: 'aiming' });
       frame = requestAnimationFrame(tick);
@@ -643,6 +651,17 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
     };
   }, [capture, warmUpMs]);
 
+  /** A photo from too far away comes back from the server: the shopper is asked to come closer before it is taken. */
+  const tapButton = () => {
+    if (!tapTooFar(gateRef.current, performance.now())) {
+      void capture(true);
+      return;
+    }
+    heldTapsRef.current += 1;
+    setHint(AIM_HINT.too_far);
+    setAskedCloser(true);
+  };
+
   const toggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track) return;
@@ -652,6 +671,7 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
     } else setTorchAvailable(false);
   };
 
+  const closer = askedCloser && status.kind === 'aiming';
   return (
     <div>
       {retake && <RetakeNote hint={retake} />}
@@ -669,9 +689,13 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
         {box && status.kind !== 'starting' && <CodeBox box={box} ready={ready || status.kind !== 'aiming'} />}
         <p
           aria-live="polite"
-          className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-4 pb-3 pt-8 text-center text-[0.8rem] font-medium text-white"
+          className={cx(
+            'absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-4 text-center text-white',
+            closer ? 'pb-4 pt-14 text-[1.5rem] font-semibold leading-tight' : 'pb-3 pt-8 text-[0.8rem] font-medium',
+          )}
         >
           {status.kind === 'aiming' ? hint : STEP[status.kind]}
+          {closer && <span className="mt-1 block text-[0.85rem] font-medium">The photo is taken by itself when you are close enough</span>}
         </p>
       </div>
 
@@ -689,7 +713,7 @@ export function LabelCapture({ onCapture, onUnavailable, retake }: LabelCaptureP
         </button>
         <button
           type="button"
-          onClick={() => void capture(true)}
+          onClick={tapButton}
           disabled={status.kind !== 'aiming'}
           aria-label="Take photo now"
           className={cx(TOOL_BUTTON, 'h-[58px] w-[58px] border-2 border-ink')}

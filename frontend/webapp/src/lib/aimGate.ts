@@ -32,6 +32,14 @@ const READY_SHOWN_MS = 300;
 const REFOCUS_MS = 3000;
 /** Held up by the same thing this long: offer the button. */
 const TAP_MS = 6000;
+/**
+ * A tap while the label is smaller than this is answered with "Move closer", not with a photo. Of the 90 live photos
+ * up to 2 Jan 2027 whose cell size was noted, 16 were smaller: 2 of them were large enough for the server. From here
+ * up 73 of 74 were, so a tap there is taken even while the screen still says "Move closer".
+ */
+const SMALL_CELL = 6.4;
+/** Too small for this long, a tap is let through: this phone may not focus any closer, and nobody may be stuck. */
+const TAP_ANYWAY_MS = 10_000;
 /** The label counts as still there this long after it was last found. */
 export const HOLD_MS = 500;
 /** So many looks must agree before the state changes. */
@@ -87,6 +95,8 @@ export interface Gate {
   readySince: number | null;
   /** What the photo is held up by, and since when. */
   heldUp: { by: 'partial' | Size; since: number } | null;
+  /** The label is so small that a photo taken by hand would come back as too far. */
+  tooSmall: boolean;
   seenAt: number;
 }
 
@@ -102,6 +112,7 @@ export const NEW_GATE: Gate = {
   blurredSince: null,
   readySince: null,
   heldUp: null,
+  tooSmall: false,
   seenAt: -Infinity,
 };
 
@@ -116,6 +127,11 @@ function sizeOf(look: Extract<Look, { kind: 'colour' | 'classic' }>, wasOk: bool
 function worthTapping(look: Look): boolean {
   if (look.kind === 'classic') return look.size === 'ok';
   return look.kind === 'colour' && look.cellPx >= TAP_CELL.min && look.cellPx <= TAP_CELL.max;
+}
+
+/** Whether a tap on the button should be answered with "Move closer" instead of a photo. */
+export function tapTooFar(gate: Gate, at: number): boolean {
+  return gate.tooSmall && gate.heldUp !== null && at - gate.heldUp.since < TAP_ANYWAY_MS;
 }
 
 function inFocus(look: Look, recent: Gate['recent']): boolean {
@@ -172,6 +188,7 @@ export function nextGate(gate: Gate, look: Look, at: number): Gate {
     blurredSince,
     readySince,
     heldUp,
+    tooSmall: look.kind === 'colour' ? look.cellPx < SMALL_CELL : size === 'too_far',
     seenAt: at,
   };
 }

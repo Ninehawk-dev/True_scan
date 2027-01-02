@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOCUS_FLOOR, NEW_GATE, nextGate, READY_CELL, type Gate, type Look } from './aimGate';
+import { FOCUS_FLOOR, NEW_GATE, nextGate, READY_CELL, tapTooFar, type Gate, type Look } from './aimGate';
 
 const EVERY = 200;
 type Colour = Extract<Look, { kind: 'colour' }>;
@@ -55,6 +55,33 @@ describe('when the live scanner takes the photo', () => {
     const classic: Look = { kind: 'classic', size: 'ok', sharp: true, moving: false, light: 'ok' };
     expect(look(start, classic, 1400).fired).toBe(true);
     expect(look(start, { ...classic, sharp: false }, 5000).fired).toBe(false);
+  });
+});
+
+describe('a tap on the button', () => {
+  const held = (what: Look, ms = 1000) => {
+    const { gate, at } = look(start, what, ms);
+    return tapTooFar(gate, at);
+  };
+
+  it('is answered with "Move closer" while the label is too small for a photo', () => {
+    expect(held(label({ cellPx: 5.5 }))).toBe(true);
+    expect(held({ kind: 'classic', size: 'too_far', sharp: true, moving: false, light: 'ok' })).toBe(true);
+  });
+
+  it('takes the photo in every other case', () => {
+    expect(held(label())).toBe(false);
+    expect(held(label({ cellPx: 6.5 }))).toBe(false); // a little small, but the server reads it
+    expect(held(label({ cellPx: 10 }))).toBe(false);
+    expect(held(label({ sharpness: 0.2 }))).toBe(false);
+    expect(held({ kind: 'partial' })).toBe(false);
+    expect(held({ kind: 'none' })).toBe(false); // a label on a brown box may never be found
+    expect(tapTooFar(NEW_GATE, 5000)).toBe(false);
+  });
+
+  it('is let through when coming closer has not worked for ten seconds', () => {
+    expect(held(label({ cellPx: 5.5 }), 9000)).toBe(true);
+    expect(held(label({ cellPx: 5.5 }), 11_000)).toBe(false);
   });
 });
 

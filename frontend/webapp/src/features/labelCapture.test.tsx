@@ -122,6 +122,35 @@ describe('the live scanner (Android)', () => {
     expect(takeCaptureNote()).toMatch(/^path=still tap .*gate=blurred/);
   });
 
+  // 2 Jan: 8 of 11 photos were taken by hand from too far away, under the words "Move closer".
+  it('answers a tap from too far away with "Move closer", and takes the photo by itself once close enough', async () => {
+    seen.cellPx = 5.5;
+    const onCapture = vi.fn();
+    render(<LabelCapture onCapture={onCapture} onUnavailable={vi.fn()} />);
+    await screen.findByText('Move closer', undefined, { timeout: 3000 });
+    const button = screen.getByRole('button', { name: 'Take photo now' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByText('The photo is taken by itself when you are close enough')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    expect(takePhoto).not.toHaveBeenCalled();
+    seen.cellPx = 7.5;
+    await waitFor(() => expect(onCapture).toHaveBeenCalledOnce(), { timeout: 4500 });
+    expect(screen.queryByText(/close enough/)).toBeNull();
+    expect(takeCaptureNote()).toMatch(/^path=still auto phone=android gate=ready held=2 cell=7\.5/);
+  }, 12_000);
+
+  it('still takes the photo on a tap when it cannot find the label', async () => {
+    seen.there = false;
+    const onCapture = vi.fn();
+    render(<LabelCapture onCapture={onCapture} onUnavailable={vi.fn()} />);
+    await screen.findByText('Point the camera at the SecureCode');
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    fireEvent.click(screen.getByRole('button', { name: 'Take photo now' }));
+    await waitFor(() => expect(onCapture).toHaveBeenCalledOnce(), { timeout: 4500 });
+    expect(takeCaptureNote()).toMatch(/^path=still tap .*gate=searching/);
+  });
+
   describe('and the torch', () => {
     const applyConstraints = vi.fn((_asked: { advanced: Array<{ torch?: boolean }> }) => Promise.resolve());
     const torchUsed = () => applyConstraints.mock.calls.some(([asked]) => asked.advanced.some((c) => c.torch === true));
