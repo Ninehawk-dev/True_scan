@@ -3633,6 +3633,7 @@ def _matrix_front(captured_bgr, ts, uploads_dir):
         "info":         info,
         "paper_grid":   read.stats.get("paper"),
         "black_grid":   read.stats.get("black"),
+        "homography":   read.homography,
     }
 
 
@@ -3969,6 +3970,15 @@ def verify_pattern(captured_path, uploads_dir="uploads"):
                   f"(paper {_tone['tone_paper']:.0f}, bars {_tone['tone_bar']:.0f})")
         except Exception as _e:
             print(f"[QUALITY] tone measure failed ({_e})")
+        # The pattern's third layer: the tint the key gave each block, matched with the design block by
+        # block. scan_decision reads it: a label whose blocks don't carry it never passes.
+        try:
+            import print_measures
+            _mx["info"].update(print_measures.key_tint(
+                captured_bgr, _mx["homography"], captured_rgb, reference_rgb, block_size))
+            print(f"[QUALITY] keyed tint match={_mx['info'].get('pm_key_tint')}")
+        except Exception as _e:
+            print(f"[QUALITY] keyed tint failed ({_e})")
     if capture_quality["hints"]:
         for _h in capture_quality["hints"]:
             print(f"[QUALITY] {_h}")

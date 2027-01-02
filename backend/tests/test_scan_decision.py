@@ -205,6 +205,51 @@ def test_the_copy_score_needs_all_three_signs_and_a_real_photo_in_focus():
     assert not sd.decide(_doubt({**UNREAD, **SURE, "border_edge": 0.9}), None, []).final    # out of focus
 
 
+# ── The keyed tint of the pattern ──────────────────────────────────────────────
+
+# A colour copy of BN7-038 (bench 50) with its colours made 10 % stronger by computer. The engine read 0.67 and no other
+# sign of a copy: it was answered Registered. The tint of its blocks is as far from the design as in the plain copy.
+STRONG_COPY = {"status": "ok", "chroma_separation": 0.161, "unread": 27, "pilot_mismatch": 2, "border_edge": 0.353,
+               "pattern_fit": 0.879, "pattern_blur_blocks": 0.3, "tc_4": 0.355, "pm_red_C": 53.97, "pm_green_L": 49.84,
+               "pm_copy_red": 40.44, "pm_copy_green": 0.8553, "pm_copy_tint": 0.0259}
+
+
+def test_a_copy_with_strong_colours_is_stopped_by_its_lost_tint_alone():
+    assert _doubt(STRONG_COPY).kind == "pass"                                   # what the other signs say
+    copy = _doubt({**STRONG_COPY, "pm_key_tint": 0.192})
+    assert (copy.kind, copy.reason, copy.label_id) == ("label", sd.PRINT_PALE, 123)
+    first = sd.decide(copy, ACTIVE, [])
+    assert not first.final and first.reason == sd.PRINT_PALE                     # one sign: a second photo
+    second = sd.decide(copy, ACTIVE, [copy])
+    assert second.final and second.state == scan_result.NOT_CONFIRMED and second.reason == sd.PRINT_PALE
+    assert sd.decide(copy, ACTIVE, [], single=True).state == scan_result.NOT_CONFIRMED
+
+
+@pytest.mark.parametrize("tint, kind", [(0.394, "pass"), (0.36, "pass"), (0.3599, "label"), (0.277, "label"), (None, "pass")])
+def test_the_weakest_original_passes_and_the_strongest_copy_does_not(tint, kind):
+    assert _doubt({**ORIGINAL_26_DEC, "pattern_fit": 0.9, "pm_key_tint": tint}).kind == kind
+
+
+def test_a_lost_tint_is_the_second_sign_for_a_doubted_print_but_never_two_signs_by_itself():
+    doubted = _doubt({**COPY_26_DEC, "pattern_fit": 0.9, "pm_key_tint": 0.16})            # no copy score measured
+    assert sd.decide(doubted, ACTIVE, []).final
+    kept = _doubt({**COPY_26_DEC, "pattern_fit": 0.9, "pm_key_tint": 0.60})
+    assert kept.reason == sd.PRINT_PALE and not sd.decide(kept, ACTIVE, []).final         # the doubt itself stays
+    # The copy score counts the pattern's tint as well, so a pattern printed in black alone must not count twice.
+    black_pattern = _doubt({**ORIGINAL_26_DEC, **SURE, "pattern_fit": 0.9, "pm_key_tint": 0.07})
+    assert black_pattern.reason == sd.PRINT_PALE and not sd.decide(black_pattern, ACTIVE, []).final
+
+
+def test_a_low_tint_on_a_badly_fitted_pattern_or_a_poor_photo_blames_the_photo_and_still_never_passes():
+    bent = _doubt({**ORIGINAL_26_DEC, "pattern_fit": 0.55, "pm_key_tint": 0.12})
+    assert (bent.kind, bent.reason) == ("photo", sd.GRIDS_UNCLEAR)
+    ended = sd.decide(bent, ACTIVE, [bent, bent])
+    assert ended.state == scan_result.NOT_CONFIRMED and ended.reason == sd.NO_CLEAR_PHOTO
+    low = {**ORIGINAL_26_DEC, "pattern_fit": 0.9, "pm_key_tint": 0.12}
+    assert _doubt({**low, "border_edge": 0.9}).reason == sd.PHOTO_SOFT
+    assert _doubt(low, path="frame").reason == sd.PHOTO_VIDEO
+
+
 # ── An out-of-focus photo ──────────────────────────────────────────────────────
 
 # 26 Dec: the blurred photos that were answered "Copy suspected" (17:32:00 was of a label that registered

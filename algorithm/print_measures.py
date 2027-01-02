@@ -1,7 +1,7 @@
 """How the label was printed, measured from one photo.
 
-Most of these numbers are for observation only and decide nothing; `copy_signs` and the red and green
-strengths are read by backend/scan_decision.py. They are kept on every colour-label scan (and every bench
+Most of these numbers are for observation only and decide nothing; `copy_signs`, `key_tint` and the red and
+green strengths are read by backend/scan_decision.py. They are kept on every colour-label scan (and every bench
 photo) so that a physical bench can show which of them, if any, tell an original print from a copy.
 Every key starts with "pm_" so the scan record picks them up as a group.
 
@@ -292,6 +292,71 @@ def copy_signs(bgr: np.ndarray, homography: np.ndarray, m1, m2, border_edge) -> 
     light = np.argsort(luma)[2 * (len(luma) // 3):]
     out["pm_copy_tint"] = round(float(np.sqrt(rest[0][light].var() + rest[1][light].var())), 4)
     return out
+
+
+# ── The keyed tint: the pattern's third layer, matched block by block ───────────
+
+_KSIDE, _KBLOCK = 512, 16                # the one pattern size this was measured on (every NH-C1 label)
+# Every block but the outermost ring and the four corners, where the round markers sit.
+_KBLOCKS = np.array([(i, j) for i in range(1, 31) for j in range(1, 31)
+                     if not ((i < 5 or i > 26) and (j < 5 or j > 26))])
+
+
+def _block_means(img: np.ndarray) -> np.ndarray:
+    """The mean colour of the middle of every used block (its edges mix with the neighbours')."""
+    n = _KSIDE // _KBLOCK
+    inner = img.reshape(n, _KBLOCK, n, _KBLOCK, 3)[:, 3:13, :, 3:13]
+    return inner.mean(axis=(1, 3))[_KBLOCKS[:, 0], _KBLOCKS[:, 1]]
+
+
+def _own_tint(blocks: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each block's brightness, and its colour once what follows from brightness alone is taken out."""
+    luma = blocks @ _LUMA
+    basis = np.stack([luma ** k for k in range(4)], axis=1)
+    colour = np.stack([(blocks[:, 0] - blocks[:, 1]) / np.sqrt(2),
+                       (blocks[:, 0] + blocks[:, 1] - 2 * blocks[:, 2]) / np.sqrt(6)], axis=1)
+    return luma, colour - basis @ np.linalg.lstsq(basis, colour, rcond=None)[0]
+
+
+def key_tint(bgr: np.ndarray, homography: np.ndarray, pattern_rgb: np.ndarray, reference_rgb: np.ndarray,
+             block_size: int) -> dict:
+    """How well the pattern's blocks carry the tint the key gave each of them: 0 = not at all, 1 = exactly.
+
+    The pattern has three layers: the waves, the grey blocks, and a faint colour shift of every block
+    (cdp_engine.add_rgb_perturbations). The engine's moire and correlation scores match the first two with the
+    design; its colour score only averages colour over the whole picture. This matches the third, block by
+    block. A copier keeps the grey and loses the tint, so a copy's blocks read near chance.
+
+    It is a match, not an amount: a phone with strong or pale colours hardly moves it. Only the lightest third
+    of the blocks is read, where the tint prints most clearly. `bgr` is the whole photo and `homography` takes
+    label px to it (for the paper and the black beside the pattern); `pattern_rgb` is the aligned crop and
+    `reference_rgb` the design, both 512 px. Returns {} when it can't be measured."""
+    if block_size != _KBLOCK or pattern_rgb.shape != (_KSIDE, _KSIDE, 3) or reference_rgb.shape != pattern_rgb.shape:
+        return {}
+    flat = _rectified(bgr, homography)
+    ring, border = [], []
+    for rx, ry, rw, rh in (matrix_label.TOP_RECT, matrix_label.RIGHT_RECT):
+        for t in np.linspace(0.08, 0.92, 15):
+            ring += [(rx + rw * t, ry - 0.6 * M), (rx - 0.6 * M, ry + rh * t), (rx + rw + 0.6 * M, ry + rh * t)]
+            border += [(rx + rw * t, ry + 0.5 * M), (rx + 0.5 * M, ry + rh * t)]
+
+    def spots(at):
+        return np.array([flat[_px(y) - 2:_px(y) + 3, _px(x) - 2:_px(x) + 3].reshape(-1, 3).mean(axis=0) for x, y in at])
+
+    paper = spots(ring)
+    grey = paper.mean(axis=1)
+    paper = _to_linear(np.median(paper[grey >= np.median(grey)], axis=0))
+    black = _to_linear(np.median(spots(border), axis=0))
+    if float((paper - black).mean()) < 0.02:
+        return {}
+    light = (_to_linear(pattern_rgb.astype(np.float32)) - black) / np.maximum(paper - black, 1e-4)
+    _, printed = _own_tint(_block_means(_to_srgb(light) / 255.0))
+    luma, design = _own_tint(_block_means(reference_rgb.astype(np.float32) / 255.0))
+    lightest = np.array_split(np.argsort(luma), 3)[2]
+    design, printed = design[lightest], printed[lightest]
+    # A 2 x 2 fit, so an ink or a camera that turns or weakens every tint alike still matches.
+    said = design @ np.linalg.lstsq(design, printed, rcond=None)[0]
+    return {"pm_key_tint": round(float(np.sqrt((said ** 2).sum() / max(float((printed ** 2).sum()), 1e-12))), 4)}
 
 
 _MARGIN = 72 / 512                       # as cdp_engine.tone_transfer

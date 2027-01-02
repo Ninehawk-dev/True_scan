@@ -95,6 +95,20 @@ RED_STRONG = 50.0
 # pale colours is the known risk. Chosen on the photos it is tested on: provisional, like the limits above.
 COPY_SIGNS = (("pm_copy_tint", 0.0375, 0.0048), ("pm_copy_red", 33.8, 4.4), ("pm_copy_green", 0.904, 0.010))
 SURE_COPY = -1.65
+# The keyed tint (print_measures.key_tint): how well each block of the pattern carries the faint colour the key
+# gave it, 0 to 1. The scores above read the pattern in grey, which a copier keeps; this layer it loses.
+#                          originals                    colour copies that decoded
+#   main printer           0.39-0.87 (95 photos)        0.06-0.28 (59 photos, 31 papers)
+#   second printer         0.49-0.73 (11 photos)        none yet
+# The line is the middle of the gap on the first bench (0.359); on the photos not used for it, 0 of 74 originals
+# fell below and 0 of 49 copies rose above. A label below it never passes, whatever its scores. It is one sign,
+# so alone it asks for a second photo; together with a colour doubt it is the second sign surely_copied needs.
+# It says nothing when the pattern itself is badly fitted: on a strongly bent label (bent by computer, about
+# 8 mm radius) the blocks are not where they are looked for, and an original reads like a copy. Flat photos fit
+# 0.68 or better. Provisional: one main printer, no really good colour reprint yet, and a press that prints the
+# pattern in black only would fail every label (check the first labels of a job).
+KEY_TINT = 0.36
+KEY_MIN_FIT = 0.60
 # Out of focus: the step from paper to the grids' black border, in grid cells (matrix_reader._border_edge).
 # A blurred photo mixes neighbouring cells, so an original's colours read weak and wrong, as a copy's do.
 # On 26 Dec seven blurred photos were answered "Copy suspected" at 0.87-1.22, one of them (17:32:00) of a
@@ -122,7 +136,7 @@ NO_CLEAR_PHOTO = "no_clear_photo"
 COLOURS_MISSING = "colours_missing"
 COLOURS_UNREADABLE = "colours_unreadable"
 PRINT_MISMATCH = "print_mismatch"
-# The label decodes and scores well, but its print shows the signs of a copy (copied_print): a colour copy.
+# The label decodes and may score well, but its print shows the signs of a copy (copied_print, key_tint_lost).
 PRINT_PALE = "print_pale"
 NOT_ISSUED = "not_issued"
 # The scan was started from one label's QR page, and the photo shows another label's SecureCode.
@@ -204,7 +218,7 @@ def measures_of(result: dict) -> dict:
         out["grid_status"] = matrix["status"]
     if isinstance(matrix.get("cells"), str):
         out["cells"] = matrix["cells"]        # which cells misread (cdp_engine._matrix_front); display only
-    # How the label was printed (algorithm/print_measures.py): every "pm_" number, observation only.
+    # How the label was printed (algorithm/print_measures.py): every "pm_" number, most for observation only.
     # The pattern's whole tone curve (cdp_engine.tone_transfer, "tc_"): observation only as well.
     out.update({k: _round(v) for k, v in matrix.items()
                 if k.startswith(("pm_", "tc_")) and isinstance(v, (int, float)) and not isinstance(v, bool)
@@ -274,9 +288,12 @@ def _sort(result: dict, score_verdict: Optional[str]) -> Attempt:
     # (28 Dec 18:15 to 18:22: a published model failed the copies' scores, and each needed two or three photos).
     if _colours_doubtful(matrix):
         return Attempt("label", COLOURS_UNREADABLE, measures, label_id=seed)
-    if copied_print(measures):
+    if copied_print(measures) or key_tint_lost(measures):
         return Attempt("label", PRINT_PALE, measures, label_id=seed)
     if (score_verdict or result.get("verdict")) == "AUTHENTIC":
+        if _key_tint_low(measures):
+            # Too low for a pass, but the pattern is fitted too badly to blame the print (a bent label).
+            return Attempt("photo", GRIDS_UNCLEAR, measures, label_id=seed)
         return Attempt("pass", "", measures, label_id=seed)
     return Attempt("label", PRINT_MISMATCH, measures, label_id=seed)
 
@@ -316,6 +333,18 @@ def copied_print(measures: dict) -> bool:
     return red is not None and ((red < RED_WEAK and (pale or pale_green)) or (red < RED_STRONG and faded))
 
 
+def _key_tint_low(measures: dict) -> bool:
+    tint = _number(measures.get("pm_key_tint"))
+    return tint is not None and tint < KEY_TINT
+
+
+def key_tint_lost(measures: dict) -> bool:
+    """Whether the pattern's blocks no longer carry the tint the key gave them (see KEY_TINT), on a photo that
+    fits the pattern well enough to say so. A number the engine didn't measure is never a sign."""
+    fit = _number(measures.get("pattern_fit"))
+    return _key_tint_low(measures) and fit is not None and fit >= KEY_MIN_FIT
+
+
 def copy_score(measures: dict) -> Optional[float]:
     """How far below the bench originals this print's colour lies, in spreads (see COPY_SIGNS); None unless all
     three signs were measured."""
@@ -326,10 +355,14 @@ def copy_score(measures: dict) -> Optional[float]:
 
 
 def surely_copied(attempt: Attempt) -> bool:
-    """Whether one photo is enough to call the label a copy: its colours or print are doubted, and the
-    separate copy score agrees."""
-    return (attempt.kind == "label" and attempt.reason in (COLOURS_UNREADABLE, PRINT_PALE)
-            and _scores_as_copy(attempt.measures))
+    """Whether one photo is enough to call the label a copy: its colours or print are doubted, and a second,
+    separate measurement agrees (the copy score, or the keyed tint). A lost keyed tint with no such doubt is
+    one sign, however low the copy score: that score counts the pattern's tint too."""
+    if attempt.kind != "label" or attempt.reason not in (COLOURS_UNREADABLE, PRINT_PALE):
+        return False
+    if attempt.reason == PRINT_PALE and not copied_print(attempt.measures):
+        return False
+    return _scores_as_copy(attempt.measures) or key_tint_lost(attempt.measures)
 
 
 def _scores_as_copy(measures: dict) -> bool:

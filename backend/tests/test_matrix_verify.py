@@ -25,13 +25,16 @@ def _run(world, db, quantity=1):
     return [db.patterns.find_one({"id": r["id"]}) for r in rows]
 
 
-def _label_photo(row, tmp_path, name="photo.png", grey=False, angle=12.0):
+def _label_photo(row, tmp_path, name="photo.png", grey=False, angle=12.0, drawn=None):
+    """A photo of the label. `drawn` changes the pattern before it is printed; the grids stay as issued."""
     label_id = codes.seed_of(row)
     m1, m2 = matrix_keys.grids(label_id, row["matrix_key_version"])
     pattern_rgb, _ = cdp_engine.regenerate_reference(
         matrix_keys.pattern_seed(label_id, row["matrix_key_version"]),
         block_size=int(row.get("block_size", cdp_engine.BLOCK_SIZE)),
         pattern_size=int(row["pattern_size"]) if row.get("pattern_size") else None)
+    if drawn is not None:
+        pattern_rgb = drawn(pattern_rgb)
     img = cv2.cvtColor(matrix_label.render_auth_block(m1, m2, pattern_rgb, margin_px=80), cv2.COLOR_RGB2BGR)
     h = img.shape[0]
     rot = cv2.getRotationMatrix2D((h / 2, h / 2), angle, 1.4)
@@ -361,6 +364,72 @@ def test_dropped_highlights_lower_highlight_ink_but_not_shadow_ink():
     assert abs(b["pm_tone_shadow"] - a["pm_tone_shadow"]) < 0.05
 
 
+# The pattern's third layer: the tint the key gives every block (print_measures.key_tint).
+
+def _greys(rgb):
+    return np.repeat((rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32))[..., None], 3, axis=2)
+
+
+def _no_tint(rgb):
+    """What a copier leaves of the pattern: every grey, none of the faint tints."""
+    return _greys(rgb).round().astype(np.uint8)
+
+
+def _others_tint(rgb):
+    """As much tint as the design has, but each block carries another block's."""
+    grey = _greys(rgb)
+    tint = (rgb.astype(np.float32) - grey).reshape(32, 16, 32, 16, 3)
+    order = np.random.default_rng(5).permutation(32)
+    return np.clip(grey + tint[order][:, :, order[::-1]].reshape(512, 512, 3), 0, 255).round().astype(np.uint8)
+
+
+@pytest.mark.parametrize("drawn", [_no_tint, _others_tint])
+def test_a_pattern_without_its_keyed_tint_never_passes_though_it_scores_like_an_original(world, db, tmp_path, drawn):
+    import scan_decision
+    row = _run(world, db)[0]
+    good = cdp_engine.verify_pattern(_label_photo(row, tmp_path), uploads_dir=str(tmp_path))
+    assert good["matrix"]["pm_key_tint"] > 0.9
+    assert scan_decision.assess(good).kind == "pass"
+
+    copy = cdp_engine.verify_pattern(_label_photo(row, tmp_path, name="copy.png", drawn=drawn), uploads_dir=str(tmp_path))
+    assert copy["verdict"] == "AUTHENTIC" and copy["scores"]["correlation"] > 0.9      # the grey layers are all there
+    assert copy["matrix"]["pm_key_tint"] < 0.25
+    attempt = scan_decision.assess(copy)
+    assert (attempt.kind, attempt.reason) == ("label", scan_decision.PRINT_PALE)
+    assert attempt.measures["pm_key_tint"] == copy["matrix"]["pm_key_tint"]            # kept on the scan record
+
+
+def test_the_keyed_tint_is_a_match_and_not_an_amount_of_colour(world, db, tmp_path):
+    """A phone that strengthens or weakens colour, or a dim or warm light, leaves it where it was; no amount of
+    colour brings a lost tint back."""
+    row = _run(world, db)[0]
+
+    def measured(img, name):
+        path = str(tmp_path / name)
+        cv2.imwrite(path, np.clip(img, 0, 255).astype(np.uint8))
+        return cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))["matrix"]["pm_key_tint"]
+
+    original = cv2.imread(_label_photo(row, tmp_path)).astype(np.float32)
+    copy = cv2.imread(_label_photo(row, tmp_path, name="copy.png", drawn=_no_tint)).astype(np.float32)
+    for name, change in (("strong", lambda i: _greys(i) + 1.3 * (i - _greys(i))), ("pale", lambda i: _greys(i) + 0.7 * (i - _greys(i))),
+                         ("dim", lambda i: 0.6 * i), ("warm", lambda i: i * np.array([0.8, 0.95, 1.0], np.float32))):
+        assert measured(change(original), name + ".png") > 0.85, name
+        if name == "strong":
+            assert measured(change(copy), name + "-copy.png") < 0.25
+
+
+def test_the_keyed_tint_is_not_measured_on_another_pattern_size_and_a_failure_stops_no_check(world, db, tmp_path, monkeypatch):
+    import print_measures
+    import scan_decision
+    small = np.zeros((256, 256, 3), np.uint8)
+    assert print_measures.key_tint(small, np.eye(3), small, small, 16) == {}
+    path = _label_photo(_run(world, db)[0], tmp_path)
+    monkeypatch.setattr(print_measures, "key_tint", mock.Mock(side_effect=ValueError("no")))
+    result = cdp_engine.verify_pattern(path, uploads_dir=str(tmp_path))
+    assert result["verdict"] == "AUTHENTIC" and "pm_key_tint" not in result["matrix"]
+    assert scan_decision.assess(result).kind == "pass"
+
+
 def test_the_scan_record_shows_which_cells_were_misread(world, db, tmp_path):
     import matrix_keys
     import scan_decision
@@ -478,6 +547,23 @@ def test_end_to_end_a_photo_of_a_colour_label(world, db, tmp_path):
     body = answer.json()
     assert body["state"] == "registered" and body["pattern_id"] == row["id"]
     assert body["shape"] and all(len(p) == 4 for p in body["shape"])
+
+
+def test_end_to_end_a_copy_that_keeps_only_the_greys_is_never_registered(world, db, tmp_path):
+    row = _run(world, db)[0]
+
+    def scan(path, session):
+        with open(path, "rb") as f, mock.patch.object(app_module, "upload_to_cloudinary", return_value={"secure_url": "/x", "public_id": "x"}):
+            return world.client.post("/api/verify", data={"session_id": session}, files={"captured": ("c.png", f.read(), "image/png")}).json()
+
+    first = scan(_label_photo(row, tmp_path, name="copy1.png", drawn=_no_tint), "tint-scan-1")
+    assert (first["retake_requested"], first["reason"], first["try"]) == (True, "print_pale", 1)
+    second = scan(_label_photo(row, tmp_path, name="copy2.png", drawn=_no_tint, angle=-20), "tint-scan-1")
+    assert (second["state"], second["reason"], second["shape"]) == ("not_confirmed", "print_pale", None)
+    assert "pm_key_tint" not in str(first) + str(second)                              # the number stays on the server
+    assert db.scan_attempts.find_one({})["measures"]["pm_key_tint"] < 0.25
+    # The real label in the customer's hand still registers.
+    assert scan(_label_photo(row, tmp_path), "tint-scan-2")["state"] == "registered"
 
 
 # ── Calibration bench ────────────────────────────────────────────────────────
